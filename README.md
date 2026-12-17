@@ -52,7 +52,7 @@ PrestoIDE.exe [folder or file]
 Run `dist/PrestoIDE-Setup-<version>.exe`.
 
 - Installs per-user into `%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` (no administrator privileges required, `PATH` is untouched).
-- Bundles **CMake**, **Ninja**, **clangd**, and **CodeLLDB**.
+- Bundles **CMake**, **Ninja**, **clangd**, **CodeLLDB**, **TypeScript** (`tsgo`), **vscode-js-debug**, **ty**, **Ruff**, and **debugpy**.
 - **Requirement**: Install a C++ compiler separately (**Visual Studio Build Tools** / MSVC).
 
 ## Key Shortcuts
@@ -120,6 +120,7 @@ Core libraries compiled into `PrestoIDE`:
 | md4c | 0.6.0 | MIT |
 | Seti UI Font | `2d6c5e6` | MIT |
 | WebView2 SDK | 1.0.4402.50 | BSD-style |
+| VST3 SDK (DSP Scope plugin) | 3.8.1 (build 84) | MIT |
 | doctest (tests only) | 2.5.3 | MIT |
 
 External tools fetched by `scripts/fetch-tools.ps1` and bundled in the installer:
@@ -130,6 +131,11 @@ External tools fetched by `scripts/fetch-tools.ps1` and bundled in the installer
 | Ninja | 1.13.2 | Apache-2.0 |
 | clangd | 23.1.0 | Apache-2.0 (with LLVM Exception) |
 | CodeLLDB | 1.12.3 | MIT |
+| TypeScript (`tsgo`) | 7.0.2 | Apache-2.0 |
+| vscode-js-debug | 1.151.0 | MIT |
+| ty | 1.4.0 | MIT |
+| Ruff | 0.17.7 | MIT |
+| debugpy | 1.8.22 | MIT |
 
 ## License
 

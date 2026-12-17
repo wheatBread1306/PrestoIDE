@@ -52,7 +52,7 @@ PrestoIDE.exe [フォルダかファイル]
 `dist/PrestoIDE-Setup-<バージョン>.exe` を実行します。
 
 - 管理者権限は不要で、`%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` にインストールされます（`PATH` は変更しません）。
-- **CMake**、**Ninja**、**clangd**、**CodeLLDB** はインストーラーに同梱されています。
+- **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy** はインストーラーに同梱されています。
 - **別途必要なもの**: C++ コンパイラ（**Visual Studio Build Tools** / MSVC）をインストールしてください。
 
 ## 主なショートカットキー
@@ -120,6 +120,7 @@ pwsh -File scripts/package.ps1          # dist/ にインストーラーを作�
 | md4c | 0.6.0 | MIT |
 | Seti UI のフォント | `2d6c5e6` | MIT |
 | WebView2 SDK | 1.0.4402.50 | BSD 系 |
+| VST3 SDK（DSP Scope プラグイン） | 3.8.1 (build 84) | MIT |
 | doctest（テストのみ） | 2.5.3 | MIT |
 
 `scripts/fetch-tools.ps1` で取得し、インストーラーに同梱するツール:
@@ -130,6 +131,11 @@ pwsh -File scripts/package.ps1          # dist/ にインストーラーを作�
 | Ninja | 1.13.2 | Apache-2.0 |
 | clangd | 23.1.0 | Apache-2.0（LLVM 例外付き） |
 | CodeLLDB | 1.12.3 | MIT |
+| TypeScript (`tsgo`) | 7.0.2 | Apache-2.0 |
+| vscode-js-debug | 1.151.0 | MIT |
+| ty | 1.4.0 | MIT |
+| Ruff | 0.17.7 | MIT |
+| debugpy | 1.8.22 | MIT |
 
 ## ライセンス
 
