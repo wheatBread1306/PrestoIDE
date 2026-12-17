@@ -68,6 +68,7 @@ public:
             refresh();
         };
         panel_.commit = [this] { commit(); };
+        panel_.amendToggled = [this] { amendToggled(); };
         panel_.push = [this] { push(); };
         panel_.fetch = [this] { fetch(); };
         panel_.pull = [this] { pull(); };
@@ -113,6 +114,14 @@ public:
                                    shell_.showLeft("git", false);
                                    panel_.focusMessage();
                                }, folder, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.amend", core::tr("直前のコミットを修正"), {}, [this] {
+                                   shell_.showLeft("git", false);
+                                   if (!panel_.amending()) {
+                                       panel_.setAmending(true);
+                                       amendToggled();
+                                   }
+                                   panel_.focusMessage();
+                               }, [this] { return !shell_.root().empty() && repository_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.history", core::tr("グラフ"), {}, [this] { openHistory(); }, folder, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.branch", core::tr("ブランチの切り替え…"), {}, [this] { openBranches(); },
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
@@ -444,7 +453,8 @@ private:
             if (e.conflicted) return refuse(core::tr("先にターミナルで衝突を解決してください"));
             if (panel_.isChecked(e.path)) paths.push_back(e.path);
         }
-        if (paths.empty()) return refuse(core::tr("コミットするファイルを選んでください"));
+        const bool amend = panel_.amending();
+        if (paths.empty() && !amend) return refuse(core::tr("コミットするファイルを選んでください"));
         const std::string message = panel_.message();
         if (message.find_first_not_of(" \t\r\n") == std::string::npos) {
             refuse(core::tr("メッセージを書いてください"));
@@ -456,25 +466,96 @@ private:
         shell_.refreshCommands();
         panel_.setBusy(true);
         panel_.setNote("", theme::textDim);
-        git_.commit(std::move(paths), message, [this, message](const GitCommitResult& r) {
+        auto done = [this, message, amend](const GitCommitResult& r) {
             committing_ = false;
             updatePushState();
             shell_.refreshCommands();
             panel_.setBusy(false);
             if (r.ok) {
                 if (panel_.message() == message) panel_.setMessage("");  // 待つ間に次を書き始めていたら残す
+                if (amend) {
+                    panel_.setAmending(false);
+                    amendLoaded_.clear();
+                    amendDraft_.clear();
+                }
                 history_.showOutput("");
-                panel_.setNote(core::tr("コミットしました"), theme::ok);
+                panel_.setNote(amend ? core::tr("コミットを修正しました") : core::tr("コミットしました"), theme::ok);
                 reloadAllHeads();
                 invalidateHistory();
             } else {
-                panel_.setNote(core::tr("コミットできませんでした"), theme::error);
+                const std::string what = amend ? core::tr("コミットを修正できませんでした") : core::tr("コミットできませんでした");
+                panel_.setNote(what, theme::error);
                 history_.showOutput(r.output);
                 shell_.showPanel("git", false);
-                shell_.editor().showNotice({"git", core::trf("コミットできませんでした: {}", oneLine(r.output)), theme::error,
+                shell_.editor().showNotice({"git", what + ": " + oneLine(r.output), theme::error,
                                             {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
             }
             refresh();
+        };
+        if (!amend) return git_.commit(std::move(paths), message, std::move(done));
+        // 修正の前に、直前のコミットを今の状態で読み直す。push 済みなら、確認なしには進めない
+        git_.amendInfo([this, paths = std::move(paths), message, done = std::move(done)](GitAmendInfo info) mutable {
+            const auto stop = [this](const std::string& why, bool error = true) {
+                committing_ = false;
+                updatePushState();
+                shell_.refreshCommands();
+                panel_.setBusy(false);
+                panel_.setNote(why, error ? theme::error : theme::textDim);
+            };
+            if (!info.ok) return stop(core::trf("直前のコミットを読めません: {}", oneLine(info.error)));
+            switch (planAmend(info.inputs)) {
+            case AmendDecision::NoCommit: return stop(core::tr("修正するコミットがありません"));
+            case AmendDecision::Merge: return stop(core::tr("マージコミットは修正できません。ターミナルで操作してください"));
+            case AmendDecision::Pushed:
+                if (ui::confirm(shell_.hwnd(), core::tr("プッシュ済みのコミットを修正しますか?"),
+                                core::tr("直前のコミットは、すでにリモートにプッシュされています。修正するとコミットが置き換わり、"
+                                         "次にプッシュするには force push が必要です (このエディターは force push をしません)。"
+                                         "ほかの人がこのコミットを取得していると、履歴が食い違います。"),
+                                {core::tr("キャンセル"), core::tr("修正する")}) != 1)
+                    return stop("", false);
+                break;
+            case AmendDecision::Ok: break;
+            }
+            git_.amend(std::move(paths), message, std::move(done));
+        });
+    }
+
+    // ---- 直前のコミットの修正 (amend) ----
+
+    // チェックが切り替わった (パネルの表示は済み)。入れたときは直前のメッセージを欄に出し、書きかけは戻せるよう取っておく
+    void amendToggled() {
+        if (!panel_.amending()) {
+            if (panel_.message() == amendLoaded_) panel_.setMessage(amendDraft_);  // 直前のメッセージのままなら、書きかけに戻す
+            amendLoaded_.clear();
+            amendDraft_.clear();
+            if (!committing_) panel_.setNote("", theme::textDim);
+            return;
+        }
+        if (busyWithGit() || !repository_) {
+            panel_.setAmending(false);
+            return refuse(core::tr("ほかの Git の操作が終わってから修正してください"));
+        }
+        amendDraft_ = panel_.message();
+        git_.amendInfo([this](GitAmendInfo info) {
+            if (!panel_.amending()) return;  // 待つ間に切られた
+            if (!info.ok) {
+                panel_.setAmending(false);
+                return refuse(core::trf("直前のコミットを読めません: {}", oneLine(info.error)));
+            }
+            switch (planAmend(info.inputs)) {
+            case AmendDecision::NoCommit:
+                panel_.setAmending(false);
+                return refuse(core::tr("まだコミットがないため、修正できません"));
+            case AmendDecision::Merge:
+                panel_.setAmending(false);
+                return refuse(core::tr("マージコミットは修正できません。ターミナルで操作してください"));
+            case AmendDecision::Pushed:
+                panel_.setNote(core::tr("プッシュ済みのコミットです。修正すると force push が必要になります"), theme::warning);
+                break;
+            case AmendDecision::Ok: panel_.setNote("", theme::textDim); break;
+            }
+            amendLoaded_ = info.message;
+            panel_.setMessage(info.message);
         });
     }
 
@@ -885,6 +966,9 @@ private:
             .set("syncing", syncing_)
             .set("discarding", discarding_)
             .set("switching", switching_)
+            .set("committing", committing_)
+            .set("amend", panel_.amending())
+            .set("message", panel_.message())
             .set("unpushed", std::move(unpushed))
             .set("entries", std::move(entries))
             .set("diff", diff)
@@ -900,6 +984,19 @@ private:
         }
         if (v.find("pull")) {
             pull();
+            return json::Value::makeObject();
+        }
+        if (const json::Value* a = v.find("amend")) {
+            panel_.setAmending(a->truthy());
+            amendToggled();
+            return json::Value::makeObject();
+        }
+        if (const json::Value* m = v.find("setMessage")) {
+            panel_.setMessage(m->str());
+            return json::Value::makeObject();
+        }
+        if (v.find("commit")) {
+            commit();
             return json::Value::makeObject();
         }
         if (const json::Value* b = v.find("switchBranch")) {
@@ -930,7 +1027,7 @@ private:
     GitHistoryPanel history_;
     Timer timer_, first_;
     fs::path root_, watched_;
-    std::string branch_, upstream_, ahead_, diffTarget_;
+    std::string branch_, upstream_, ahead_, diffTarget_, amendLoaded_, amendDraft_;
     std::vector<GitCommit> unpushed_;
     int unpushedTotal_ = 0, behind_ = 0;
     bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;

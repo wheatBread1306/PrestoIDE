@@ -164,6 +164,14 @@ void GitClient::commit(std::vector<std::string> paths, std::string message, std:
     add<GitCommitResult>([this, paths = std::move(paths), message = std::move(message)] { return makeCommit(paths, message); }, std::move(done));
 }
 
+void GitClient::amendInfo(std::function<void(GitAmendInfo)> done) {
+    add<GitAmendInfo>([this] { return readAmendInfo(); }, std::move(done));
+}
+
+void GitClient::amend(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done) {
+    add<GitCommitResult>([this, paths = std::move(paths), message = std::move(message)] { return makeCommit(paths, message, true); }, std::move(done));
+}
+
 bool GitClient::push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done) {
     {
         std::lock_guard lock(m_);
@@ -564,7 +572,36 @@ GitDiscardResult GitClient::makeDiscard(const GitEntry& expected) {
     return {o.ok(), o.ok() ? std::string() : o.text()};
 }
 
-GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, const std::string& message) {
+GitAmendInfo GitClient::readAmendInfo() {
+    if (exe_.empty() || root_.empty()) return {false, {}, {}, core::tr("Git のリポジトリではありません")};
+    GitAmendInfo info;
+    if (!run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok()) {
+        info.ok = true;  // コミットがまだない
+        return info;
+    }
+    info.inputs.hasCommit = true;
+    const Output parent2 = run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD^2"}});
+    info.inputs.isMerge = parent2.ok();
+    Run msg{root_, {L"-c", L"i18n.logOutputEncoding=UTF-8", L"log", L"-1", L"--format=%B"}};
+    const Output m = run(msg);
+    if (!m.ok()) {
+        info.error = m.text();
+        return info;
+    }
+    info.message = core::ensureUtf8(m.out);
+    while (!info.message.empty() && (info.message.back() == '\n' || info.message.back() == '\r')) info.message.pop_back();
+    // 追跡ブランチから辿れるなら、もう push 済み (直すと force push が要る)
+    const Output remote = run({root_, {L"branch", L"-r", L"--contains", L"HEAD"}});
+    if (!remote.ok()) {
+        info.error = remote.text();
+        return info;
+    }
+    info.inputs.pushed = !lines(remote.out).empty() && remote.out.find_first_not_of(" \t\r\n") != std::string::npos;
+    info.ok = true;
+    return info;
+}
+
+GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, const std::string& message, bool amend) {
     if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
     // 保存した直後や、ターミナルで git を使った直後でも、今の状態で決める
     const GitSnapshot now = readStatus(true, {});
@@ -583,7 +620,8 @@ GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, con
         if (!gone) committed.push_back(e.path);
         if (renamed) committed.push_back(e.oldPath);
     }
-    if (staged.empty() && committed.empty()) return {false, core::tr("コミットする変更がありません")};
+    if (staged.empty() && committed.empty() && !amend) return {false, core::tr("コミットする変更がありません")};
+    if (amend && !run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok()) return {false, core::tr("修正するコミットがありません")};
     if (!staged.empty()) {  // パスなしの git add -A は全部を足してしまう
         TempFile file;
         Run r{root_, {L"add", L"-A"}};
@@ -591,13 +629,15 @@ GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, con
         if (!addPaths(r.args, staged, file)) return {false, core::tr("一時ファイルを書けません")};
         if (const Output o = run(r); !o.ok()) return {false, o.text()};
     }
-    if (committed.empty()) return {false, core::tr("コミットする変更がありません")};
+    if (committed.empty() && !amend) return {false, core::tr("コミットする変更がありません")};
     TempFile file;
     Run r{root_, {L"-c", L"i18n.commitEncoding=UTF-8", L"commit", L"--only", L"-F", L"-"}};
+    // メッセージだけを直すときは、index にある別の変更を巻き込まない (--only にパスなし)
+    if (amend) r.args.insert(r.args.begin() + 3, L"--amend");
     r.readOnly = false;
     r.input = message;
     r.timeoutMs = INFINITE;  // フックの長さは分からない
-    if (!addPaths(r.args, committed, file)) return {false, core::tr("一時ファイルを書けません")};
+    if (!committed.empty() && !addPaths(r.args, committed, file)) return {false, core::tr("一時ファイルを書けません")};
     const Output o = run(r);
     return {o.ok(), o.ok() ? std::string() : o.text()};
 }

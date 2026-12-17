@@ -1,4 +1,4 @@
-// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧 (右クリックで 1 ファイルの変更を破棄)、未 push コミット一覧、メッセージ欄、コミット・push・フェッチ・プルのボタン。差分と履歴は下の GitHistoryPanel が持つ
+// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧 (右クリックで 1 ファイルの変更を破棄)、未 push コミット一覧、メッセージ欄、直前のコミットを直す (amend) チェック、コミット・push・フェッチ・プルのボタン。差分と履歴は下の GitHistoryPanel が持つ
 #pragma once
 #include <functional>
 #include <memory>
@@ -52,12 +52,14 @@ public:
     void setMessage(const std::string& text);
     void rejectMessage();                                    // 欄を赤くしてフォーカス
     void setNote(const std::string& text, ui::Color color);  // ボタンの下の 1 行
+    bool amending() const { return amend_; }
+    void setAmending(bool on);                               // 直前のコミットを直すモード (チェックボックスと同じ。通知は出さない)
     void setBusy(bool busy);                                 // コミット中。一覧とボタンを止める
 
     void focusList();
     void focusMessage();
 
-    std::function<void()> shown, commit, push, fetch, pull, openHistory, openBranches;
+    std::function<void()> shown, amendToggled, commit, push, fetch, pull, openHistory, openBranches;
     std::function<void(const GitEntry&)> selectionChanged, open, discard;  // discard は右クリックの「変更を破棄」。確認は受け取った側が出す
     std::function<void(const std::string& hash)> unpushedSelected;
 
@@ -96,8 +98,8 @@ private:
     std::set<std::string> unchecked_;
     std::string selected_, selectedUnpushed_, note_;
     ui::Color noteColor_;
-    ui::Rect fetchButton_, pullButton_, historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_;
-    bool busy_ = false, hoverCommit_ = false, pressedCommit_ = false;
+    ui::Rect fetchButton_, pullButton_, historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_, amendRect_;
+    bool amend_ = false, hoverAmend_ = false, pressedAmend_ = false, busy_ = false, hoverCommit_ = false, pressedCommit_ = false;
     bool hoverPush_ = false, pressedPush_ = false;
     bool hoverFetch_ = false, pressedFetch_ = false, hoverPull_ = false, pressedPull_ = false;
     bool hoverHistory_ = false, pressedHistory_ = false;

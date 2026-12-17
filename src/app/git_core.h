@@ -116,4 +116,15 @@ DiscardPlan planDiscard(const GitEntry& e);
 // git に渡す引数 ("git" 自身は含めない)。パスは必ず 1 つずつ "--" の後ろに置き、リテラルとして扱わせる。断る計画では空
 std::vector<std::string> discardArgs(const DiscardPlan& plan);
 
+// ---- 直前のコミットの修正 (amend)。ここも純粋な判断だけ ----
+
+struct AmendInputs {
+    bool hasCommit = false;  // HEAD にコミットがある
+    bool isMerge = false;    // HEAD が親を 2 つ以上持つ (マージコミット)
+    bool pushed = false;     // HEAD がどれかのリモート追跡ブランチから辿れる (git branch -r --contains HEAD が空でない)
+};
+// NoCommit と Merge は断る。Pushed は、直すと force push が要るので、確認を出してからなら進める。Ok はそのまま進める
+enum class AmendDecision { Ok, NoCommit, Merge, Pushed };
+AmendDecision planAmend(const AmendInputs& in);
+
 }  // namespace app

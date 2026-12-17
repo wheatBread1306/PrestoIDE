@@ -395,7 +395,113 @@ def discard(app):
     app.shot("git_discarded")
 
 
+def amend(app):
+    # 直前のコミットを直す。一時のリポジトリだけ。ここで作るコミットのメッセージに署名の行は付けない
+    git("checkout", "-b", "amend-test")
+    app.wait("amend の準備", lambda s: s["git"]["branch"] == "amend-test" and not s["git"]["committing"], 15)
+    (proj / "am base.txt").write_text("base\n", "utf-8")
+    git("add", "am base.txt")
+    git("commit", "-m", "amend target")
+    app.wait("amend 対象のコミット", lambda s: s["git"]["unpushed"][:1] == ["amend target"], 15)
+    app.key("Alt+9")
+
+    def paths():
+        return [e["path"] for e in app.state()["git"]["entries"]]
+
+    def uncheck_all():
+        for p in paths():
+            app.ask("git", check=p, value=False)
+
+    count = int(git("rev-list", "--count", "HEAD").strip())
+    # 直前のメッセージが欄に入る
+    app.ask("git", setMessage="書きかけ")
+    app.ask("git", amend=True)
+    s = app.wait("メッセージが入る", lambda s: s["git"]["amend"] and s["git"]["message"] == "amend target" and s, 10)
+    c.ok("amend でメッセージが欄に入る", s["git"]["message"] == "amend target", s["git"]["message"])
+    app.shot("git_amend")
+    # 切ると書きかけに戻る
+    app.ask("git", amend=False)
+    s = app.wait("書きかけに戻る", lambda s: not s["git"]["amend"] and s["git"]["message"] == "書きかけ" and s, 10)
+    c.ok("amend を切ると書きかけが戻る", s["git"]["message"] == "書きかけ", s["git"]["message"])
+
+    # メッセージだけ直す (ファイルを選ばない)
+    app.ask("git", amend=True)
+    app.wait("メッセージが入る 2", lambda s: s["git"]["message"] == "amend target", 10)
+    uncheck_all()
+    app.ask("git", setMessage="reworded 日本語\n\n2 行目")
+    app.ask("git", commit=True)
+    app.wait("reword 完了", lambda s: not s["git"]["committing"] and not s["git"]["amend"] and s["git"]["unpushed"][:1] == ["reworded 日本語"], 20)
+    body = git("log", "-1", "--format=%B").strip()
+    c.ok("メッセージだけ直る", body == "reworded 日本語\n\n2 行目", body)
+    c.ok("コミット数は増えない (reword)", int(git("rev-list", "--count", "HEAD").strip()) == count)
+    c.ok("reword はファイルを変えない", git("show", "--name-only", "--format=", "HEAD").splitlines() == ["am base.txt"])
+
+    # ファイルを足す
+    (proj / "am added.txt").write_text("added\n", "utf-8")
+    app.wait("足すファイルが一覧に出る", lambda s: "am added.txt" in [e["path"] for e in s["git"]["entries"]], 15)
+    uncheck_all()
+    app.ask("git", check="am added.txt", value=True)
+    app.ask("git", amend=True)
+    app.wait("メッセージが入る 3", lambda s: s["git"]["message"] == "reworded 日本語\n\n2 行目", 10)
+    app.ask("git", commit=True)
+    app.wait("ファイルを足す", lambda s: not s["git"]["committing"] and "am added.txt" not in [e["path"] for e in s["git"]["entries"]], 20)
+    files = sorted(git("show", "--name-only", "--format=", "HEAD").splitlines())
+    c.ok("選んだファイルが直前のコミットに入る", files == ["am added.txt", "am base.txt"], files)
+    c.ok("コミット数は増えない (足す)", int(git("rev-list", "--count", "HEAD").strip()) == count)
+    c.ok("メッセージは保たれる", git("log", "-1", "--format=%B").strip() == "reworded 日本語\n\n2 行目")
+
+    # push 済み: 確認が出る。キャンセルなら何も変えない。OK でも force push はしない
+    bare = work / "origin.git"
+    git("push", "origin", "amend-test")
+    before = git("rev-parse", "HEAD").strip()
+    (proj / "am later.txt").write_text("later\n", "utf-8")
+    app.wait("後のファイルが一覧に出る", lambda s: "am later.txt" in [e["path"] for e in s["git"]["entries"]], 15)
+    uncheck_all()
+    app.ask("git", check="am later.txt", value=True)
+    app.ask("git", amend=True)
+    app.wait("メッセージが入る 4", lambda s: s["git"]["amend"] and s["git"]["message"] != "", 10)
+    app.ask("git", commit=True)
+    d = app.wait("push 済みの確認", lambda s: s["dialog"], 10)
+    app.shot("git_amend_pushed_confirm")
+    c.ok("確認が force push に触れる", "force push" in d["detail"] and "プッシュ済み" in d["title"], d)
+    app.ask("dialog", button=0)
+    app.wait("確認が閉じる", lambda s: s["dialog"] is None and not s["git"]["committing"], 10)
+    c.ok("キャンセルでは何も変えない", git("rev-parse", "HEAD").strip() == before)
+    app.ask("git", commit=True)
+    app.wait("もう一度確認", lambda s: s["dialog"], 10)
+    app.ask("dialog", button=1)
+    app.wait("push 済みを修正", lambda s: not s["git"]["committing"] and not s["git"]["amend"] and "am later.txt" not in [e["path"] for e in s["git"]["entries"]], 20)
+    c.ok("確認後は修正される", git("rev-parse", "HEAD").strip() != before)
+    c.ok("コミット数は増えない (push 済み)", int(git("rev-list", "--count", "HEAD").strip()) == count)
+    c.ok("force push はされない (bare は元のまま)", git("rev-parse", "refs/heads/amend-test", cwd=bare).strip() == before)
+
+    # まだコミットがない枝では修正できない
+    git("checkout", "--orphan", "amend-empty")
+    app.wait("コミットのない枝", lambda s: s["git"]["branch"] == "amend-empty", 15)
+    app.ask("git", amend=True)
+    s = app.wait("コミットがなければ amend は入らない", lambda s: not s["git"]["amend"] and s, 10)
+    c.ok("コミットがない枝では amend を断る", not s["git"]["amend"])
+    git("checkout", "-f", "amend-test")
+    app.wait("元の枝に戻る", lambda s: s["git"]["branch"] == "amend-test", 15)
+
+    # マージコミットは修正しない
+    git("checkout", "-b", "amend-merge-a")
+    (proj / "am merge a.txt").write_text("a\n", "utf-8")
+    git("add", "-A")
+    git("commit", "-m", "merge side")
+    git("checkout", "amend-test")
+    (proj / "am merge b.txt").write_text("b\n", "utf-8")
+    git("add", "-A")
+    git("commit", "-m", "merge main side")
+    git("merge", "--no-ff", "amend-merge-a", "-m", "amend merge commit")
+    app.wait("マージコミットが先頭", lambda s: s["git"]["unpushed"][:1] == ["amend merge commit"], 15)
+    merged = git("rev-parse", "HEAD").strip()
+    app.ask("git", amend=True)
+    s = app.wait("マージには amend が入らない", lambda s: not s["git"]["amend"] and s, 10)
+    c.ok("マージコミットは断る", not s["git"]["amend"] and git("rev-parse", "HEAD").strip() == merged)
+
+
 with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
-    for f in (changes, commit, outside, history, push, branches, pull, discard):
+    for f in (changes, commit, outside, history, push, branches, pull, discard, amend):
         c.step(f.__name__, lambda: f(app))
 c.finish()

@@ -34,6 +34,12 @@ struct GitCommitResult {
     bool ok = false;
     std::string output;  // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitAmendInfo {
+    bool ok = false;
+    AmendInputs inputs;
+    std::string message;  // 直前のコミットのメッセージ (git log -1 --format=%B)
+    std::string error;    // ok でないときの理由
+};
 struct GitPushResult {
     bool ok = false;
     bool rejected = false;  // 送り先が進んでいて拒否された
@@ -93,6 +99,10 @@ public:
     void showCommit(std::string hash, std::function<void(std::string)> done);
     // 今の状態を読み直し、paths にあるものだけをコミットする
     void commit(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done);
+    // 直前のコミットを読む (メッセージ、マージか、push 済みか)。amend の前の判断に使う
+    void amendInfo(std::function<void(GitAmendInfo)> done);
+    // paths (空でもよい) を直前のコミットに足し、メッセージを message にして git commit --amend する。force push はしない
+    void amend(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done);
     // 今のブランチを別スレッドで push する。実行中なら始めず false を返す
     // branch は画面に出ているブランチ。今のものと違っていたら送らない
     bool push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done);
@@ -149,7 +159,8 @@ private:
     GitSwitchResult makeSwitch(const std::string& name, bool create);
     GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
     GitDiscardResult makeDiscard(const GitEntry& expected);
-    GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
+    GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message, bool amend = false);
+    GitAmendInfo readAmendInfo();
     GitSyncResult makeFetch(const core::Environment& search);
     GitSyncResult makePull(const std::string& expected, const core::Environment& search);
     // 取得などで使う git.exe と root_ を決める。見つからなければ説明を返す

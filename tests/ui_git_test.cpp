@@ -332,3 +332,17 @@ TEST_CASE("discard_args") {
 #else
 TEST_CASE("未実装") { FAIL("app/git_core.cpp がない"); }
 #endif
+
+TEST_CASE("amend_plan") {
+    using D = app::AmendDecision;
+    const auto plan = [](bool hasCommit, bool isMerge, bool pushed) { return app::planAmend({hasCommit, isMerge, pushed}); };
+    CHECK(plan(true, false, false) == D::Ok);
+    // push 済みは確認が要る (force push が必要になる)
+    CHECK(plan(true, false, true) == D::Pushed);
+    // コミットがなければ断る。ほかの値には左右されない
+    CHECK(plan(false, false, false) == D::NoCommit);
+    CHECK(plan(false, true, true) == D::NoCommit);
+    // マージコミットは push 済みかどうかに関わらず断る
+    CHECK(plan(true, true, false) == D::Merge);
+    CHECK(plan(true, true, true) == D::Merge);
+}

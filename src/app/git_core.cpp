@@ -396,4 +396,10 @@ std::vector<std::string> discardArgs(const DiscardPlan& plan) {
     return a;
 }
 
+AmendDecision planAmend(const AmendInputs& in) {
+    if (!in.hasCommit) return AmendDecision::NoCommit;
+    if (in.isMerge) return AmendDecision::Merge;  // マージコミットは直さない (ターミナルで)
+    return in.pushed ? AmendDecision::Pushed : AmendDecision::Ok;
+}
+
 }  // namespace app
