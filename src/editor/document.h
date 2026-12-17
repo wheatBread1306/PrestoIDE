@@ -20,7 +20,9 @@ inline constexpr int tint = 3;        // 16 色まで
 inline constexpr int tintCount = 16;
 inline constexpr int frameLine = 19, execLine = 20;  // 番号の大きい方が上に塗られる
 inline constexpr int execArrow = 21;
+inline constexpr int gitAdded = 22, gitModified = 23, gitDeleted = 24;  // 行番号の隣の変更マーカー
 inline constexpr unsigned marginMask = 0b111u | 1u << execArrow;
+inline constexpr unsigned gitMask = 1u << gitAdded | 1u << gitModified | 1u << gitDeleted;
 }  // namespace ids
 
 uint64_t hashBytes(std::string_view bytes);

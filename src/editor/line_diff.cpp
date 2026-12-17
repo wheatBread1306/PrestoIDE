@@ -146,4 +146,20 @@ std::vector<LineChange> diffLines(std::string_view oldText, std::string_view new
     return result;
 }
 
+std::vector<std::optional<ChangeKind>> gutterMarks(const std::vector<LineChange>& changes, int lineCount) {
+    std::vector<std::optional<ChangeKind>> marks;
+    if (lineCount <= 0) return marks;
+    marks.assign(static_cast<size_t>(lineCount), std::nullopt);
+    for (const auto& ch : changes) {
+        if (ch.kind == ChangeKind::Deleted) {
+            const int line = std::clamp(ch.line, 0, lineCount - 1);
+            if (!marks[static_cast<size_t>(line)]) marks[static_cast<size_t>(line)] = ChangeKind::Deleted;
+            continue;
+        }
+        const int end = std::min(ch.line + std::max(ch.count, 1), lineCount);
+        for (int line = std::max(ch.line, 0); line < end; ++line) marks[static_cast<size_t>(line)] = ch.kind;
+    }
+    return marks;
+}
+
 }  // namespace editor

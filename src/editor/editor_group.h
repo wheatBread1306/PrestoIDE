@@ -102,6 +102,7 @@ public:
     void updateCaretLine();
     void updateBraces();
     void updateOverview();
+    void updateGitMarks();  // doc->changes をガターの変更マーカーに反映する
     void applyHints(bool visible);
     void clearOccurrences();
     void clearOccurrenceStateOnly();

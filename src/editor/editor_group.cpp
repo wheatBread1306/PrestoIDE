@@ -107,6 +107,9 @@ void EditorGroup::setUpView(const std::vector<ui::Color>& tints, int zoom) {
     sci(h, SCI_SETMARGINMASKN, 0, static_cast<LPARAM>(ids::marginMask));
     sci(h, SCI_SETMARGINTYPEN, 1, SC_MARGIN_NUMBER);
     sci(h, SCI_SETMARGINMASKN, 1, 0);
+    sci(h, SCI_SETMARGINTYPEN, 2, SC_MARGIN_COLOUR);
+    sci(h, SCI_SETMARGINBACKN, 2, static_cast<LPARAM>(theme::editorBg.ref()));
+    sci(h, SCI_SETMARGINMASKN, 2, static_cast<LPARAM>(ids::gitMask));
     sci(h, SCI_SETMARGINSENSITIVEN, 0, 1);
     sci(h, SCI_SETMARGINSENSITIVEN, 1, 1);
     sci(h, SCI_SETMARGINLEFT, 0, px(6));
@@ -118,6 +121,9 @@ void EditorGroup::setUpView(const std::vector<ui::Color>& tints, int zoom) {
     marker(ids::breakpoint, SC_MARK_CIRCLE, theme::breakpoint, theme::breakpoint);
     marker(ids::breakpoint + 1, SC_MARK_CIRCLEPLUS, theme::text, theme::breakpoint);
     marker(ids::breakpoint + 2, SC_MARK_CIRCLE, theme::breakpoint, theme::editorBg);
+    marker(ids::gitAdded, SC_MARK_FULLRECT, theme::gitAdded, theme::gitAdded);
+    marker(ids::gitModified, SC_MARK_FULLRECT, theme::gitModified, theme::gitModified);
+    marker(ids::gitDeleted, SC_MARK_FULLRECT, theme::gitDeleted, theme::gitDeleted);
     marker(ids::frameLine, SC_MARK_BACKGROUND, theme::text, theme::frameLine);
     marker(ids::execLine, SC_MARK_BACKGROUND, theme::text, theme::execLine);
     marker(ids::execArrow, SC_MARK_SHORTARROW, theme::warning, theme::warning);
@@ -211,6 +217,7 @@ void EditorGroup::attachFileTab(GroupTab* t, bool showSci, bool hintsVisible) {
     updateMargins();
     updateCaretLine();
     updateBraces();
+    updateGitMarks();
     updateOverview();
     switching_ = false;
     findBar_->documentChanged(true);
@@ -273,12 +280,24 @@ void EditorGroup::updateMargins() {
     const std::string sample(static_cast<size_t>(digits), '9');
     sci(sci_, SCI_SETMARGINWIDTHN, 0, px(20));
     sci(sci_, SCI_SETMARGINWIDTHN, 1, sci(sci_, SCI_TEXTWIDTH, STYLE_LINENUMBER, reinterpret_cast<LPARAM>(sample.c_str())) + px(6));
+    sci(sci_, SCI_SETMARGINWIDTHN, 2, px(4));
+}
+
+void EditorGroup::updateGitMarks() {
+    for (const int id : {ids::gitAdded, ids::gitModified, ids::gitDeleted}) sci(sci_, SCI_MARKERDELETEALL, static_cast<WPARAM>(id));
+    if (!fileTab_ || !fileTab_->doc) return;
+    const auto marks = gutterMarks(fileTab_->doc->changes, static_cast<int>(sci(sci_, SCI_GETLINECOUNT)));
+    for (size_t line = 0; line < marks.size(); ++line) {
+        if (!marks[line]) continue;
+        const int id = *marks[line] == ChangeKind::Added ? ids::gitAdded : *marks[line] == ChangeKind::Modified ? ids::gitModified : ids::gitDeleted;
+        sci(sci_, SCI_MARKERADD, line, id);
+    }
 }
 
 void EditorGroup::updateCaretLine() {
     const LRESULT line = sci(sci_, SCI_LINEFROMPOSITION, static_cast<WPARAM>(sci(sci_, SCI_GETCURRENTPOS)));
     const auto marks = static_cast<unsigned>(sci(sci_, SCI_MARKERGET, static_cast<WPARAM>(line)));
-    if ((marks & ~ids::marginMask) == 0) sci(sci_, SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK, rgba(theme::caretLine));
+    if ((marks & ~(ids::marginMask | ids::gitMask)) == 0) sci(sci_, SCI_SETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK, rgba(theme::caretLine));
     else sci(sci_, SCI_RESETELEMENTCOLOUR, SC_ELEMENT_CARET_LINE_BACK);
 }
 

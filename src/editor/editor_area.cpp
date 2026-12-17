@@ -146,7 +146,9 @@ void EditorAreaImpl::setChanges(Document* d, std::vector<LineChange> list) {
     if (!doc) return;
     doc->changes = std::move(list);
     for (const auto& g : groups_) {
-        if (g->attachedDoc() == doc) g->updateOverview();
+        if (g->attachedDoc() != doc) continue;
+        g->updateGitMarks();
+        g->updateOverview();
     }
 }
 
