@@ -1,0 +1,13 @@
+[0/1] Re-running CMake...
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: S:/Documents/Projects/cpp-editor/build-mid-e/lock-b
+[1/3] Building RC object CMakeFiles\l.dir\a.rc.res
+FAILED: [code=1] CMakeFiles/l.dir/a.rc.res 
+S:/Documents/Projects/cpp-editor/tools/cmake/bin/cmcldeps.exe RC S:\Documents\Projects\cpp-editor\build-mid-e\lock\a.rc CMakeFiles\l.dir\a.rc.res.d CMakeFiles\l.dir\a.rc.res "メモ: インクルード ファイル:  " "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe" "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe"   -DWIN32 -D_DEBUG /fo CMakeFiles\l.dir\a.rc.res S:\Documents\Projects\cpp-editor\build-mid-e\lock\a.rc
+Microsoft (R) Windows (R) Resource Compiler Version 10.0.10011.16384
+Copyright (C) Microsoft Corporation.  All rights reserved.
+
+
+S:\Documents\Projects\cpp-editor\build-mid-e\lock\a.rc(1) : error RC2135 : file not found: none.ico
+ninja: build stopped: subcommand failed.

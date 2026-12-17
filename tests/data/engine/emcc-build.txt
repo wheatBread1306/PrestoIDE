@@ -1,0 +1,105 @@
+[1/9] Building CXX object CMakeFiles/noinc.dir/日本_語/noinc.cpp.o
+FAILED: [code=1] CMakeFiles/noinc.dir/日本_語/noinc.cpp.o 
+C:\Users\narik\emsdk\upstream\emscripten\em++.exe   -g -std=gnu++20 -Wall -Wextra -MD -MT CMakeFiles/noinc.dir/日本_語/noinc.cpp.o -MF CMakeFiles\noinc.dir\日本_語\noinc.cpp.o.d -o CMakeFiles/noinc.dir/日本_語/noinc.cpp.o -c "S:/Documents/Projects/cpp-editor/build-mid-e/diag/日本 語/noinc.cpp"
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/日本 語/noinc.cpp:1:10: fatal error: 'なし.h' file not found
+    1 | #include "なし.h"
+      |          ^~~~~~~~
+1 error generated.
+[2/9] Building CXX object CMakeFiles/nolink.dir/nolink.cpp.o
+In file included from S:/Documents/Projects/cpp-editor/build-mid-e/diag/nolink.cpp:1:
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:50: warning: implicit conversion from 'double' to 'int' changes value from 3.5 to 3 [-Wliteral-conversion]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                                              ~   ^~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:27: warning: unused parameter 'unusedParam' [-Wunused-parameter]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                           ^
+2 warnings generated.
+[3/9] Building CXX object CMakeFiles/warn.dir/warn2.cpp.o
+In file included from S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn2.cpp:1:
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:50: warning: implicit conversion from 'double' to 'int' changes value from 3.5 to 3 [-Wliteral-conversion]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                                              ~   ^~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:27: warning: unused parameter 'unusedParam' [-Wunused-parameter]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                           ^
+2 warnings generated.
+[4/9] Building CXX object CMakeFiles/warn.dir/warn.cpp.o
+In file included from S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:1:
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:50: warning: implicit conversion from 'double' to 'int' changes value from 3.5 to 3 [-Wliteral-conversion]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                                              ~   ^~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:2:9: warning: unknown pragma ignored [-Wunknown-pragmas]
+    2 | #pragma warning(disable : 4189)
+      |         ^
+In file included from S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:1:
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:27: warning: unused parameter 'unusedParam' [-Wunused-parameter]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                           ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:5:72: warning: 'oldOne' is deprecated: 古い関数 [-Wdeprecated-declarations]
+    5 | int main(int argc, char** argv) { unsigned u = 3; if (u > argc) return oldOne(); return headerWarn(1); }
+      |                                                                        ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:3:3: note: 'oldOne' has been explicitly marked deprecated here
+    3 | [[deprecated("古い関数")]] int oldOne();
+      |   ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:5:27: warning: unused parameter 'argv' [-Wunused-parameter]
+    5 | int main(int argc, char** argv) { unsigned u = 3; if (u > argc) return oldOne(); return headerWarn(1); }
+      |                           ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/warn.cpp:5:57: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+    5 | int main(int argc, char** argv) { unsigned u = 3; if (u > argc) return oldOne(); return headerWarn(1); }
+      |                                                       ~ ^ ~~~~
+6 warnings generated.
+[5/9] Building CXX object CMakeFiles/bad.dir/bad.cpp.o
+FAILED: [code=1] CMakeFiles/bad.dir/bad.cpp.o 
+C:\Users\narik\emsdk\upstream\emscripten\em++.exe   -g -std=gnu++20 -Wall -Wextra -MD -MT CMakeFiles/bad.dir/bad.cpp.o -MF CMakeFiles\bad.dir\bad.cpp.o.d -o CMakeFiles/bad.dir/bad.cpp.o -c S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp
+In file included from S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:1:
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:50: warning: implicit conversion from 'double' to 'int' changes value from 3.5 to 3 [-Wliteral-conversion]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                                              ~   ^~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag\h.h:2:27: warning: unused parameter 'unusedParam' [-Wunused-parameter]
+    2 | inline int headerWarn(int unusedParam) { int x = 3.5; return x; }
+      |                           ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:5:15: error: use of undeclared identifier 'undeclaredName'
+    5 |     int 数 = undeclaredName;
+      |              ^~~~~~~~~~~~~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:6:17: error: no viable conversion from 'int' to 'std::string' (aka 'basic_string<char>')
+    6 |     std::string s = 5;
+      |                 ^   ~
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:959:33: note: candidate constructor not viable: no known conversion from 'int' to 'const std::string &' for 1st argument
+  959 |   _LIBCPP_CONSTEXPR_SINCE_CXX20 basic_string(const basic_string& __str)
+      |                                 ^            ~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:977:55: note: candidate constructor not viable: no known conversion from 'int' to 'std::string &&' for 1st argument
+  977 |   _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 basic_string(basic_string&& __str)
+      |                                                       ^            ~~~~~~~~~~~~~~~~~~~~
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:1010:3: note: candidate constructor template not viable: no known conversion from 'int' to 'const char * _Nonnull' for 1st argument
+ 1010 |   basic_string(const _CharT* _LIBCPP_DIAGNOSE_NULLPTR __s, const _Allocator& __a = _Allocator())
+      |   ^            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:1119:33: note: candidate constructor not viable: no known conversion from 'int' to 'initializer_list<char>' for 1st argument
+ 1119 |   _LIBCPP_CONSTEXPR_SINCE_CXX20 basic_string(initializer_list<_CharT> __il, const _Allocator& __a = _Allocator())
+      |                                 ^            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:949:64: note: explicit constructor is not a candidate
+  949 |   _LIBCPP_HIDE_FROM_ABI _LIBCPP_CONSTEXPR_SINCE_CXX20 explicit basic_string(const allocator_type& __a)
+      |                                                                ^
+C:\Users\narik\emsdk\upstream\emscripten\cache\sysroot/include/c++/v1\string:1091:42: note: explicit constructor is not a candidate
+ 1091 |   _LIBCPP_CONSTEXPR_SINCE_CXX20 explicit basic_string(const _Tp& __t, const allocator_type& __a = allocator_type())
+      |                                          ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:8:13: error: expected ')'
+    8 |     foo(1, 2;
+      |             ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:8:8: note: to match this '('
+    8 |     foo(1, 2;
+      |        ^
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:3:45: error: member reference base type 'int' is not a structure or union
+    3 | template <class T> int twice(T v) { return v.nope(); }
+      |                                            ~^~~~~
+S:/Documents/Projects/cpp-editor/build-mid-e/diag/bad.cpp:7:5: note: in instantiation of function template specialization 'twice<int>' requested here
+    7 |     twice(1);
+      |     ^
+2 warnings and 4 errors generated.
+[6/9] Linking CXX executable nolink.js
+FAILED: [code=1] nolink.js 
+C:\windows\system32\cmd.exe /C "cd . && C:\Users\narik\emsdk\upstream\emscripten\em++.exe -g  CMakeFiles/nolink.dir/nolink.cpp.o -o nolink.js   && cd ."
+wasm-ld: error: CMakeFiles/nolink.dir/nolink.cpp.o: undefined symbol: missing(int)
+wasm-ld: error: CMakeFiles/nolink.dir/nolink.cpp.o: undefined symbol: missingC
+em++: error: ''C:\Users\narik\emsdk/upstream/bin\wasm-ld.exe' -o nolink.wasm 'C:\Users\narik\AppData\Local\Temp\tmpjq51j3h4libemscripten_js_symbols.so' -Bstatic --export=__rodata_start --export=__rodata_end --export=emscripten_stack_get_end --export=emscripten_stack_get_free --export=emscripten_stack_get_base --export=emscripten_stack_get_current --export=emscripten_stack_init --export=_emscripten_stack_alloc --export=setThrew --export=__wasm_call_ctors --export=_emscripten_stack_restore --export-if-defined=__start_em_asm --export-if-defined=__stop_em_asm --export-if-defined=__start_em_lib_deps --export-if-defined=__stop_em_lib_deps --export-if-defined=__start_em_js --export-if-defined=__stop_em_js --export-if-defined=__start_em_embind --export-if-defined=__stop_em_embind --export-if-defined=main --export-if-defined=__main_argc_argv --export-if-defined=fflush --export-table -z stack-size=65536 --no-growable-memory --initial-heap=16777216 --no-entry --stack-first --table-base=1 CMakeFiles/nolink.dir/nolink.cpp.o '-LC:\Users\narik\emsdk\upstream\emscripten\cache\sysroot\lib\wasm32-emscripten' '-LC:\Users\narik\emsdk\upstream\emscripten\src\lib' -lGL-getprocaddr -lal -lhtml5 -lstubs-debug -lnoexit -lc-debug -ldlmalloc-debug -lemcc -lclang_rt.builtins -lc++-debug-noexcept -lc++abi-debug-noexcept -lsockets -mllvm -combiner-global-alias-analysis=false -mllvm -enable-emscripten-sjlj -mllvm -disable-lsr' failed (returned 1)
+[7/9] Linking CXX executable warn.js
+ninja: build stopped: cannot make progress due to previous errors.

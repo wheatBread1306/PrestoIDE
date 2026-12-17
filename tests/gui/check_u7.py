@@ -1,0 +1,194 @@
+"""U7: Git (左の変更一覧、ボトムの履歴グラフと差分、コミット、外での操作)。  python tests/gui/check_u7.py --dir build-u7"""
+import os
+import subprocess
+
+from guilib import App, Checker, make_project, setup
+
+exe, work = setup("u7")
+c = Checker()
+proj = make_project(work / "proj 日本")
+new_file = "新しい ファイル.txt"
+git_env = dict(GIT_CONFIG_GLOBAL="NUL", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd or proj, env=dict(os.environ, **git_env),
+                          capture_output=True, check=True).stdout.decode("utf-8")
+
+
+git("init", "-b", "main")
+git("add", "-A")
+git("commit", "-m", "first")
+main = proj / "src/main.cpp"
+main.write_text(main.read_text("utf-8").replace("int sum = 0;", "int sum = 1;"), "utf-8", newline="\n")
+(proj / new_file).write_text("hello\n", "utf-8")
+(proj / "src/shape.h").write_text("#pragma once\n", "utf-8")
+
+
+def changes(app):
+    # ソース管理を開く前から、エクスプローラーに印が付く。閉じたフォルダーには中の変更をまとめて出す
+    m = app.wait("エクスプローラーの印", lambda s: len(s["treeMarks"]) >= 2 and s["treeMarks"], 20)
+    c.ok("エクスプローラーの印", m.get("src") == "M" and m.get(new_file) == "?" and "CMakeLists.txt" not in m, m)
+    app.open(main, 0, 0)
+    m = app.wait("開いたフォルダーの中の印", lambda s: s["treeMarks"].get("main.cpp") and s["treeMarks"], 10)
+    c.ok("開いたフォルダーの中の印", m.get("main.cpp") == "M" and m.get("shape.h") == "M" and m.get("src") == "M", m)
+    app.shot("tree_marks")
+    app.key("Alt+9")
+    s = app.wait("左の Git と一覧", lambda s: s["left"] == "git" and len(s["git"]["entries"]) == 3 and s, 20)
+    c.ok("枝の名前", s["git"]["branch"] == "main" and "main" in s["status"]["git"])
+    c.ok("一覧の更新だけではボトムを開かない", s["panel"] == "", s["panel"])
+    app.ask("git", select="src/main.cpp")
+    s = app.wait("差分とボトム表示", lambda s: s["panel"] == "git" and "sum" in s["git"]["diff"] and s, 10)
+    c.ok("差分", "int sum = 0;" in s["git"]["diff"] and "int sum = 1;" in s["git"]["diff"])
+    app.shot("git")
+    app.ask("git", select=new_file)
+    app.wait("新しいファイルの差分", lambda s: "hello" in s["git"]["diff"], 10)
+
+
+def commit(app):
+    app.ask("git", check="src/shape.h", value=False)
+    app.key("Ctrl+K")
+    app.type('直した "引用"\n\n2 行目')
+    app.key("Ctrl+Enter")
+    app.wait("コミット", lambda s: [e["path"] for e in s["git"]["entries"]] == ["src/shape.h"], 20)
+    body = git("log", "-1", "--format=%B").strip()
+    c.ok("メッセージ", body == '直した "引用"\n\n2 行目', body)
+    files = git("show", "--name-only", "--format=", "HEAD").splitlines()
+    c.ok("選んだものだけ", sorted(files) == sorted(["src/main.cpp", new_file]), files)
+
+
+def outside(app):
+    git("checkout", "--", "src/shape.h")
+    app.wait("外での操作に追いつく", lambda s: not s["git"]["entries"], 10)
+    c.ok("外での操作に追いつく", True)
+
+
+def history(app):
+    # 枝を分けてマージした履歴を作る
+    git("checkout", "-b", "feat")
+    (proj / "feat.txt").write_text("from feat\n", "utf-8")
+    git("add", "feat.txt")
+    git("commit", "-m", "feat commit")
+    git("checkout", "main")
+    (proj / "main.txt").write_text("from main\n", "utf-8")
+    git("add", "main.txt")
+    git("commit", "-m", "main commit")
+    git("merge", "--no-ff", "feat", "-m", "merge feat")
+
+    app.command("git.history")
+    s = app.wait("履歴グラフの読み込み",
+                 lambda s: s["panel"] == "git" and s["git"]["history"]["rows"] >= 5 and
+                 "merge feat" in s["git"]["history"]["subjects"] and s, 15)
+    h = s["git"]["history"]
+    c.ok("分岐とマージで列が 2 以上", h["columns"] >= 2, h)
+    app.shot("git_history")
+
+    app.ask("git", historySelect="feat commit")
+    s = app.wait("コミット選択で差分が出る",
+                 lambda s: "from feat" in s["git"]["diff"] and "Author:" in s["git"]["diff"] and s, 10)
+    c.ok("コミットの情報と差分", "feat commit" in s["git"]["diff"] and "from feat" in s["git"]["diff"])
+    app.shot("git_history_diff")
+
+    # 外でのコミットに追いつく
+    (proj / "outside.txt").write_text("outside\n", "utf-8")
+    git("add", "outside.txt")
+    git("commit", "-m", "outside commit")
+    s = app.wait("外でのコミットに履歴が追いつく",
+                 lambda s: s["git"]["history"]["subjects"][:1] == ["outside commit"] and s, 15)
+    c.ok("外でのコミットが履歴に出る", s["git"]["history"]["subjects"][0] == "outside commit", s["git"]["history"])
+
+
+def push(app):
+    # 一時フォルダの bare リポジトリを origin にする (外のネットワークには一切送らない)
+    bare = work / "origin.git"
+    git("init", "--bare", "-b", "main", str(bare), cwd=work)
+    git("remote", "add", "origin", str(bare))
+
+    (proj / "publish.txt").write_text("before publish\n", "utf-8")
+    git("add", "publish.txt")
+    git("commit", "-m", "before publish")
+
+    s = app.wait("未 push 一覧が出る (追跡先なし)",
+                 lambda s: s["git"]["upstream"] == "" and s["git"]["unpushed"][:1] == ["before publish"] and s, 15)
+    c.ok("未 push 一覧", "before publish" in s["git"]["unpushed"] and "outside commit" in s["git"]["unpushed"], s["git"]["unpushed"])
+    app.shot("git_unpushed")
+
+    # 未 push の行を選ぶと下の Git タブに差分が出る
+    app.ask("git", unpushedSelect="before publish")
+    s = app.wait("未 push コミットの差分",
+                 lambda s: s["panel"] == "git" and "before publish" in s["git"]["diff"] and s, 10)
+    c.ok("未 push の差分", "before publish" in s["git"]["diff"])
+
+    # 追跡先なしの公開 (git push -u origin ...)
+    app.command("git.push")
+    s = app.wait("追跡先なしの公開",
+                 lambda s: not s["git"]["pushing"] and s["git"]["upstream"] == "origin/main" and not s["git"]["unpushed"] and s, 20)
+    c.ok("公開で追跡先が設定される", s["git"]["upstream"] == "origin/main" and not s["git"]["unpushed"], s["git"])
+    c.ok("bare に main が届く", git("rev-parse", "refs/heads/main", cwd=bare).strip() == git("rev-parse", "HEAD").strip())
+
+    # 追跡先ありの未 push と push 成功
+    (proj / "push1.txt").write_text("pushed content\n", "utf-8")
+    git("add", "push1.txt")
+    git("commit", "-m", "push test 1")
+    s = app.wait("追跡先ありの未 push 一覧",
+                 lambda s: s["git"]["unpushed"] == ["push test 1"] and s, 15)
+    c.ok("未 push が 1 件", s["git"]["unpushed"] == ["push test 1"], s["git"]["unpushed"])
+    app.shot("git_push_ready")
+
+    app.command("git.push")
+    s = app.wait("push 成功",
+                 lambda s: not s["git"]["pushing"] and not s["git"]["unpushed"] and s, 20)
+    c.ok("push 後は未 push が 0 件", not s["git"]["unpushed"], s["git"])
+    c.ok("bare が更新された", git("rev-parse", "refs/heads/main", cwd=bare).strip() == git("rev-parse", "HEAD").strip())
+    app.shot("git_pushed")
+
+    # 送り先が進んでいて拒否される場合
+    other = work / "other"
+    git("clone", str(bare), str(other), cwd=work)
+    (other / "remote.txt").write_text("from remote\n", "utf-8")
+    git("add", "remote.txt", cwd=other)
+    git("commit", "-m", "remote ahead", cwd=other)
+    git("push", "origin", "HEAD:refs/heads/main", cwd=other)
+
+    (proj / "local.txt").write_text("from local\n", "utf-8")
+    git("add", "local.txt")
+    git("commit", "-m", "local diverge")
+    app.wait("競合前の未 push 一覧", lambda s: s["git"]["unpushed"] == ["local diverge"], 15)
+
+    app.command("git.push")
+    s = app.wait("送り先が進んでいて拒否",
+                 lambda s: not s["git"]["pushing"] and "先にプルが必要です" in s["git"]["output"] and s, 20)
+    c.ok("拒否時に pull 案内が出る", "先にプルが必要です（ターミナルで git pull）" in s["git"]["output"], s["git"]["output"])
+    c.ok("拒否後は未 push が残る", s["git"]["unpushed"] == ["local diverge"], s["git"]["unpushed"])
+    app.shot("git_push_rejected")
+
+    # origin/main から作った枝の push で、main を書き換えない
+    before = git("rev-parse", "refs/heads/main", cwd=bare).strip()
+    git("checkout", "-b", "topic", "--track", "origin/main")
+    (proj / "topic.txt").write_text("topic\n", "utf-8")
+    git("add", "topic.txt")
+    git("commit", "-m", "topic commit")
+    app.wait("別の枝の未 push", lambda s: s["git"]["branch"] == "topic" and s["git"]["unpushed"] == ["topic commit"], 15)
+    app.shot("git_publish_topic")
+    app.command("git.push")
+    s = app.wait("同じ名前で公開", lambda s: not s["git"]["pushing"] and s["git"]["upstream"] == "origin/topic" and s, 20)
+    c.ok("送り先の main は変わらない", git("rev-parse", "refs/heads/main", cwd=bare).strip() == before)
+    c.ok("送り先に topic ができる", git("rev-parse", "refs/heads/topic", cwd=bare).strip() == git("rev-parse", "HEAD").strip())
+    fork = work / "fork.git"
+    git("init", "--bare", "-b", "main", str(fork), cwd=work)
+    git("remote", "add", "fork", str(fork))
+    git("config", "branch.topic.pushRemote", "fork")
+    (proj / "topic.txt").write_text("topic 2\n", "utf-8")
+    git("commit", "-am", "topic to fork")
+    app.wait("フォークへ送る前", lambda s: s["git"]["unpushed"] == ["topic to fork"], 15)
+    app.command("git.push")
+    app.wait("フォークへの push", lambda s: not s["git"]["pushing"], 20)
+    c.ok("pushRemote の設定に従う", git("rev-parse", "refs/heads/topic", cwd=fork).strip() == git("rev-parse", "HEAD").strip())
+    c.ok("追跡先には送らない", git("rev-parse", "refs/heads/topic", cwd=bare).strip() == git("rev-parse", "HEAD~1").strip())
+
+
+with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
+    for f in (changes, commit, outside, history, push):
+        c.step(f.__name__, lambda: f(app))
+c.finish()

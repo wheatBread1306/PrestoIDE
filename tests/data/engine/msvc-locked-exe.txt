@@ -1,0 +1,10 @@
+[1/2] Building CXX object CMakeFiles\l.dir\lock.cpp.obj
+メモ: インクルード ファイル:  C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\windows.h
+メモ: インクルード ファイル:   C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\winapifamily.h
+メモ: インクルード ファイル:    C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\winpackagefamily.h
+[2/2] Linking CXX executable l.exe
+FAILED: [code=4294967295] l.exe 
+C:\windows\system32\cmd.exe /C "cd . && S:\Documents\Projects\cpp-editor\tools\cmake\bin\cmake.exe -E vs_link_exe --msvc-ver=1952 --intdir=CMakeFiles\l.dir --rc="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe" --mt="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\mt.exe" --manifests  -- "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\link.exe" /nologo CMakeFiles\l.dir\lock.cpp.obj  /out:l.exe /implib:l.lib /pdb:l.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+LINK Pass 1: command "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\link.exe /nologo CMakeFiles\l.dir\lock.cpp.obj /out:l.exe /implib:l.lib /pdb:l.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\l.dir/intermediate.manifest CMakeFiles\l.dir/manifest.res" failed (exit code 1168) with the following output:
+LINK : fatal error LNK1168: l.exe を書き込み用に開けません (エラー コード: 32)
+ninja: build stopped: subcommand failed.

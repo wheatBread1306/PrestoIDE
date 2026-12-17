@@ -1,0 +1,10 @@
+{
+  "name": "hello",
+  "title": "Hello プラグイン",
+  "exe": "bin/plugin-hello.exe",
+  "args": [],
+  "commands": [
+    { "id": "show", "title": "Hello を表示" },
+    { "id": "refresh", "title": "Hello を更新" }
+  ]
+}

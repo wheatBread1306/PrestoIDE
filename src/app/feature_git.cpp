@@ -1,0 +1,591 @@
+// Git の変更一覧・コミット・push (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
+// pull や枝の操作、変更の取り消しはターミナルに任せる
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
+#include <utility>
+
+#include "app/code_timer.h"
+#include "app/features.h"
+#include "app/git_client.h"
+#include "app/git_history.h"
+#include "app/git_panel.h"
+#include "core/files.h"
+#include "core/i18n.h"
+#include "core/text.h"
+#include "editor/line_diff.h"
+#include "editor/worker.h"
+
+namespace app {
+
+namespace fs = std::filesystem;
+namespace theme = ui::theme;
+
+namespace {
+
+constexpr UINT kDelayMs = 500;
+constexpr UINT kDiffDelayMs = 300;
+constexpr int kLogPageSize = 500;
+
+bool below(const fs::path& rel) { return !rel.empty() && *rel.begin() != L".." && !rel.is_absolute(); }
+
+// .git の中で、状態が変わったと分かるものだけ。objects や *.lock は数が多いので見ない
+bool gitFileMatters(const fs::path& inGitDir) {
+    if (inGitDir.extension() == L".lock" || inGitDir.empty()) return false;
+    const std::wstring first = inGitDir.begin()->wstring();
+    return first == L"index" || first == L"HEAD" || first == L"ORIG_HEAD" || first == L"refs" || first == L"packed-refs" || first == L"config";
+}
+
+// 履歴に影響するもの (HEAD と refs)
+bool gitRefsMatters(const fs::path& inGitDir) {
+    if (inGitDir.extension() == L".lock" || inGitDir.empty()) return false;
+    const std::wstring first = inGitDir.begin()->wstring();
+    return first == L"HEAD" || first == L"ORIG_HEAD" || first == L"refs" || first == L"packed-refs";
+}
+
+bool matters(const fs::path& file, const fs::path& root) {
+    const fs::path rel = file.lexically_relative(root);
+    if (!below(rel)) return true;
+    if (*rel.begin() == L".git") {
+        const fs::path inside = rel.lexically_relative(L".git");
+        return inside == L"." || gitFileMatters(inside);
+    }
+    return std::ranges::none_of(rel.parent_path(), [](const fs::path& part) { return ignoredDir(part.native()); });
+}
+
+class GitFeature : public Feature {
+public:
+    explicit GitFeature(Shell& shell)
+        : shell_(shell),
+          panel_(shell.leftParent()),
+          history_(shell.panelParent()),
+          timer_([this] { refresh(); }),
+          first_([this] { begin(); }),
+          git_(shell.root(), shell.post()) {
+        panel_.shown = [this] {
+            opened_ = true;
+            refresh();
+        };
+        panel_.commit = [this] { commit(); };
+        panel_.push = [this] { push(); };
+        panel_.openHistory = [this] { openHistory(); };
+        panel_.selectionChanged = [this](const GitEntry& e) {
+            history_.clearOutput();
+            shell_.showPanel("git", false);
+            requestFileDiff(e);
+        };
+        panel_.unpushedSelected = [this](const std::string& hash) {
+            history_.clearOutput();
+            shell_.showPanel("git", false);
+            requestCommitDiff(hash);
+        };
+        panel_.open = [this](const GitEntry& e) { openFile(e); };
+
+        LeftPanel lp;
+        lp.id = "git";
+        lp.title = core::tr("ソース管理");
+        lp.icon = ui::Icon::Git;
+        lp.hwnd = panel_.hwnd();
+        lp.focus = [this] { panel_.focusList(); };
+        shell_.addLeft(std::move(lp));
+
+        history_.shown = [this] { onHistoryShown(); };
+        history_.loadMore = [this] { loadMoreHistory(); };
+        history_.commitSelected = [this](const std::string& hash) { requestCommitDiff(hash); };
+        history_.uncommittedSelected = [this](bool focus) { shell_.showLeft("git", focus); };
+
+        Panel p;
+        p.id = "git";
+        p.title = "Git";
+        p.order = 70;
+        p.hwnd = history_.hwnd();
+        p.focus = [this] { history_.focusList(); };
+        shell_.addPanel(std::move(p));
+
+        const auto folder = [this] { return !shell_.root().empty(); };
+        shell_.commands().add({"panel.git", core::tr("ソース管理"), {"Alt+9"}, [this] { toggle(); }, folder, true, Focus::Other, Group::Git});
+        shell_.commands().add({"git.commit", core::tr("コミット"), {"Ctrl+K"}, [this] {
+                                   shell_.showLeft("git", false);
+                                   panel_.focusMessage();
+                               }, folder, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.history", core::tr("グラフ"), {}, [this] { openHistory(); }, folder, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_; }, false, Focus::Other, Group::Git});
+
+        shell_.panelShown.connect([this](const std::string& id) {
+            if (id == "git") onHistoryShown();
+        });
+        shell_.editor().opened.connect([this](editor::Document* d) { loadHead(d); });
+        shell_.editor().closing.connect([this](editor::Document* d) { docDiffs_.erase(d); });
+        shell_.editor().changed.connect([this](editor::Document* d) { scheduleDiff(d); });
+        shell_.editor().saved.connect([this](editor::Document*) { request(); });
+        shell_.filesChanged.connect([this](std::vector<fs::path> paths) {
+            if (paths.empty() || std::ranges::any_of(paths, [this](const fs::path& f) { return matters(f, shell_.root()); })) request();
+            if (paths.empty() || std::ranges::any_of(paths, [this](const fs::path& f) { return gitHeadChanged(f); })) reloadAllHeads();
+            if (paths.empty() || std::ranges::any_of(paths, [this](const fs::path& f) { return gitRefsChanged(f); })) invalidateHistory();
+        });
+        shell_.windowActivated.connect([this](bool active) {
+            if (active) request();
+        });
+        shell_.projectOpened.connect([this] { begin(); });
+        if (!shell_.root().empty()) first_.start(1000);  // CMake も C++ もないフォルダでは projectOpened が来ない
+
+        shell_.addTestState("git", [this] { return testState(); });
+        shell_.addTestOp("git", [this](const json::Value& v) { return testOp(v); });
+    }
+
+    bool canQuit() override {
+        if (!committing_) return true;
+        return ui::confirm(shell_.hwnd(), core::tr("コミット中です"), core::tr("フックの実行などで時間がかかっています。中断すると、コミットされないことがあります。"),
+                           {core::tr("待つ"), core::tr("中断して終わる")}) == 1;
+    }
+
+private:
+    // ---- 更新 ----
+
+    void begin() {
+        first_.stop();
+        if (std::exchange(started_, true)) return;
+        refresh();
+    }
+
+    // 続けて来た知らせを 500ms まとめる。動いている間は、終わってからもう 1 回だけ
+    void request() {
+        if (!started_ || shell_.root().empty()) return;
+        if (running_) again_ = true;
+        else if (!timer_.waiting()) timer_.start(kDelayMs);
+    }
+
+    void refresh() {
+        if (!started_ || shell_.root().empty()) return;
+        timer_.stop();
+        if (running_) {
+            again_ = true;
+            return;
+        }
+        running_ = true;
+        const project::Project* p = shell_.project();
+        git_.status(true, p ? p->environment() : core::currentEnvironment(), [this](GitSnapshot s) {
+            running_ = false;
+            apply(s);
+            if (std::exchange(again_, false)) request();
+        });
+    }
+
+    void apply(const GitSnapshot& s) {
+        const bool wasRepo = repository_;
+        repository_ = s.repository;
+        if (!s.repository) {
+            branch_.clear();
+            upstream_.clear();
+            hasRemote_ = hasUpstream_ = upstreamGone_ = false;
+            unpushed_.clear();
+            unpushedTotal_ = behind_ = 0;
+            shell_.setStatus(StatusSlot::Git, "");
+            shell_.setLeftBadge("git", "");
+            shell_.setGitMarks({}, {});
+            panel_.setEntries({});
+            panel_.setUnpushed({}, 0);
+            panel_.setMode(GitPanel::Mode::None);
+            updatePushState();
+            history_.setMode(GitHistoryPanel::Mode::None);
+            history_.setUncommittedCount(0);
+            history_.setCommits({}, false);
+            historyDirty_ = true;
+            historyLoaded_ = 0;
+            historyHasMore_ = false;
+            docDiffs_.clear();
+            for (editor::Document* d : shell_.editor().documents()) shell_.editor().setChanges(d, {});
+            return;
+        }
+        if (!s.error.empty()) {  // 一覧は前のまま残す
+            panel_.setNote(core::trf("状態を読めません: {}", oneLine(s.error)), theme::error);
+            noteIsStatus_ = true;
+            return;
+        }
+        if (std::exchange(noteIsStatus_, false)) panel_.setNote("", theme::textDim);
+        root_ = s.root;
+        watch(s.gitDir);
+        const bool branchChanged = branch_ != s.status.branch;
+        branch_ = s.status.branch;
+        if (!wasRepo || branchChanged) {
+            reloadAllHeads();
+            invalidateHistory();
+        } else {
+            for (editor::Document* d : shell_.editor().documents())
+                if (!docDiffs_.contains(d)) loadHead(d);
+        }
+        std::string text = "⎇ " + branch_;
+        if (s.full) ahead_ = (s.status.ahead ? " ↑" + std::to_string(s.status.ahead) : "") + (s.status.behind ? " ↓" + std::to_string(s.status.behind) : "");
+        shell_.setStatus(StatusSlot::Git, text + ahead_);
+        if (s.full) {
+            upstream_ = s.status.upstream;
+            hasRemote_ = s.hasRemote;
+            hasUpstream_ = s.hasUpstream;
+            upstreamGone_ = s.upstreamGone;
+            unpushed_ = s.unpushed;
+            unpushedTotal_ = s.unpushedTotal;
+            behind_ = s.status.behind;
+            panel_.setMode(GitPanel::Mode::Ready);
+            panel_.setEntries(s.status.entries);
+            shell_.setGitMarks(s.root, s.status.entries);
+            panel_.setUnpushed(s.unpushed, s.unpushedTotal);
+            const std::string badge = s.status.entries.empty() ? "" : std::to_string(s.status.entries.size());
+            shell_.setLeftBadge("git", badge);
+            history_.setUncommittedCount(static_cast<int>(s.status.entries.size()));
+            if (!showingCommit_ && shell_.activePanel() == "git") {
+                if (const GitEntry* e = panel_.selected()) requestFileDiff(*e);
+                else history_.setDiff("");
+            }
+        }
+        updatePushState();
+        if (historyOpened_ && historyDirty_ && shell_.activePanel() == "git") reloadHistory();
+    }
+
+    // 開いたフォルダがリポジトリの途中や worktree だと、.git は shell の監視の外にある
+    void watch(const fs::path& gitDir) {
+        if (gitDir == watched_) return;
+        watched_ = gitDir;
+        watcher_.reset();
+        if (below(gitDir.lexically_relative(shell_.root()))) return;
+        watcher_ = std::make_unique<core::DirWatcher>(gitDir, shell_.post(), [this, gitDir](std::vector<fs::path> paths) {
+            if (paths.empty() || std::ranges::any_of(paths, [&](const fs::path& f) { return gitFileMatters(f.lexically_relative(gitDir)); })) {
+                request();
+                reloadAllHeads();
+            }
+            if (paths.empty() || std::ranges::any_of(paths, [&](const fs::path& f) { return gitRefsMatters(f.lexically_relative(gitDir)); })) {
+                invalidateHistory();
+            }
+        });
+    }
+
+    // ---- 履歴 ----
+
+    void onHistoryShown() {
+        historyOpened_ = true;
+        const bool wasOpened = std::exchange(opened_, true);
+        if (!wasOpened && started_) refresh();
+        if (repository_ && historyDirty_) reloadHistory();
+    }
+
+    void invalidateHistory() {
+        historyDirty_ = true;
+        if (repository_ && shell_.activePanel() == "git") reloadHistory();
+    }
+
+    void reloadHistory() {
+        if (!repository_ || shell_.root().empty()) return;
+        if (historyLoading_) {
+            historyReloadQueued_ = true;
+            return;
+        }
+        historyDirty_ = false;
+        historyLoading_ = true;
+        const int gen = ++logGen_;
+        const int count = std::clamp(historyLoaded_, kLogPageSize, 2000);
+        const project::Project* p = shell_.project();
+        git_.log(0, count, p ? p->environment() : core::currentEnvironment(), [this, gen](GitLogPage page) {
+            historyLoading_ = false;
+            if (gen == logGen_ && repository_) {
+                history_.setMode(GitHistoryPanel::Mode::Ready);
+                if (page.ok) {
+                    historyLoaded_ = static_cast<int>(page.commits.size());
+                    historyHasMore_ = page.hasMore;
+                    history_.setCommits(std::move(page.commits), page.hasMore);
+                } else if (!page.error.empty()) {
+                    history_.showOutput(page.error);
+                }
+            }
+            if (std::exchange(historyReloadQueued_, false) && historyDirty_ && shell_.activePanel() == "git") reloadHistory();
+        });
+    }
+
+    void loadMoreHistory() {
+        if (!repository_ || historyLoading_ || !historyHasMore_ || shell_.root().empty()) return;
+        historyLoading_ = true;
+        const int gen = logGen_;
+        const int skip = historyLoaded_;
+        const project::Project* p = shell_.project();
+        git_.log(skip, kLogPageSize, p ? p->environment() : core::currentEnvironment(), [this, gen](GitLogPage page) {
+            historyLoading_ = false;
+            if (gen == logGen_ && repository_ && page.ok) {
+                historyLoaded_ += static_cast<int>(page.commits.size());
+                historyHasMore_ = page.hasMore;
+                history_.appendCommits(std::move(page.commits), page.hasMore);
+            } else {
+                history_.setLoadingMore(false);
+            }
+            if (std::exchange(historyReloadQueued_, false) && historyDirty_ && shell_.activePanel() == "git") reloadHistory();
+        });
+    }
+
+    // ---- 編集中の行差分 (HEAD との比較) ----
+
+    bool gitHeadChanged(const fs::path& file) const {
+        const fs::path rel = file.lexically_relative(shell_.root());
+        if (!below(rel) || *rel.begin() != L".git") return false;
+        const fs::path inside = rel.lexically_relative(L".git");
+        return inside == L"." || gitFileMatters(inside);
+    }
+
+    bool gitRefsChanged(const fs::path& file) const {
+        const fs::path rel = file.lexically_relative(shell_.root());
+        if (!below(rel) || *rel.begin() != L".git") return false;
+        const fs::path inside = rel.lexically_relative(L".git");
+        return inside == L"." || gitRefsMatters(inside);
+    }
+
+    void loadHead(editor::Document* d) {
+        if (!d || shell_.root().empty()) return;
+        docDiffs_[d];
+        const project::Project* p = shell_.project();
+        git_.showHead(d->path(), p ? p->environment() : core::currentEnvironment(), [this, d](GitHeadContent h) {
+            const auto it = docDiffs_.find(d);
+            if (it == docDiffs_.end()) return;
+            if (!h.tracked) {
+                it->second.head.reset();
+                shell_.editor().setChanges(d, {});
+                return;
+            }
+            it->second.head = std::move(h.text);
+            runDiff(d);
+        });
+    }
+
+    void reloadAllHeads() {
+        for (editor::Document* d : shell_.editor().documents()) loadHead(d);
+    }
+
+    void scheduleDiff(editor::Document* d) {
+        const auto it = docDiffs_.find(d);
+        if (it == docDiffs_.end() || !it->second.head) return;
+        if (!it->second.timer) it->second.timer = std::make_unique<Timer>([this, d] { runDiff(d); });
+        it->second.timer->start(kDiffDelayMs);
+    }
+
+    void runDiff(editor::Document* d) {
+        const auto it = docDiffs_.find(d);
+        if (it == docDiffs_.end() || !it->second.head) return;
+        const int version = d->version();
+        std::string head = *it->second.head;
+        std::string current = d->text();
+        diffWorker_.add([this, d, version, head = std::move(head), current = std::move(current), post = shell_.post(),
+                         alive = std::weak_ptr<bool>(diffAlive_)] {
+            auto changes = editor::diffLines(head, current);
+            post([this, d, version, changes = std::move(changes), alive]() mutable {
+                if (alive.expired() || !docDiffs_.contains(d)) return;
+                if (d->version() != version) return;
+                shell_.editor().setChanges(d, std::move(changes));
+            });
+        });
+    }
+
+    void requestFileDiff(const GitEntry& e) {
+        showingCommit_ = false;
+        diffTarget_ = e.path;
+        git_.diff(e, [this, path = e.path](std::string text) {
+            if (!showingCommit_ && diffTarget_ == path) history_.setDiff(text);
+        });
+    }
+
+    void requestCommitDiff(const std::string& hash) {
+        showingCommit_ = true;
+        diffTarget_ = hash;
+        history_.setDiff("");
+        git_.showCommit(hash, [this, hash](std::string text) {
+            if (showingCommit_ && diffTarget_ == hash) history_.setDiff(text);
+        });
+    }
+
+    // ---- 操作 ----
+
+    void toggle() {
+        if (panel_.focused() && shell_.activeLeft() == "git") return shell_.hideLeft();
+        if (shell_.activeLeft() == "git") refresh();  // 見せたときは shown から始まる
+        shell_.showLeft("git", true);
+    }
+
+    void openHistory() { shell_.showPanel("git", true); }
+
+    void openFile(const GitEntry& e) {
+        if (e.path.ends_with('/')) return;
+        if (e.work == 'D' || e.index == 'D') return panel_.setNote(core::tr("削除されたファイルです"), theme::textDim);
+        shell_.editor().open(root_ / core::pathFromUtf8(e.path));
+    }
+
+    void commit() {
+        if (committing_ || !repository_) return;
+        shell_.editor().clearNotice("git");
+        std::vector<std::string> paths;
+        for (const GitEntry& e : panel_.entries()) {
+            if (e.conflicted) return refuse(core::tr("先にターミナルで衝突を解決してください"));
+            if (panel_.isChecked(e.path)) paths.push_back(e.path);
+        }
+        if (paths.empty()) return refuse(core::tr("コミットするファイルを選んでください"));
+        const std::string message = panel_.message();
+        if (message.find_first_not_of(" \t\r\n") == std::string::npos) {
+            refuse(core::tr("メッセージを書いてください"));
+            return panel_.rejectMessage();
+        }
+        if (!shell_.editor().saveAll()) return refuse(core::tr("保存できないファイルがあります"));
+        committing_ = true;
+        panel_.setBusy(true);
+        panel_.setNote("", theme::textDim);
+        git_.commit(std::move(paths), message, [this, message](const GitCommitResult& r) {
+            committing_ = false;
+            panel_.setBusy(false);
+            if (r.ok) {
+                if (panel_.message() == message) panel_.setMessage("");  // 待つ間に次を書き始めていたら残す
+                history_.showOutput("");
+                panel_.setNote(core::tr("コミットしました"), theme::ok);
+                reloadAllHeads();
+                invalidateHistory();
+            } else {
+                panel_.setNote(core::tr("コミットできませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("コミットできませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            refresh();
+        });
+    }
+
+    void updatePushState() {
+        // 追跡先が別の名前なら、送るときは「発行」になる (GitClient::makePush)
+        const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
+        panel_.setPushState({branch_, upstream_, hasRemote_, own, upstreamGone_, unpushedTotal_, behind_, pushing_});
+    }
+
+    void push() {
+        if (pushing_ || !repository_) return;
+        if (committing_) return refuse(core::tr("コミットが終わってからプッシュしてください"));
+        if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプッシュできません"));
+        if (opened_ && !hasRemote_) return refuse(core::tr("リモートが設定されていません"));
+        shell_.editor().clearNotice("git");
+        pushing_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote("", theme::textDim);
+        const project::Project* p = shell_.project();
+        if (!git_.push(branch_, p ? p->environment() : core::currentEnvironment(), [this](const GitPushResult& r) {
+                pushing_ = false;
+                updatePushState();
+                shell_.refreshCommands();
+                if (r.ok) {
+                    history_.showOutput("");
+                    panel_.setNote(core::tr("正常にプッシュされました。"), theme::ok);
+                    invalidateHistory();
+                } else {
+                    panel_.setNote(r.rejected ? core::tr("先にプルが必要です（ターミナルで git pull）") : core::tr("プッシュできませんでした"), theme::error);
+                    std::string output = r.output;
+                    if (r.rejected) {
+                        if (!output.empty() && !output.ends_with('\n')) output += '\n';
+                        output += core::tr("先にプルが必要です（ターミナルで git pull）");
+                    }
+                    history_.showOutput(output);
+                    shell_.showPanel("git", false);
+                    const std::string notice = r.rejected ? core::tr("プッシュできませんでした: 先にプルが必要です（ターミナルで git pull）")
+                                                          : core::trf("プッシュできませんでした: {}", oneLine(r.output));
+                    shell_.editor().showNotice({"git", notice, theme::error,
+                                                {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+                }
+                refresh();
+            })) {
+            pushing_ = false;
+            updatePushState();
+            shell_.refreshCommands();
+        }
+    }
+
+    void refuse(const std::string& why) { panel_.setNote(why, theme::error); }
+
+    static std::string oneLine(std::string s) {  // 帯は 1 行
+        std::erase(s, '\r');
+        std::ranges::replace(s, '\n', ' ');
+        return s;
+    }
+
+    // ---- テスト ----
+
+    json::Value testState() const {
+        auto entries = json::Value::makeArray();
+        for (const GitEntry& e : panel_.entries()) {
+            auto o = json::Value::makeObject();
+            o.set("path", e.path).set("status", std::string(1, gitMark(e))).set("checked", panel_.isChecked(e.path));
+            entries.push(std::move(o));
+        }
+        std::string diff = history_.diff();
+        if (size_t n = 8000; diff.size() > n) {
+            while (n > 0 && (static_cast<unsigned char>(diff[n]) & 0xC0) == 0x80) --n;
+            diff.resize(n);
+        }
+        auto subjects = json::Value::makeArray();
+        for (const auto& s : history_.topSubjects(10)) subjects.push(s);
+        auto hist = json::Value::makeObject();
+        hist.set("rows", history_.rowCount())
+            .set("selected", history_.selectedRow())
+            .set("selectedHash", history_.selectedHash())
+            .set("subjects", std::move(subjects))
+            .set("columns", history_.maxColumns());
+
+        auto unpushed = json::Value::makeArray();
+        for (const GitCommit& c : unpushed_) unpushed.push(c.subject);
+
+        auto r = json::Value::makeObject();
+        r.set("branch", branch_)
+            .set("upstream", upstream_)
+            .set("pushing", pushing_)
+            .set("unpushed", std::move(unpushed))
+            .set("entries", std::move(entries))
+            .set("diff", diff)
+            .set("output", history_.output());
+        const GitEntry* e = panel_.selected();
+        return r.set("selected", e ? e->path : "").set("history", std::move(hist));
+    }
+
+    json::Value testOp(const json::Value& v) {
+        if (const json::Value* h = v.find("historySelect")) {
+            const bool ok = h->isNumber() ? history_.selectRow(h->integer()) : history_.selectByHashOrSubject(h->str());
+            auto r = json::Value::makeObject();
+            return ok ? r : r.set("error", "履歴にない");
+        }
+        if (const json::Value* u = v.find("unpushedSelect")) {
+            const bool ok = panel_.selectUnpushed(u->str());
+            auto r = json::Value::makeObject();
+            return ok ? r : r.set("error", "未プッシュ一覧にない");
+        }
+        const bool found = v.find("select") ? panel_.select(v["select"].str()) : panel_.check(v["check"].str(), v["value"].truthy());
+        auto r = json::Value::makeObject();
+        return found ? r : r.set("error", "一覧にない");
+    }
+
+    struct DocDiff {
+        std::optional<std::string> head;
+        std::unique_ptr<Timer> timer;
+    };
+    Shell& shell_;
+    GitPanel panel_;
+    GitHistoryPanel history_;
+    Timer timer_, first_;
+    fs::path root_, watched_;
+    std::string branch_, upstream_, ahead_, diffTarget_;
+    std::vector<GitCommit> unpushed_;
+    int unpushedTotal_ = 0, behind_ = 0;
+    bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;
+    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false;
+    bool noteIsStatus_ = false, showingCommit_ = false;
+    bool historyOpened_ = false, historyDirty_ = true, historyLoading_ = false, historyHasMore_ = false, historyReloadQueued_ = false;
+    int historyLoaded_ = 0, logGen_ = 0;
+    std::unique_ptr<core::DirWatcher> watcher_;
+    std::map<editor::Document*, DocDiff> docDiffs_;
+    std::shared_ptr<bool> diffAlive_ = std::make_shared<bool>(true);
+    GitClient git_;
+    editor::Worker diffWorker_;  // 最初に止まるよう最後に置く
+};
+
+}  // namespace
+
+std::unique_ptr<Feature> makeGitFeature(Shell& shell) { return std::make_unique<GitFeature>(shell); }
+
+}  // namespace app

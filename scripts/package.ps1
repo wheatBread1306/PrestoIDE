@@ -1,0 +1,53 @@
+# インストーラーを作る: dist/PrestoIDE-Setup-<版>.exe
+#   pwsh -File scripts/package.ps1 [-Dir build] [-NoTest]     版は res/prestoide.rc の FileVersion
+param([string]$Dir = 'build', [switch]$NoTest)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$build = Join-Path $root $Dir; $tools = Join-Path $root 'tools'; $dist = Join-Path $root 'dist'
+$nsis = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $nsis) { throw 'NSIS (makensis.exe) が見つかりません' }
+if ((Get-Content -Raw (Join-Path $root 'res/prestoide.rc')) -notmatch '"FileVersion", "([\d.]+)"') { throw '版が読めません' }
+$version = $Matches[1]
+# -NoTest: ビルドだけ (GitHub のリリース用。テストは手元で流す)
+$t = if ($NoTest) { @() } else { @('-Test', '.', '-Retry', '2') }
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') -Dir $Dir @t
+if ($LASTEXITCODE) { throw 'ビルドかテストに失敗しました' }
+$lic = Join-Path $build 'licenses'; New-Item -ItemType Directory -Force $lic, $dist | Out-Null
+foreach ($p in @(@('scintilla','License.txt'), @('lexilla','License.txt'), @('libvterm','LICENSE'), @('md4c','LICENSE.md'), @('seti','LICENSE.md'), @('vst3sdk','public.sdk/LICENSE.txt'))) {
+  Copy-Item (Join-Path $root "third_party/$($p[0])/$($p[1])") (Join-Path $lic "$($p[0]).txt") -Force
+}
+Copy-Item (Join-Path $tools 'webview2/LICENSE.txt') (Join-Path $lic 'webview2.txt') -Force
+Copy-Item (Join-Path $tools 'clangd/LICENSE.TXT') (Join-Path $lic 'llvm (clangd, lldb).txt') -Force
+$dspPlugin = Join-Path $build 'plugins/dsp-scope'
+New-Item -ItemType Directory -Force (Join-Path $dspPlugin 'bin'), (Join-Path $dspPlugin 'sdk') | Out-Null
+Copy-Item (Join-Path $build 'dsp_scope.exe') (Join-Path $dspPlugin 'bin/plugin-dsp-scope.exe') -Force
+Copy-Item (Join-Path $root 'plugins/dsp-scope/plugin.json') (Join-Path $dspPlugin 'plugin.json') -Force
+Copy-Item (Join-Path $root 'sdk/presto_dsp.h') (Join-Path $dspPlugin 'sdk/presto_dsp.h') -Force
+# 同梱プラグイン web: plugins/web に、TypeScript 7 の tsc.exe (言語サーバー) と vscode-js-debug (デバッガー) を足す
+$webPlugin = Join-Path $build 'plugins/web'
+if (Test-Path $webPlugin) { Remove-Item -Recurse -Force $webPlugin }
+New-Item -ItemType Directory -Force (Join-Path $webPlugin 'tsgo/lib') | Out-Null
+Copy-Item (Join-Path $root 'plugins/web/*') $webPlugin -Recurse -Force
+New-Item -ItemType Directory -Force (Join-Path $webPlugin 'bin') | Out-Null
+Copy-Item (Join-Path $build 'node-launch.exe') (Join-Path $webPlugin 'bin/node-launch.exe') -Force
+Copy-Item (Join-Path $tools 'tsgo/lib/*') (Join-Path $webPlugin 'tsgo/lib') -Force
+Copy-Item (Join-Path $tools 'tsgo/LICENSE'), (Join-Path $tools 'tsgo/NOTICE.txt') (Join-Path $webPlugin 'tsgo') -Force
+Copy-Item (Join-Path $tools 'js-debug') (Join-Path $webPlugin 'js-debug') -Recurse -Force
+Copy-Item (Join-Path $tools 'tsgo/LICENSE') (Join-Path $lic 'typescript.txt') -Force
+Copy-Item (Join-Path $tools 'js-debug/LICENSE') (Join-Path $lic 'vscode-js-debug.txt') -Force
+# 同梱プラグイン python: ty (言語サーバー)、Ruff (実行の対象 ruff check / ruff format)、debugpy (デバッガー。python-launch.exe が見つけた Python で動く)
+$pyPlugin = Join-Path $build 'plugins/python'
+if (Test-Path $pyPlugin) { Remove-Item -Recurse -Force $pyPlugin }
+New-Item -ItemType Directory -Force (Join-Path $pyPlugin 'bin') | Out-Null
+Get-ChildItem (Join-Path $root 'plugins/python') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $pyPlugin -Recurse -Force
+Copy-Item (Join-Path $build 'python-launch.exe') (Join-Path $pyPlugin 'bin/python-launch.exe') -Force
+Copy-Item (Join-Path $tools 'ty/ty.exe'), (Join-Path $tools 'ruff/ruff.exe') (Join-Path $pyPlugin 'bin') -Force
+Copy-Item (Join-Path $tools 'debugpy') (Join-Path $pyPlugin 'lib') -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/python/licenses/ty.txt') (Join-Path $lic 'ty.txt') -Force
+Copy-Item (Join-Path $root 'plugins/python/licenses/ruff.txt') (Join-Path $lic 'ruff.txt') -Force
+Copy-Item (Join-Path $tools 'debugpy/debugpy-1.8.22.dist-info/licenses/LICENSE') (Join-Path $lic 'debugpy.txt') -Force
+Copy-Item (Join-Path $tools 'debugpy/debugpy/ThirdPartyNotices.txt') (Join-Path $lic 'debugpy-ThirdPartyNotices.txt') -Force
+$out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
+& $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
+if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }
+Get-Item $out | Select-Object FullName, @{n='MB';e={[math]::Round($_.Length/1MB)}} | Format-List

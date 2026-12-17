@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+#include <winver.h>
+
+// マニフェストは CMake がリンク時に入れるので、ここには書かない
+// Seti UI のファイルアイコン用フォント (ID 101、src/ui/canvas.cpp から RCDATA で読む)
+1 ICON "prestoide.ico"
+101 RCDATA "../third_party/seti/seti.ttf"
+102 RCDATA "../sdk/presto_plugin.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,5,0,0
+PRODUCTVERSION 0,5,0,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041104b0"
+    BEGIN
+      VALUE "FileDescription", "PrestoIDE"
+      VALUE "FileVersion", "0.5.0"
+      VALUE "ProductName", "PrestoIDE"
+      VALUE "ProductVersion", "0.5.0"
+      VALUE "OriginalFilename", "PrestoIDE.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0411, 1200
+  END
+END

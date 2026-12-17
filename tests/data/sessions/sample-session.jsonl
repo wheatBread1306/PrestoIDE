@@ -1,0 +1,19 @@
+{"type":"permission-mode","permissionMode":"default","sessionId":"11111111-1111-4111-8111-111111111111"}
+{"type":"mode","mode":"normal","session_id":"11111111-1111-4111-8111-111111111111"}
+{"type":"system","uuid":"sys-1","parentUuid":null,"sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:00.000Z","subtype":"init"}
+{"type":"user","uuid":"u-1","parentUuid":"sys-1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:05.000Z","message":{"role":"user","content":"APPLE を覚えてください"}}
+{"type":"file-history-snapshot","messageId":"u-1","sessionId":"11111111-1111-4111-8111-111111111111","snapshot":{"files":{}}}
+{"type":"api-request","session_id":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","tokens":42}
+{"type":"assistant","uuid":"a-1","parentUuid":"u-1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:06.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"a.txt"}}]}}
+{"type":"user","uuid":"u-tool-1","parentUuid":"a-1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:07.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"file contents"}]}}
+{"type":"attachment","uuid":"att-1","parentUuid":"u-tool-1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:08.000Z","name":"note.txt"}
+{"type":"assistant","uuid":"a-2","parentUuid":"att-1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:00:09.000Z","message":{"role":"assistant","content":[{"type":"text","text":"APPLE を覚えました。"}]}}
+{"type":"user","uuid":"u-rewound","parentUuid":"a-2","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:01:00.000Z","message":{"role":"user","content":"取り消した枝の発言です"}}
+{"type":"assistant","uuid":"a-rewound","parentUuid":"u-rewound","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:01:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"取り消した枝の応答です。"}]}}
+{"type":"user","uuid":"u-2","parentUuid":"a-2","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:02:00.000Z","message":{"role":"user","content":[{"type":"text","text":"BANANA も覚えてください"}]}}
+{"type":"file-history-snapshot","messageId":"u-2","sessionId":"11111111-1111-4111-8111-111111111111","snapshot":{"files":{}}}
+{"type":"assistant","uuid":"a-3","parentUuid":"u-2","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:02:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"BANANA も覚えました。"}]}}
+{"type":"user","uuid":"u-3","parentUuid":"a-3","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:03:00.000Z","message":{"role":"user","content":"CHERRY を覚えてください"}}
+{"type":"file-history-snapshot","messageId":"u-3","sessionId":"11111111-1111-4111-8111-111111111111","snapshot":{"files":{}}}
+{"type":"assistant","uuid":"a-4","parentUuid":"u-3","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"C:\\work\\demo","timestamp":"2026-12-16T01:03:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"CHERRY も覚えました。"}]}}
+{"type":"last-prompt","leafUuid":"a-4","lastPrompt":"CHERRY を覚えてください","sessionId":"11111111-1111-4111-8111-111111111111"}

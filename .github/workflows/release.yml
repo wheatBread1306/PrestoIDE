@@ -1,0 +1,56 @@
+# Push a tag (e.g. v0.1.38) to build, test, package the installer and publish it to Releases.
+#   git tag v0.1.38 && git push origin v0.1.38
+# The tag must match FileVersion in res/prestoide.rc.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches version
+        id: ver
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          if ((Get-Content -Raw res/prestoide.rc) -notmatch '"FileVersion", "([\d.]+)"') { throw 'Cannot read FileVersion' }
+          if ($Matches[1] -ne $tag) { throw "Tag ($tag) does not match res/prestoide.rc ($($Matches[1]))" }
+          "version=$tag" >> $env:GITHUB_OUTPUT
+
+      # Reuse downloads until fetch-tools.ps1 changes (SHA-256 is still checked every time)
+      - uses: actions/cache@v4
+        with:
+          path: tools/.download
+          key: tools-${{ hashFiles('scripts/fetch-tools.ps1') }}
+
+      - name: Fetch bundled tools
+        run: pwsh -File scripts/fetch-tools.ps1
+
+      - name: Set up NSIS
+        run: |
+          $nsis = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ }
+          if (-not $nsis) { choco install nsis -y --no-progress; if ($LASTEXITCODE) { throw 'Failed to install NSIS' } }
+
+      # Tests are run locally before tagging, not here
+      - name: Build and package
+        run: pwsh -File scripts/package.ps1 -NoTest
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $exe = "dist/PrestoIDE-Setup-$v.exe"
+          $notes = git log -1 --format=%B '${{ github.sha }}'
+          gh release create '${{ github.ref_name }}' $exe --title "PrestoIDE $v" --notes ($notes -join "`n") --verify-tag

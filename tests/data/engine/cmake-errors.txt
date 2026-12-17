@@ -1,0 +1,41 @@
+CMake Warning (deprecated) at CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+CMake Warning at CMakeLists.txt:3 (message):
+  日本語の警告です
+
+
+CMake Warning (deprecated) at CMakeLists.txt:4 (message):
+  古い書き方
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+CMake Warning (author) at sub.cmake:1 (message):
+  作者向け
+Call Stack (most recent call first):
+  CMakeLists.txt:5 (include)
+This warning is for project developers.  Use -Wno-author to suppress it.
+
+CMake Error at sub.cmake:3 (message):
+  関数の中
+
+  2 行目
+Call Stack (most recent call first):
+  sub.cmake:6 (f)
+  CMakeLists.txt:5 (include)
+
+
+CMake Error at sub.cmake:7 (target_link_libraries):
+  Cannot specify link libraries for target "nothing" which is not built by
+  this project.
+Call Stack (most recent call first):
+  CMakeLists.txt:5 (include)
+
+

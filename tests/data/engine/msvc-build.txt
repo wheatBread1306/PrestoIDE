@@ -1,0 +1,92 @@
+[1/9] Building CXX object CMakeFiles\nolink.dir\nolink.cpp.obj
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4244: '‰Šú‰»’†': 'double' ‚©‚ç 'int' ‚Ö‚Ì•ÏŠ·‚Å‚·Bƒf[ƒ^‚ª¸‚í‚ê‚é‰Â”\«‚ª‚ ‚è‚Ü‚·B
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4100: 'unusedParam': QÆ‚³‚ê‚È‚¢ƒpƒ‰ƒ[ƒ^[
+[2/9] Building CXX object CMakeFiles\warn.dir\warn2.cpp.obj
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4244: '‰Šú‰»’†': 'double' ‚©‚ç 'int' ‚Ö‚Ì•ÏŠ·‚Å‚·Bƒf[ƒ^‚ª¸‚í‚ê‚é‰Â”\«‚ª‚ ‚è‚Ü‚·B
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4100: 'unusedParam': QÆ‚³‚ê‚È‚¢ƒpƒ‰ƒ[ƒ^[
+[3/9] Building CXX object CMakeFiles\warn.dir\warn.cpp.obj
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4244: '‰Šú‰»’†': 'double' ‚©‚ç 'int' ‚Ö‚Ì•ÏŠ·‚Å‚·Bƒf[ƒ^‚ª¸‚í‚ê‚é‰Â”\«‚ª‚ ‚è‚Ü‚·B
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4100: 'unusedParam': QÆ‚³‚ê‚È‚¢ƒpƒ‰ƒ[ƒ^[
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\warn.cpp(5): warning C4018: '>': signed/unsigned ‚Ì•sˆê’v
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\warn.cpp(5): warning C4996: 'oldOne': ŒÃ‚¢ŠÖ”
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\warn.cpp(5): warning C4100: 'argv': QÆ‚³‚ê‚È‚¢ƒpƒ‰ƒ[ƒ^[
+[4/9] Building CXX object CMakeFiles\noinc.dir\æ—¥æœ¬_èª\noinc.cpp.obj
+FAILED: [code=2] CMakeFiles/noinc.dir/æ—¥æœ¬_èª/noinc.cpp.obj 
+"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe"  /nologo /TP   /DWIN32 /D_WINDOWS /EHsc /Zi /Ob0 /Od /RTC1 -std:c++20 -MDd /utf-8 /W4 /showIncludes /FoCMakeFiles\noinc.dir\æ—¥æœ¬_èª\noinc.cpp.obj /FdCMakeFiles\noinc.dir\ /FS -c "S:\Documents\Projects\cpp-editor\build-mid-e\diag\æ—¥æœ¬ èª\noinc.cpp"
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\“ú–{ Œê\noinc.cpp(1): fatal error C1083: include ƒtƒ@ƒCƒ‹‚ğŠJ‚¯‚Ü‚¹‚ñB'‚È‚µ.h':No such file or directory
+[5/9] Linking CXX executable nolink.exe
+FAILED: [code=4294967295] nolink.exe 
+C:\windows\system32\cmd.exe /C "cd . && S:\Documents\Projects\cpp-editor\tools\cmake\bin\cmake.exe -E vs_link_exe --msvc-ver=1952 --intdir=CMakeFiles\nolink.dir --rc="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe" --mt="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\mt.exe" --manifests  -- "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\link.exe" /nologo CMakeFiles\nolink.dir\nolink.cpp.obj  /out:nolink.exe /implib:nolink.lib /pdb:nolink.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console  kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib && cd ."
+LINK Pass 1: command "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\link.exe /nologo CMakeFiles\nolink.dir\nolink.cpp.obj /out:nolink.exe /implib:nolink.lib /pdb:nolink.pdb /version:0.0 /machine:x64 /debug /INCREMENTAL /subsystem:console kernel32.lib user32.lib gdi32.lib winspool.lib shell32.lib ole32.lib oleaut32.lib uuid.lib comdlg32.lib advapi32.lib /MANIFEST /MANIFESTFILE:CMakeFiles\nolink.dir/intermediate.manifest CMakeFiles\nolink.dir/manifest.res" failed (exit code 1120) with the following output:
+nolink.cpp.obj : error LNK2019: –¢‰ğŒˆ‚ÌŠO•”ƒVƒ“ƒ{ƒ‹ "int __cdecl missing(int)" (?missing@@YAHH@Z) ‚ªŠÖ” main ‚ÅQÆ‚³‚ê‚Ü‚µ‚½
+nolink.cpp.obj : error LNK2019: –¢‰ğŒˆ‚ÌŠO•”ƒVƒ“ƒ{ƒ‹ missingC ‚ªŠÖ” main ‚ÅQÆ‚³‚ê‚Ü‚µ‚½
+nolink.exe : fatal error LNK1120: 2 Œ‚Ì–¢‰ğŒˆ‚ÌŠO•”QÆ
+[6/9] Building CXX object CMakeFiles\bad.dir\bad.cpp.obj
+FAILED: [code=2] CMakeFiles/bad.dir/bad.cpp.obj 
+"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\bin\Hostx64\x64\cl.exe"  /nologo /TP   /DWIN32 /D_WINDOWS /EHsc /Zi /Ob0 /Od /RTC1 -std:c++20 -MDd /utf-8 /W4 /showIncludes /FoCMakeFiles\bad.dir\bad.cpp.obj /FdCMakeFiles\bad.dir\ /FS -c S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4244: '‰Šú‰»’†': 'double' ‚©‚ç 'int' ‚Ö‚Ì•ÏŠ·‚Å‚·Bƒf[ƒ^‚ª¸‚í‚ê‚é‰Â”\«‚ª‚ ‚è‚Ü‚·B
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\h.h(2): warning C4100: 'unusedParam': QÆ‚³‚ê‚È‚¢ƒpƒ‰ƒ[ƒ^[
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(5): error C2065: 'undeclaredName': ’è‹`‚³‚ê‚Ä‚¢‚È‚¢¯•Êq‚Å‚·B
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): error C2440: '‰Šú‰»’†': 'int' ‚©‚ç 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>' ‚É•ÏŠ·‚Å‚«‚Ü‚¹‚ñB
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string': ƒI[ƒo[ƒ[ƒh‚³‚ê‚½ŠÖ”‚Å‚·‚×‚Ä‚Ìˆø”‚ÌŒ^‚ğ•ÏŠ·‚Å‚«‚Ü‚¹‚ñ‚Å‚µ‚½
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(818): note: 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const _Elem *const )' ‚Ì‰Â”\«‚ª‚ ‚è‚Ü‚·
+        with
+        [
+            _Elem=char
+        ]
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const _Elem *const )': ˆø” 1 ‚ğ 'int' ‚©‚ç 'const _Elem *const ' ‚Ö•ÏŠ·‚Å‚«‚Ü‚¹‚ñB
+        with
+        [
+            _Elem=char
+        ]
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: ®”Œ^‚©‚çƒ|ƒCƒ“ƒ^[Œ^‚Ö‚Ì•ÏŠ·‚É‚Í reinterpret_castAC ƒXƒ^ƒCƒ‹ ƒLƒƒƒXƒg‚Ü‚½‚Í‚©‚Á‚±‚ÅˆÍ‚Ü‚ê‚½ŠÖ”ƒXƒ^ƒCƒ‹ ƒLƒƒƒXƒg‚ª•K—v‚Å‚·B
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(1390): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(std::initializer_list<_Elem>,const _Alloc &)'
+        with
+        [
+            _Elem=char,
+            _Alloc=std::allocator<char>
+        ]
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(std::initializer_list<_Elem>,const _Alloc &)': ˆø” 1 ‚ğ 'int' ‚©‚ç 'std::initializer_list<_Elem>' ‚Ö•ÏŠ·‚Å‚«‚Ü‚¹‚ñB
+        with
+        [
+            _Elem=char,
+            _Alloc=std::allocator<char>
+        ]
+        and
+        [
+            _Elem=char
+        ]
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: •ÏŠ·‚É‚Í 2 ”Ô–Ú‚Ìƒ†[ƒU[’è‹`•ÏŠ·‰‰Zq‚Ü‚½‚ÍƒRƒ“ƒXƒgƒ‰ƒNƒ^[‚ª•K—v‚Å‚·B
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(1207): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const _Ty &,const unsigned __int64,const unsigned __int64,const _Alloc &)'
+        with
+        [
+            _Alloc=std::allocator<char>
+        ]
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(848): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(_Iter,_Iter,const _Alloc &)'
+        with
+        [
+            _Alloc=std::allocator<char>
+        ]
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(842): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const unsigned __int64,const _Elem,const _Alloc &)'
+        with
+        [
+            _Elem=char,
+            _Alloc=std::allocator<char>
+        ]
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(825): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const _Elem *const ,const _Alloc &)'
+        with
+        [
+            _Elem=char,
+            _Alloc=std::allocator<char>
+        ]
+C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Tools\MSVC\14.52.37025\include\xstring(812): note: ‚Ü‚½‚Í 'std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string(const _Elem *const ,const unsigned __int64,const _Alloc &)'
+        with
+        [
+            _Elem=char,
+            _Alloc=std::allocator<char>
+        ]
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(6): note: ˆø”ƒŠƒXƒg '(int)' ‚ğˆê’v‚³‚¹‚æ‚¤‚Æ‚µ‚Ä‚¢‚é‚Æ‚«
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(8): error C2143: \•¶ƒGƒ‰[: ')' ‚ª ';' ‚Ì‘O‚É‚ ‚è‚Ü‚¹‚ñB
+S:\Documents\Projects\cpp-editor\build-mid-e\diag\bad.cpp(8): error C3861: 'foo': ¯•Êq‚ªŒ©‚Â‚©‚è‚Ü‚¹‚ñ‚Å‚µ‚½
+[7/9] Linking CXX executable warn.exe
+ninja: build stopped: cannot make progress due to previous errors.

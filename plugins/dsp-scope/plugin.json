@@ -1,0 +1,10 @@
+{
+  "name": "dsp-scope",
+  "title": "DSP スコープ",
+  "exe": "bin/plugin-dsp-scope.exe",
+  "args": [],
+  "commands": [
+    { "id": "show", "title": "DSP スコープを表示" },
+    { "id": "measure", "title": "DSP スコープで測り直す" }
+  ]
+}

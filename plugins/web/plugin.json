@@ -1,0 +1,25 @@
+{
+  "name": "web",
+  "title": "Web (JavaScript / TypeScript)",
+  "languages": [
+    { "id": "astro", "extensions": [".astro"], "lexer": "html" },
+    { "id": "vue", "extensions": [".vue"], "lexer": "html" },
+    { "id": "svelte", "extensions": [".svelte"], "lexer": "html" }
+  ],
+  "languageServers": [
+    {
+      "languages": ["typescript", "typescriptreact", "javascript", "javascriptreact"],
+      "command": ["{plugin}/tsgo/lib/tsc.exe", "--lsp", "--stdio"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "pwa-node",
+      "languages": ["javascript", "typescript"],
+      "transport": "tcp",
+      "command": ["{plugin}/bin/node-launch.exe", "{plugin}/js-debug/src/dapDebugServer.js", "{port}", "127.0.0.1"],
+      "launch": { "type": "pwa-node", "request": "launch", "name": "{file}", "program": "{file}", "cwd": "{folder}", "console": "internalConsole", "outputCapture": "std" }
+    }
+  ],
+  "targets": { "when": ["package.json"], "command": ["{plugin}/bin/node-launch.exe", "{plugin}/targets.mjs"] }
+}

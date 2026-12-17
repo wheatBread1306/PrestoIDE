@@ -1,0 +1,1099 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
+
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <numbers>
+#include <string>
+#include <vector>
+
+#include "measure.h"
+#include "vst3_processor.h"
+
+using namespace dsp_scope;
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+
+// ---- テスト用の処理 (プロセス内) ----
+
+// 2×2 の行列と、R 側の遅れ (サンプル) で作れる素直な処理
+//   yL = a*xL + b*xR
+//   yR = delay_d(c*xL + e*xR)
+class MatrixProcessor : public Processor {
+public:
+    MatrixProcessor(double a, double b, double c, double e, int delayR, int in = 2, int out = 2)
+        : a_(a), b_(b), c_(c), e_(e), d_(delayR), in_(in), out_(out) {}
+
+    bool prepare(double, int, int, std::string&) override {
+        line_.assign(static_cast<size_t>(d_) + 1, 0.0f);
+        pos_ = 0;
+        return true;
+    }
+    bool reset(std::string&) override {
+        std::fill(line_.begin(), line_.end(), 0.0f);
+        pos_ = 0;
+        return true;
+    }
+    bool process(const float* const* in, float* const* out, int frames, std::string&) override {
+        const size_t n = line_.size();
+        for (int i = 0; i < frames; ++i) {
+            const double l = in[0][i];
+            const double r = in_ > 1 ? in[1][i] : 0.0;
+            out[0][i] = static_cast<float>(a_ * l + b_ * r);
+            line_[pos_] = static_cast<float>(c_ * l + e_ * r);
+            if (out_ > 1) out[1][i] = line_[(pos_ + n - static_cast<size_t>(d_)) % n];
+            pos_ = (pos_ + 1) % n;
+        }
+        return true;
+    }
+    std::string name() const override { return "matrix"; }
+    int inputChannels() const override { return in_; }
+    int outputChannels() const override { return out_; }
+
+private:
+    double a_, b_, c_, e_;
+    int d_;
+    int in_, out_;
+    std::vector<float> line_;
+    size_t pos_ = 0;
+};
+
+// 双一次変換の 1 次ローパス (L も R も同じ)
+class OnePole : public Processor {
+public:
+    explicit OnePole(double fc) : fc_(fc) {}
+    bool prepare(double sr, int, int, std::string&) override {
+        const double k = std::tan(kPi * fc_ / sr);
+        b0_ = k / (1.0 + k);
+        a1_ = (k - 1.0) / (1.0 + k);
+        reset_();
+        return true;
+    }
+    bool reset(std::string&) override {
+        reset_();
+        return true;
+    }
+    bool process(const float* const* in, float* const* out, int frames, std::string&) override {
+        for (int c = 0; c < 2; ++c) {
+            for (int i = 0; i < frames; ++i) {
+                const double x = in[c][i];
+                const double y = b0_ * x + b0_ * px_[c] - a1_ * py_[c];
+                px_[c] = x;
+                py_[c] = y;
+                out[c][i] = static_cast<float>(y);
+            }
+        }
+        return true;
+    }
+    std::string name() const override { return "onepole"; }
+    double b0_ = 1.0, a1_ = 0.0;
+
+private:
+    void reset_() { px_[0] = px_[1] = py_[0] = py_[1] = 0.0; }
+    double fc_;
+    double px_[2]{}, py_[2]{};
+};
+
+class NanProcessor : public Processor {
+public:
+    bool prepare(double, int, int, std::string&) override {
+        first_ = true;
+        return true;
+    }
+    bool reset(std::string&) override {
+        first_ = true;
+        return true;
+    }
+    bool process(const float* const*, float* const* out, int frames, std::string&) override {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < frames; ++i) out[c][i] = 0.0f;
+        if (first_ && frames > 0) {
+            out[0][0] = std::numeric_limits<float>::quiet_NaN();
+            first_ = false;
+        }
+        return true;
+    }
+    std::string name() const override { return "nan"; }
+
+private:
+    bool first_ = true;
+};
+
+LinearResult run(Processor& p, double sr = 48000.0, int n = 32768, int block = 512) {
+    std::string err;
+    REQUIRE(p.prepare(sr, block, std::max(p.inputChannels(), p.outputChannels()), err));
+    MeasureOptions o;
+    o.sampleRate = sr;
+    o.fftSize = n;
+    o.block = block;
+    return measureLinear(p, o);
+}
+
+double at(const LinearView& v, const Curve& c, double f) { return valueAtFreq(v.freqHz, c.magDb, f); }
+double phaseAt(const LinearView& v, const Curve& c, double f) { return phaseAtFreq(v.freqHz, c.phaseDeg, f); }
+double gdAt(const LinearView& v, const Curve& c, double f) { return valueAtFreq(v.freqHz, c.groupDelayMs, f); }
+double db(double lin) { return 20.0 * std::log10(lin); }
+
+}  // namespace
+
+// ---- FFT と信号生成 ----
+
+TEST_CASE("fft: 既知のサイン波のピークと、逆変換で元に戻ること") {
+    const int n = 1024;
+    std::vector<Complex> x(n);
+    for (int i = 0; i < n; ++i) x[static_cast<size_t>(i)] = Complex(std::sin(2.0 * kPi * 64.0 * i / n), 0.0);
+    auto y = x;
+    fft(y);
+    CHECK(std::abs(y[64]) == doctest::Approx(n / 2.0).epsilon(1e-9));
+    CHECK(std::abs(y[10]) < 1e-8);
+    fft(y, true);
+    for (int i = 0; i < n; i += 97) CHECK(y[static_cast<size_t>(i)].real() == doctest::Approx(x[static_cast<size_t>(i)].real()).epsilon(1e-9));
+}
+
+TEST_CASE("signal: インパルス、サイン、ノイズ") {
+    const auto imp = makeImpulse(16, 0.5f);
+    CHECK(imp[0] == 0.5f);
+    CHECK(imp[1] == 0.0f);
+    const auto sine = makeSine(48000, 48000.0, 1000.0, 0.5);
+    double peak = 0;
+    for (float v : sine) peak = std::max(peak, static_cast<double>(std::abs(v)));
+    CHECK(peak == doctest::Approx(0.5).epsilon(1e-3));
+    CHECK(makeNoise(100, 7) == makeNoise(100, 7));
+    CHECK(makeNoise(100, 7) != makeNoise(100, 8));
+    const auto sweep = makeLogSweep(4800, 48000.0, 20.0, 20000.0);
+    CHECK(sweep.size() == 4800);
+}
+
+// ---- 線形解析 ----
+
+TEST_CASE("線形: 何もしない処理は 2×2 が単位行列 (全帯域 0 dB / 0 度 / 群遅延 0)") {
+    MatrixProcessor p(1, 0, 0, 1, 0);
+    const auto r = run(p);
+    REQUIRE(r.ok);
+    CHECK_FALSE(r.hasNonFinite);
+    const auto v = makeView(r, Wiring::Both);
+    REQUIRE(v.ok);
+    for (double f : {20.0, 100.0, 1000.0, 5000.0, 10000.0, 20000.0}) {
+        CHECK(at(v, v.h[0][0], f) == doctest::Approx(0.0).epsilon(0.01));
+        CHECK(at(v, v.h[1][1], f) == doctest::Approx(0.0).epsilon(0.01));
+        CHECK(phaseAt(v, v.h[0][0], f) == doctest::Approx(0.0).epsilon(0.05));
+        CHECK(gdAt(v, v.h[0][0], f) == doctest::Approx(0.0).epsilon(1e-6));
+        CHECK(at(v, v.h[1][0], f) < -150.0);  // 漏れなし
+        CHECK(at(v, v.h[0][1], f) < -150.0);
+    }
+}
+
+TEST_CASE("線形: クロスフィードの 2×2 と、配線ごとの L/R/Mid/Side") {
+    const double c = 0.25;
+    MatrixProcessor p(1, c, c, 1, 0);
+    const auto r = run(p);
+    REQUIRE(r.ok);
+    const double leak = db(c);  // -12.04 dB
+    {
+        const auto v = makeView(r, Wiring::Both);
+        for (double f : {100.0, 1000.0, 10000.0}) {
+            CHECK(at(v, v.h[1][0], f) == doctest::Approx(leak).epsilon(0.001));  // L→R
+            CHECK(at(v, v.h[0][1], f) == doctest::Approx(leak).epsilon(0.001));  // R→L
+            CHECK(at(v, v.h[0][0], f) == doctest::Approx(0.0).epsilon(0.01));
+            CHECK(at(v, v.out[0], f) == doctest::Approx(db(1.0 + c)).epsilon(0.001));  // L と R に同じ入力
+            CHECK(at(v, v.out[1], f) == doctest::Approx(db(1.0 + c)).epsilon(0.001));
+            CHECK(at(v, v.mid, f) == doctest::Approx(db(std::numbers::sqrt2 * (1.0 + c))).epsilon(0.001));  // M = (L+R)/√2 は出力 L=R=1+c の √2 倍
+            CHECK(at(v, v.side, f) < -150.0);
+        }
+    }
+    {
+        const auto v = makeView(r, Wiring::LeftOnly);
+        CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(0.0).epsilon(0.01));
+        CHECK(at(v, v.out[1], 1000.0) == doctest::Approx(leak).epsilon(0.001));
+    }
+    {
+        const auto v = makeView(r, Wiring::RightOnly);
+        CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(leak).epsilon(0.001));
+        CHECK(at(v, v.out[1], 1000.0) == doctest::Approx(0.0).epsilon(0.01));
+    }
+    {
+        const auto v = makeView(r, Wiring::MidOnly);  // L = R = 1/√2
+        CHECK(at(v, v.mid, 1000.0) == doctest::Approx(db(1.0 + c)).epsilon(0.001));
+        CHECK(at(v, v.side, 1000.0) < -150.0);
+    }
+    {
+        const auto v = makeView(r, Wiring::SideOnly);  // L = 1/√2、R = -1/√2
+        CHECK(at(v, v.side, 1000.0) == doctest::Approx(db(1.0 - c)).epsilon(0.001));
+        CHECK(at(v, v.mid, 1000.0) < -150.0);
+    }
+}
+
+TEST_CASE("線形: 1 サンプル遅延は位相 -7.5 度 (1 kHz) と群遅延 1 サンプル") {
+    // L も R も 1 サンプル遅らせる処理を、行列ではなく専用に作る
+    class Delay1 : public Processor {
+    public:
+        bool prepare(double, int, int, std::string&) override { z_[0] = z_[1] = 0.0f; return true; }
+        bool reset(std::string&) override { z_[0] = z_[1] = 0.0f; return true; }
+        bool process(const float* const* in, float* const* out, int n, std::string&) override {
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i) { const float x = in[c][i]; out[c][i] = z_[c]; z_[c] = x; }
+            return true;
+        }
+        std::string name() const override { return "delay1"; }
+    private:
+        float z_[2]{};
+    } d;
+    for (double sr : {44100.0, 48000.0, 96000.0}) {
+        const auto r = run(d, sr);
+        REQUIRE(r.ok);
+        const auto v = makeView(r, Wiring::Both);
+        CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(0.0).epsilon(0.01));
+        CHECK(phaseAt(v, v.out[0], 1000.0) == doctest::Approx(-360.0 * 1000.0 / sr).epsilon(0.02));
+        CHECK(gdAt(v, v.out[0], 1000.0) == doctest::Approx(1000.0 / sr).epsilon(1e-4));
+        CHECK(valueAtFreq(v.freqHz, v.lrTimeDiffMs, 1000.0) == doctest::Approx(0.0).epsilon(1e-6));
+    }
+}
+
+TEST_CASE("線形: 既知の 1 次ローパス (-3 dB、-45 度、群遅延は位相の微分と一致)") {
+    OnePole p(1000.0);
+    const auto r = run(p);
+    REQUIRE(r.ok);
+    const auto v = makeView(r, Wiring::Both);
+    CHECK(at(v, v.out[0], 20.0) == doctest::Approx(0.0).epsilon(0.05));
+    CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(-3.0103).epsilon(0.02));
+    CHECK(phaseAt(v, v.out[0], 1000.0) == doctest::Approx(-45.0).epsilon(0.01));
+    CHECK(at(v, v.out[0], 10000.0) < -18.0);
+    // 群遅延: 解析的な伝達関数の位相を数値微分した値と比べる
+    const double sr = 48000.0;
+    auto phase = [&](double f) {
+        const Complex z = std::polar(1.0, -2.0 * kPi * f / sr);
+        const Complex h = p.b0_ * (1.0 + z) / (1.0 + p.a1_ * z);
+        return std::arg(h);
+    };
+    for (double f : {200.0, 1000.0, 3000.0}) {
+        const double d = 0.5;
+        const double expectMs = -(phase(f + d) - phase(f - d)) / (2.0 * kPi * 2.0 * d) * 1000.0;
+        CHECK(gdAt(v, v.out[0], f) == doctest::Approx(expectMs).epsilon(0.005));
+    }
+}
+
+TEST_CASE("線形: R だけ 8 サンプル遅れるときの位相差と時間差 (3 つのサンプルレート)") {
+    MatrixProcessor p(1, 0, 0, 1, 8);
+    for (double sr : {44100.0, 48000.0, 96000.0}) {
+        const auto r = run(p, sr);
+        REQUIRE(r.ok);
+        CHECK(r.freqHz.back() == doctest::Approx(sr / 2.0));
+        const auto v = makeView(r, Wiring::Both);
+        const double expectMs = 8.0 / sr * 1000.0;
+        for (double f : {100.0, 1000.0, 5000.0}) {
+            CHECK(valueAtFreq(v.freqHz, v.lrTimeDiffMs, f) == doctest::Approx(expectMs).epsilon(1e-4));
+            const double expectDeg = wrapPhaseDeg(-360.0 * f * 8.0 / sr);
+            CHECK(phaseAtFreq(v.freqHz, v.lrPhaseDiffDeg, f) == doctest::Approx(expectDeg).epsilon(0.01).scale(1.0));
+        }
+        CHECK(gdAt(v, v.out[1], 1000.0) == doctest::Approx(expectMs).epsilon(1e-4));
+        CHECK(gdAt(v, v.out[0], 1000.0) == doctest::Approx(0.0).epsilon(1e-6));
+        // IR は R のほうが 8 サンプル後ろにピークを持つ
+        CHECK(v.out[0].ir[0] == doctest::Approx(1.0));
+        CHECK(v.out[1].ir[8] == doctest::Approx(1.0));
+    }
+}
+
+TEST_CASE("線形: モノラル (1 入力 1 出力) は 1 本だけで、Mid/Side を作らない") {
+    MatrixProcessor p(0.5, 0, 0, 0, 0, 1, 1);
+    const auto r = run(p);
+    REQUIRE(r.ok);
+    CHECK(r.inCh == 1);
+    CHECK(r.outCh == 1);
+    const auto v = makeView(r, Wiring::SideOnly);  // 配線は無視される
+    REQUIRE(v.ok);
+    CHECK_FALSE(v.hasMs);
+    CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(db(0.5)).epsilon(0.001));
+    CHECK_FALSE(v.out[1].valid());
+}
+
+TEST_CASE("線形: NaN を出す処理に印が付く。測定パラメーターが不正ならエラー") {
+    NanProcessor p;
+    const auto r = run(p, 48000.0, 4096, 256);
+    REQUIRE(r.ok);
+    CHECK(r.hasNonFinite);
+    CHECK(r.nanCount == 2);  // L だけ、R だけの 2 回の測定で 1 回ずつ
+
+    MatrixProcessor q(1, 0, 0, 1, 0);
+    std::string err;
+    q.prepare(48000.0, 512, 2, err);
+    MeasureOptions bad;
+    bad.fftSize = 1000;  // 2 のべき乗でない
+    CHECK_FALSE(measureLinear(q, bad).ok);
+}
+
+// ---- DLL (ABI 1 と ABI 2) ----
+
+namespace {
+LinearResult runDll(DllProcessor& p, double sr = 48000.0) {
+    std::string err;
+    REQUIRE(p.prepare(sr, 512, std::max(p.inputChannels(), p.outputChannels()), err));
+    MeasureOptions o;
+    o.sampleRate = sr;
+    return measureLinear(p, o);
+}
+}  // namespace
+
+TEST_CASE("DLL: ABI 1 のステレオ DLL (拡張なし) は、パラメーターなし・2 入力 2 出力で読め、R の遅れが出る") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_ABI1_DLL, err), err);
+    CHECK(p.abiVersion() == 1);
+    CHECK(p.inputChannels() == 2);
+    CHECK(p.outputChannels() == 2);
+    const auto r1 = runDll(p);
+    REQUIRE(r1.ok);
+    CHECK(p.params().empty());
+    CHECK(p.latency() == 0);
+    const auto v1 = makeView(r1, Wiring::Both);
+    CHECK(valueAtFreq(v1.freqHz, v1.lrTimeDiffMs, 1000.0) == doctest::Approx(8.0 / 48.0).epsilon(1e-4));
+    // reset が無いので作り直しで状態が消える: もう一度測っても同じ
+    const auto r2 = runDll(p);
+    REQUIRE(r2.ok);
+    for (size_t i = 0; i < 64; ++i) CHECK(r2.h[1][1].ir[i] == r1.h[1][1].ir[i]);
+    CHECK(r2.h[1][1].ir[8] == doctest::Approx(1.0));
+    // パラメーターを設定しようとしても失敗する (落ちない)
+    CHECK_FALSE(p.setParam(0, 1.0, err));
+}
+
+TEST_CASE("DLL: ABI 2 のステレオ DLL。パラメーター、reset、遅延の申告、2×2") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_STEREO_DLL, err), err);
+    CHECK(p.abiVersion() == 2);
+    CHECK(p.inputChannels() == 2);
+    CHECK(p.outputChannels() == 2);
+    const auto r0 = runDll(p);
+    REQUIRE(r0.ok);
+    REQUIRE(p.params().size() == 3);
+    CHECK(p.params()[0].id == "gain");
+    CHECK(p.params()[1].name == "クロスフィード");
+    CHECK(p.params()[2].unit == "サンプル");
+    CHECK(p.params()[1].maxValue == doctest::Approx(100.0));
+    CHECK(p.latency() == 3);
+    CHECK(p.getParam(1) == doctest::Approx(0.0));
+
+    // 範囲外の値は範囲に丸められる
+    REQUIRE(p.setParam(0, 100.0, err));
+    CHECK(p.getParam(0) == doctest::Approx(24.0));
+    REQUIRE(p.setParam(0, -6.0, err));
+    REQUIRE(p.setParam(1, 50.0, err));
+    REQUIRE(p.setParam(2, 8.0, err));
+    const auto r = measureLinear(p, MeasureOptions{});  // prepare 済みのまま、パラメーターを保って測る
+    REQUIRE(r.ok);
+    CHECK(p.getParam(1) == doctest::Approx(50.0));  // reset してもパラメーターは保たれる
+    const auto v = makeView(r, Wiring::Both);
+    const double g = std::pow(10.0, -6.0 / 20.0);
+    CHECK(at(v, v.h[0][0], 1000.0) == doctest::Approx(db(g)).epsilon(0.001));
+    CHECK(at(v, v.h[0][1], 1000.0) == doctest::Approx(db(g * 0.5)).epsilon(0.001));
+    CHECK(at(v, v.h[1][1], 1000.0) == doctest::Approx(db(g)).epsilon(0.001));
+    CHECK(at(v, v.h[1][0], 1000.0) == doctest::Approx(db(g * 0.5)).epsilon(0.001));
+    // R 側の 2 本だけ 8 サンプル遅れる
+    CHECK(r.h[0][0].ir[0] == doctest::Approx(g).epsilon(1e-5));
+    CHECK(r.h[1][1].ir[8] == doctest::Approx(g).epsilon(1e-5));
+    CHECK(r.h[1][1].ir[0] == doctest::Approx(0.0));
+    CHECK(gdAt(v, v.h[1][1], 1000.0) == doctest::Approx(8.0 / 48.0).epsilon(1e-3));
+    CHECK(gdAt(v, v.h[0][0], 1000.0) == doctest::Approx(0.0).epsilon(1e-6));
+}
+
+TEST_CASE("DLL: ABI 2 のモノラル専用 DLL は channels が 1 / 1 で、1 本だけ測れる") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_MONO_DLL, err), err);
+    CHECK(p.abiVersion() == 2);
+    CHECK(p.inputChannels() == 1);
+    CHECK(p.outputChannels() == 1);
+    const auto r = runDll(p, 96000.0);
+    REQUIRE(r.ok);
+    CHECK(r.inCh == 1);
+    CHECK(r.outCh == 1);
+    CHECK(p.getParam(0) == doctest::Approx(-6.0));  // 既定値
+    const auto v = makeView(r, Wiring::Both);
+    CHECK_FALSE(v.hasMs);
+    CHECK(at(v, v.out[0], 1000.0) == doctest::Approx(-6.0).epsilon(0.001));
+}
+
+TEST_CASE("DLL: 見本 dsp-biquad (ABI 2): L と R が違い、クロスフィードの漏れがある") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(SAMPLE_BIQUAD_DLL, err), err);
+    CHECK(p.abiVersion() == 2);
+    const auto r = runDll(p);
+    REQUIRE(r.ok);
+    REQUIRE(p.params().size() == 6);
+    CHECK(p.params()[0].id == "freq");
+    CHECK(p.params()[0].defaultValue == doctest::Approx(1000.0));
+    const auto v = makeView(r, Wiring::Both);
+    CHECK(at(v, v.h[0][0], 1000.0) == doctest::Approx(-3.01).epsilon(0.01));  // L→L: 1 kHz の 2 次ローパス
+    CHECK(at(v, v.h[1][1], 1000.0) > at(v, v.h[0][0], 1000.0) + 0.5);       // R は周波数が高い
+    CHECK(at(v, v.h[1][0], 100.0) == doctest::Approx(db(0.2)).epsilon(0.02));  // 漏れ (クロスフィード 20%)
+    CHECK(at(v, v.h[0][1], 100.0) == doctest::Approx(db(0.2)).epsilon(0.02));
+    // クロスフィードを 0 にすると漏れがなくなる
+    REQUIRE(p.setParam(4, 0.0, err));
+    const auto r2 = measureLinear(p, MeasureOptions{});
+    const auto v2 = makeView(r2, Wiring::Both);
+    CHECK(at(v2, v2.h[1][0], 100.0) < -100.0);
+}
+
+// ---- 高調波、IMD、オシロスコープ ----
+
+namespace {
+
+// y = x + k2・x² + k3・x³ (チャンネルごとに係数を変えられる。1 入力 1 出力にもできる)
+class PolyProcessor : public Processor {
+public:
+    PolyProcessor(double k2L, double k3L, double k2R, double k3R, int ch = 2) : ch_(ch) {
+        k2_[0] = k2L;
+        k3_[0] = k3L;
+        k2_[1] = k2R;
+        k3_[1] = k3R;
+    }
+    bool prepare(double, int, int, std::string&) override { return true; }
+    bool process(const float* const* in, float* const* out, int frames, std::string&) override {
+        for (int c = 0; c < ch_; ++c) {
+            for (int i = 0; i < frames; ++i) {
+                const double x = in[c][i];
+                out[c][i] = static_cast<float>(x + k2_[c] * x * x + k3_[c] * x * x * x);
+            }
+        }
+        return true;
+    }
+    std::string name() const override { return "poly"; }
+    int inputChannels() const override { return ch_; }
+    int outputChannels() const override { return ch_; }
+
+private:
+    int ch_;
+    double k2_[2]{}, k3_[2]{};
+};
+
+HarmonicResult harm(Processor& p, double freq = 1000.0, double level = -6.0, double sr = 48000.0, Wiring w = Wiring::Both) {
+    std::string err;
+    REQUIRE(p.prepare(sr, 512, 2, err));
+    HarmonicOptions o;
+    o.sampleRate = sr;
+    o.freqHz = freq;
+    o.levelDb = level;
+    o.wiring = w;
+    return measureHarmonic(p, o);
+}
+
+ImdResult imd(Processor& p, ImdKind kind, double level = -6.0, double sr = 48000.0) {
+    std::string err;
+    REQUIRE(p.prepare(sr, 512, 2, err));
+    ImdOptions o;
+    o.kind = kind;
+    o.sampleRate = sr;
+    o.levelDb = level;
+    return measureImd(p, o);
+}
+
+}  // namespace
+
+TEST_CASE("高調波: 素通しは THD がほぼ 0 で、基本波のレベルが入力どおり (3 つのサンプルレート)") {
+    for (double sr : {44100.0, 48000.0, 96000.0}) {
+        MatrixProcessor p(1, 0, 0, 1, 0);
+        const auto r = harm(p, 1000.0, -6.0, sr);
+        REQUIRE(r.ok);
+        CHECK(std::abs(r.freqHz - 1000.0) < 1.0 + 0.5 * sr / r.fftSize);  // ビンにそろえた実際の周波数
+        for (int c = 0; c < 2; ++c) {
+            CHECK(r.ch[c].valid);
+            CHECK(r.ch[c].fundDb == doctest::Approx(-6.0).epsilon(0.002));
+            CHECK(r.ch[c].thdDb < -110.0);
+            CHECK(r.ch[c].thdnDb < -100.0);  // float の丸めが床
+        }
+    }
+}
+
+TEST_CASE("高調波: 3 次の歪み (y = x + k・x³) は 3 次だけが理論どおりに立つ") {
+    const double k = -0.2;
+    PolyProcessor p(0.0, k, 0.0, 0.0);  // L だけ歪む
+    const double a = std::pow(10.0, -6.0 / 20.0);
+    const auto r = harm(p, 1000.0, -6.0);
+    REQUIRE(r.ok);
+    const double fund = a + 0.75 * k * a * a * a;
+    const double h3 = std::abs(0.25 * k * a * a * a);
+    CHECK(r.ch[0].fundDb == doctest::Approx(db(fund)).epsilon(0.002));
+    CHECK(r.ch[0].harmDb[3] == doctest::Approx(db(h3 / fund)).epsilon(0.005));
+    CHECK(r.ch[0].harmDb[2] < -110.0);
+    CHECK(r.ch[0].harmDb[4] < -110.0);
+    CHECK(r.ch[0].harmDb[5] < -110.0);
+    CHECK(r.ch[0].thdPercent == doctest::Approx(100.0 * h3 / fund).epsilon(0.005));
+    CHECK(r.ch[0].thdDb == doctest::Approx(db(h3 / fund)).epsilon(0.005));
+    CHECK(r.ch[0].thdnPercent >= r.ch[0].thdPercent * 0.999);  // THD+N は THD 以上
+    CHECK(r.ch[0].thdnPercent < r.ch[0].thdPercent * 1.01);
+    // R は歪まない (L と R は別々に出る)
+    CHECK(r.ch[1].thdDb < -110.0);
+}
+
+TEST_CASE("高調波: 2 次の歪み (y = x + k・x²) は 2 次だけが立つ。tanh は奇数次だけ") {
+    {
+        const double k = 0.1;
+        PolyProcessor p(k, 0.0, k, 0.0);
+        const auto r = harm(p, 440.0, -6.0);
+        REQUIRE(r.ok);
+        const double a = std::pow(10.0, -6.0 / 20.0);
+        CHECK(r.ch[0].harmDb[2] == doctest::Approx(db(0.5 * k * a * a / a)).epsilon(0.005));
+        CHECK(r.ch[0].harmDb[3] < -110.0);
+        CHECK(r.ch[1].harmDb[2] == doctest::Approx(r.ch[0].harmDb[2]).epsilon(1e-6));
+    }
+    {
+        // tanh の飽和: 偶数次はほぼ出ず、3 次が最大で、次数が上がるほど小さい
+        class Tanh : public PolyProcessor {
+        public:
+            Tanh() : PolyProcessor(0, 0, 0, 0) {}
+            bool process(const float* const* in, float* const* out, int frames, std::string&) override {
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < frames; ++i) out[c][i] = static_cast<float>(std::tanh(3.0 * in[c][i]));
+                return true;
+            }
+        } p;
+        const auto r = harm(p, 1000.0, -6.0);
+        REQUIRE(r.ok);
+        CHECK(r.ch[0].harmDb[2] < -100.0);
+        CHECK(r.ch[0].harmDb[4] < -100.0);
+        CHECK(r.ch[0].harmDb[3] > -40.0);
+        CHECK(r.ch[0].harmDb[3] > r.ch[0].harmDb[5]);
+        CHECK(r.ch[0].harmDb[5] > r.ch[0].harmDb[7]);
+        CHECK(r.ch[0].thdPercent > 5.0);
+    }
+}
+
+TEST_CASE("高調波: 配線、モノラル、ナイキストを超える倍音、基本波なし") {
+    PolyProcessor p(0.0, -0.2, 0.0, 0.0);
+    // L だけに入れると、R は基本波が無く valid=false
+    const auto rl = harm(p, 1000.0, -6.0, 48000.0, Wiring::LeftOnly);
+    REQUIRE(rl.ok);
+    CHECK(rl.ch[0].valid);
+    CHECK_FALSE(rl.ch[1].valid);
+    // 高い周波数: 10 kHz の 3 次以上は 24 kHz を超えるので出せない (NaN)
+    PolyProcessor q(0.0, -0.2, 0.0, -0.2);
+    const auto rh = harm(q, 10000.0, -6.0);
+    REQUIRE(rh.ok);
+    CHECK(std::isfinite(rh.ch[0].harmDb[2]));
+    CHECK(std::isnan(rh.ch[0].harmDb[3]));
+    CHECK(std::isnan(rh.ch[0].harmDb[10]));
+    // モノラル (1 入力 1 出力)
+    PolyProcessor m(0.0, -0.2, 0.0, 0.0, 1);
+    std::string err;
+    REQUIRE(m.prepare(48000.0, 512, 1, err));
+    HarmonicOptions o;
+    const auto rm = measureHarmonic(m, o);
+    REQUIRE(rm.ok);
+    CHECK(rm.outCh == 1);
+    CHECK(rm.ch[0].valid);
+    CHECK_FALSE(rm.ch[1].valid);
+    CHECK(rm.ch[0].thdPercent > 1.0);
+    // 不正な周波数
+    HarmonicOptions bad;
+    bad.freqHz = 0.0;
+    CHECK_FALSE(measureHarmonic(m, bad).ok);
+}
+
+TEST_CASE("IMD: 素通しはほぼ 0。2 次の歪みの SMPTE と CCIF が理論どおり出る") {
+    {
+        MatrixProcessor p(1, 0, 0, 1, 0);
+        CHECK(imd(p, ImdKind::Smpte).ch[0].imdDb < -100.0);
+        CHECK(imd(p, ImdKind::Ccif).ch[1].imdDb < -100.0);
+    }
+    const double k = 0.1;
+    const double total = std::pow(10.0, -6.0 / 20.0);
+    {
+        // SMPTE: A1 = 0.8 total、A2 = 0.2 total。f2 ± f1 の成分が k・A1・A2、IMD = √2・k・A1 (f2 に対する比)
+        PolyProcessor p(k, 0.0, 0.0, 0.0);
+        const auto r = imd(p, ImdKind::Smpte);
+        REQUIRE(r.ok);
+        const double a1 = 0.8 * total;
+        CHECK(r.ch[0].imdPercent == doctest::Approx(100.0 * std::numbers::sqrt2 * k * a1).epsilon(0.03));
+        CHECK(r.ch[0].components.size() == 8);
+        CHECK(r.ch[0].components[0].label == "f2-f1");
+        CHECK(r.ch[0].components[0].db == doctest::Approx(db(k * a1 * 0.2 * total)).epsilon(0.01));
+        CHECK(r.ch[1].imdDb < -100.0);  // R は歪まない
+    }
+    {
+        // CCIF: 差の音 f2-f1 (1 kHz) が k・A1・A2、IMD = k・A1・A2 / √(A1² + A2²) (RMS の比)
+        PolyProcessor p(k, 0.0, k, 0.0);
+        const auto r = imd(p, ImdKind::Ccif);
+        REQUIRE(r.ok);
+        const double a = 0.5 * total;
+        const double d2 = k * a * a;
+        CHECK(r.ch[0].components[0].freqHz == doctest::Approx(1000.0).epsilon(0.01));
+        CHECK(r.ch[0].components[0].db == doctest::Approx(db(d2)).epsilon(0.01));
+        CHECK(r.ch[0].imdPercent == doctest::Approx(100.0 * d2 / std::sqrt(2.0 * a * a)).epsilon(0.03));
+        CHECK(r.ch[0].imdPercent == doctest::Approx(r.ch[1].imdPercent).epsilon(1e-6));
+    }
+    {
+        // 3 次の歪みでは 2f1-f2 (18 kHz) と 2f2-f1 (21 kHz) が立つ。44.1 kHz でも 21 kHz は出せる
+        PolyProcessor p(0.0, -0.3, 0.0, -0.3);
+        const auto r = imd(p, ImdKind::Ccif, -6.0, 44100.0);
+        REQUIRE(r.ok);
+        CHECK(r.ch[0].components[1].db > -70.0);
+        CHECK(r.ch[0].components[2].valid);
+        CHECK(r.ch[0].components[2].db > -70.0);
+    }
+}
+
+TEST_CASE("オシロスコープ: 波形の形、位相、相関 (同じなら 1、反転なら -1、片方だけなら NaN)") {
+    auto run = [](Processor& p, Waveform wv, Wiring w = Wiring::Both, int cycles = 4) {
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 2, err));
+        ScopeOptions o;
+        o.wave = wv;
+        o.freqHz = 1000.0;
+        o.levelDb = -6.0;
+        o.cycles = cycles;
+        o.wiring = w;
+        return measureScope(p, o);
+    };
+    const double a = std::pow(10.0, -6.0 / 20.0);
+    {
+        MatrixProcessor p(1, 0, 0, 1, 0);
+        const auto r = run(p, Waveform::Sine);
+        REQUIRE(r.ok);
+        CHECK(r.out[0].size() == 4 * 48 + 1);  // 4 周期 + 1 サンプル
+        CHECK(r.correlation == doctest::Approx(1.0).epsilon(1e-6));
+        CHECK(std::abs(r.out[0][0]) < 0.05 * a);              // 0 を上向きに横切るところから始まる
+        CHECK(r.out[0][12] == doctest::Approx(a).epsilon(0.01));  // 1/4 周期でピーク
+        double sideMax = 0.0;
+        for (double v : r.side) sideMax = std::max(sideMax, std::abs(v));
+        CHECK(sideMax < 1e-6);  // L = R なら Side は 0 (ゴニオメーターは縦線)
+        CHECK(r.mid[12] == doctest::Approx(a * std::numbers::sqrt2).epsilon(0.01));
+        const auto sq = run(p, Waveform::Square);
+        CHECK(sq.out[0][5] == doctest::Approx(a).epsilon(1e-4));
+        CHECK(sq.out[0][30] == doctest::Approx(-a).epsilon(1e-4));
+        const auto sw = run(p, Waveform::Saw);
+        CHECK(sw.out[0][1] < sw.out[0][10]);   // 0 から上がっていき、半周期で折り返す
+        CHECK(sw.out[0][10] < sw.out[0][20]);
+        CHECK(sw.out[0][30] < 0.0);
+        const auto no = run(p, Waveform::Noise);
+        CHECK(no.ok);
+        CHECK(no.correlation == doctest::Approx(1.0).epsilon(1e-6));
+    }
+    {
+        MatrixProcessor p(1, 0, 0, -1, 0);  // R を反転
+        const auto r = run(p, Waveform::Sine);
+        CHECK(r.correlation == doctest::Approx(-1.0).epsilon(1e-6));
+        double midMax = 0.0;
+        for (double v : r.mid) midMax = std::max(midMax, std::abs(v));
+        CHECK(midMax < 1e-6);  // 逆相なら Mid は 0
+    }
+    {
+        MatrixProcessor p(1, 0, 0, 1, 0);
+        const auto r = run(p, Waveform::Sine, Wiring::LeftOnly);  // R は無音
+        REQUIRE(r.ok);
+        CHECK(std::isnan(r.correlation));
+        CHECK(r.in[1][12] == doctest::Approx(0.0));
+        const auto ms = run(p, Waveform::Sine, Wiring::SideOnly);  // 入力が L = -R
+        CHECK(ms.correlation == doctest::Approx(-1.0).epsilon(1e-6));
+    }
+    {
+        // モノラル: 出力 1 本。相関と Mid/Side は出さない
+        PolyProcessor p(0.0, 0.0, 0.0, 0.0, 1);
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 1, err));
+        ScopeOptions o;
+        const auto r = measureScope(p, o);
+        REQUIRE(r.ok);
+        CHECK(r.outCh == 1);
+        CHECK(std::isnan(r.correlation));
+        CHECK(r.mid.empty());
+    }
+}
+
+TEST_CASE("DLL: 見本 dsp-biquad のドライブ: 0 なら素通し、上げると高調波と IMD が出る。モノラル DLL も測れる") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(SAMPLE_BIQUAD_DLL, err), err);
+    REQUIRE(p.prepare(48000.0, 512, 2, err));
+    REQUIRE(p.params().size() == 6);
+    REQUIRE(p.params()[5].id == "drive");
+    HarmonicOptions o;
+    o.freqHz = 200.0;  // フィルターの 1 kHz より十分低く、倍音もほぼ通る
+    o.levelDb = -6.0;
+    const auto r0 = measureHarmonic(p, o);
+    REQUIRE(r0.ok);
+    CHECK(r0.ch[0].thdDb < -110.0);
+    REQUIRE(p.setParam(5, 5.0, err));
+    const auto r1 = measureHarmonic(p, o);
+    REQUIRE(r1.ok);
+    CHECK(r1.ch[0].thdPercent > 3.0);
+    CHECK(r1.ch[1].thdPercent > 3.0);
+    CHECK(r1.ch[0].harmDb[3] > r1.ch[0].harmDb[2] + 20.0);  // tanh は奇数次
+    ImdOptions io;
+    const auto ri = measureImd(p, io);
+    REQUIRE(ri.ok);
+    CHECK(ri.ch[0].imdPercent > 0.1);
+    p.unload();
+
+    DllProcessor mono;
+    REQUIRE_MESSAGE(mono.load(FIXTURE_ABI2_MONO_DLL, err), err);
+    REQUIRE(mono.prepare(48000.0, 512, 1, err));
+    const auto rm = measureHarmonic(mono, HarmonicOptions{});
+    REQUIRE(rm.ok);
+    CHECK(rm.outCh == 1);
+    CHECK(rm.ch[0].fundDb == doctest::Approx(-12.0).epsilon(0.01));  // -6 dBFS の入力、ゲイン -6 dB
+    CHECK(rm.ch[0].thdDb < -110.0);
+}
+
+// ---- Hammerstein ----
+
+TEST_CASE("Hammerstein: 素通しは 1 次が 0 dB で平ら、2 次以上は十分小さい (モノラルと配線も)") {
+    MatrixProcessor p(1, 0, 0, 1, 0);
+    std::string err;
+    REQUIRE(p.prepare(48000.0, 512, 2, err));
+    HammersteinOptions o;
+    o.levelDb = -6.0;
+    o.maxOrder = 5;
+    const auto r = measureHammerstein(p, o);
+    REQUIRE(r.ok);
+    CHECK(isPowerOfTwo(r.sweepLen));
+    for (int c = 0; c < 2; ++c) {
+        REQUIRE(r.ch[c].valid);
+        CHECK(valueAtFreq(r.freqAxis, r.ch[c].orderDb[1], 1000.0) == doctest::Approx(0.0).epsilon(0.05));
+        for (double f : {50.0, 200.0, 1000.0, 5000.0, 15000.0}) {
+            CHECK(valueAtFreq(r.freqAxis, r.ch[c].orderDb[1], f) == doctest::Approx(0.0).epsilon(0.3));
+            // 線形の系なので 2 次以上は出ないはず。出るのは隣の次数からの漏れ (窓を次数の間隔いっぱいに取って抑えた)
+            const double floorDb = f < 100.0 ? -85.0 : -100.0;
+            for (int k = 2; k <= 5; ++k) {
+                if (k * f < 22000.0) CHECK(valueAtFreq(r.freqAxis, r.ch[c].orderDb[k], f) < floorDb);
+            }
+        }
+    }
+
+    // L だけに入れると R は無効
+    o.wiring = Wiring::LeftOnly;
+    const auto rl = measureHammerstein(p, o);
+    REQUIRE(rl.ok);
+    CHECK(rl.ch[0].valid);
+    CHECK_FALSE(rl.ch[1].valid);
+
+    // モノラル
+    PolyProcessor mono(0.0, 0.0, 0.0, 0.0, 1);
+    REQUIRE(mono.prepare(48000.0, 512, 1, err));
+    o.wiring = Wiring::Both;
+    const auto rm = measureHammerstein(mono, o);
+    REQUIRE(rm.ok);
+    CHECK(rm.outCh == 1);
+    CHECK(rm.ch[0].valid);
+    CHECK_FALSE(rm.ch[1].valid);
+    CHECK(valueAtFreq(rm.freqAxis, rm.ch[0].orderDb[1], 1000.0) == doctest::Approx(0.0).epsilon(0.05));
+}
+
+TEST_CASE("Hammerstein: 長いスイープでは、低い周波数の漏れがさらに減り、1 次も 20 Hz まで平ら") {
+    MatrixProcessor p(1, 0, 0, 1, 0);
+    std::string err;
+    REQUIRE(p.prepare(48000.0, 512, 2, err));
+    HammersteinOptions o;
+    o.levelDb = -6.0;
+    o.maxOrder = 5;
+    const auto quick = measureHammerstein(p, o);
+    o.sweepLen = refinedHammersteinSweepLen(48000.0);
+    CHECK(o.sweepLen == 4 * defaultHammersteinSweepLen(48000.0));
+    CHECK(refinedHammersteinSweepLen(96000.0) == 524288);
+    const auto fine = measureHammerstein(p, o);
+    REQUIRE(quick.ok);
+    REQUIRE(fine.ok);
+    CHECK(valueAtFreq(fine.freqAxis, fine.ch[0].orderDb[1], 20.0) == doctest::Approx(0.0).epsilon(0.2));
+    CHECK(valueAtFreq(quick.freqAxis, quick.ch[0].orderDb[1], 20.0) == doctest::Approx(0.0).epsilon(0.6));
+    const double q2 = valueAtFreq(quick.freqAxis, quick.ch[0].orderDb[2], 20.0);
+    const double f2 = valueAtFreq(fine.freqAxis, fine.ch[0].orderDb[2], 20.0);
+    CHECK(f2 < -85.0);
+    CHECK(f2 < q2 - 20.0);
+}
+
+TEST_CASE("Hammerstein: y = x + k・x³ の 3 次と y = x + k・x² の 2 次が理論値に近い") {
+    const double levelDb = -6.0;
+    const double a = std::pow(10.0, levelDb / 20.0);
+    {
+        const double k = -0.2;
+        PolyProcessor p(0.0, k, 0.0, 0.0);  // L だけ 3 次
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 2, err));
+        HammersteinOptions o;
+        o.levelDb = levelDb;
+        o.maxOrder = 5;
+        const auto r = measureHammerstein(p, o);
+        REQUIRE(r.ok);
+        const double expect3 = db(0.25 * std::abs(k) * a * a);
+        for (double f : {200.0, 500.0, 1000.0}) {
+            CHECK(valueAtFreq(r.freqAxis, r.ch[0].orderDb[3], f) == doctest::Approx(expect3).epsilon(0.15));
+            CHECK(valueAtFreq(r.freqAxis, r.ch[0].orderDb[2], f) < -70.0);
+            CHECK(valueAtFreq(r.freqAxis, r.ch[0].orderDb[4], f) < -70.0);
+        }
+        CHECK(valueAtFreq(r.freqAxis, r.ch[1].orderDb[3], 1000.0) < -90.0);
+    }
+    {
+        const double k = 0.15;
+        PolyProcessor p(k, 0.0, k, 0.0);  // 2 次だけ
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 2, err));
+        HammersteinOptions o;
+        o.levelDb = levelDb;
+        o.maxOrder = 5;
+        const auto r = measureHammerstein(p, o);
+        REQUIRE(r.ok);
+        const double expect2 = db(0.5 * std::abs(k) * a);
+        for (double f : {200.0, 1000.0}) {
+            CHECK(valueAtFreq(r.freqAxis, r.ch[0].orderDb[2], f) == doctest::Approx(expect2).epsilon(0.15));
+            CHECK(valueAtFreq(r.freqAxis, r.ch[0].orderDb[3], f) < -70.0);
+        }
+    }
+}
+
+// ---- ダイナミクス ----
+
+TEST_CASE("ダイナミクス: 素通しは傾き 1、固定ゲインは平行移動") {
+    {
+        MatrixProcessor p(1, 0, 0, 1, 0);
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 2, err));
+        const auto r = measureDynamics(p);
+        REQUIRE(r.ok);
+        REQUIRE(r.staticInDb.size() == 61);
+        CHECK(r.ch[0].valid);
+        CHECK(r.ch[0].slopeHigh == doctest::Approx(1.0).epsilon(0.01));
+        CHECK(r.ch[0].staticOutDb.front() == doctest::Approx(-60.0).epsilon(0.05));
+        CHECK(r.ch[0].staticOutDb.back() == doctest::Approx(0.0).epsilon(0.05));
+        CHECK(std::isnan(r.ch[0].attackMs));
+        CHECK(std::isnan(r.ch[0].releaseMs));
+    }
+    {
+        const double g = std::pow(10.0, -6.0 / 20.0);
+        MatrixProcessor p(g, 0, 0, g, 0);
+        std::string err;
+        REQUIRE(p.prepare(48000.0, 512, 2, err));
+        const auto r = measureDynamics(p);
+        REQUIRE(r.ok);
+        CHECK(r.ch[0].slopeHigh == doctest::Approx(1.0).epsilon(0.01));
+        CHECK(r.ch[0].staticOutDb.back() == doctest::Approx(-6.0).epsilon(0.05));
+    }
+}
+
+TEST_CASE("ダイナミクス: コンプレッサー DLL で傾きが 1/比、アタックとリリースが設定に近い") {
+    DllProcessor comp;
+    std::string err;
+    REQUIRE_MESSAGE(comp.load(FIXTURE_ABI2_COMP_DLL, err), err);
+    REQUIRE(comp.prepare(48000.0, 512, 2, err));
+    // threshold=-20 dB, ratio=4, attack=20 ms, release=100 ms
+    const auto r = measureDynamics(comp);
+    REQUIRE(r.ok);
+    CHECK(r.ch[0].valid);
+    CHECK(r.ch[0].slopeHigh == doctest::Approx(0.25).epsilon(0.03));
+    CHECK(r.ch[0].attackMs == doctest::Approx(20.0).epsilon(0.25));
+    CHECK(r.ch[0].releaseMs == doctest::Approx(100.0).epsilon(0.25));
+
+    // レシオ 8、アタック 40 ms、リリース 200 ms に変えても追従する
+    REQUIRE(comp.setParam(1, 8.0, err));
+    REQUIRE(comp.setParam(2, 40.0, err));
+    REQUIRE(comp.setParam(3, 200.0, err));
+    const auto r2 = measureDynamics(comp);
+    REQUIRE(r2.ok);
+    CHECK(r2.ch[0].slopeHigh == doctest::Approx(0.125).epsilon(0.03));
+    CHECK(r2.ch[0].attackMs == doctest::Approx(40.0).epsilon(0.25));
+    CHECK(r2.ch[0].releaseMs == doctest::Approx(200.0).epsilon(0.25));
+}
+
+// ---- 起動チェック ----
+
+namespace {
+HealthStatus findHealth(const HealthResult& hr, const std::string& key) {
+    for (const auto& it : hr.items) {
+        if (it.key == key) return it.status;
+    }
+    FAIL("health item not found: " << key);
+    return HealthStatus::Fail;
+}
+}  // namespace
+
+TEST_CASE("起動チェック: 既存の正常なフィクスチャと見本 DLL で期待どおりの判定になる") {
+    {
+        DllProcessor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(FIXTURE_ABI1_DLL, err), err);
+        const auto hr = measureHealth(p);
+        REQUIRE(hr.ok);
+        REQUIRE(hr.items.size() == 9);
+        CHECK(hr.failCount == 0);
+        CHECK(findHealth(hr, "load") == HealthStatus::Pass);
+        CHECK(findHealth(hr, "reset") == HealthStatus::Pass);
+        CHECK(findHealth(hr, "latency") == HealthStatus::Pass);
+        CHECK(findHealth(hr, "params") == HealthStatus::Skip);
+    }
+    {
+        DllProcessor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_MONO_DLL, err), err);
+        const auto hr = measureHealth(p);
+        REQUIRE(hr.ok);
+        CHECK(hr.failCount == 0);
+        CHECK(hr.warnCount == 0);
+        CHECK(hr.passCount == 9);
+    }
+    {
+        DllProcessor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_STEREO_DLL, err), err);
+        const auto hr = measureHealth(p);
+        REQUIRE(hr.ok);
+        CHECK(hr.failCount == 0);
+        CHECK(findHealth(hr, "latency") == HealthStatus::Warn);  // 申告 3 に対し既定 delayR=0
+        CHECK(findHealth(hr, "params") == HealthStatus::Pass);
+    }
+    {
+        DllProcessor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_COMP_DLL, err), err);
+        const auto hr = measureHealth(p);
+        REQUIRE(hr.ok);
+        CHECK(hr.failCount == 0);
+        CHECK(findHealth(hr, "reset") == HealthStatus::Pass);
+        CHECK(findHealth(hr, "params") == HealthStatus::Pass);
+    }
+    {
+        DllProcessor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(SAMPLE_BIQUAD_DLL, err), err);
+        const auto hr = measureHealth(p);
+        REQUIRE(hr.ok);
+        CHECK(hr.failCount == 0);
+    }
+}
+
+TEST_CASE("起動チェック: 壊れた DLL で不合格と注意を検出する") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_BROKEN_DLL, err), err);
+    const auto hr = measureHealth(p);
+    REQUIRE(hr.ok);
+    CHECK(findHealth(hr, "block") == HealthStatus::Warn);
+    CHECK(findHealth(hr, "reset") == HealthStatus::Fail);
+    CHECK(findHealth(hr, "latency") == HealthStatus::Warn);
+    CHECK(findHealth(hr, "params") == HealthStatus::Fail);
+    CHECK(hr.failCount >= 2);
+}
+
+TEST_CASE("起動チェック: 読み込み失敗時は load が不合格、残りが対象外になる") {
+    DllProcessor p;
+    const auto hr = measureHealth(p, "読み込みテスト用エラー");
+    REQUIRE(hr.ok);
+    REQUIRE(hr.items.size() == 9);
+    CHECK(findHealth(hr, "load") == HealthStatus::Fail);
+    CHECK(hr.failCount == 1);
+    CHECK(hr.skipCount == 8);
+}
+
+// ---- VST3 ----
+
+namespace {
+LinearResult runVst3(Processor& p, std::string& err, double sr = 48000.0) {
+    REQUIRE_MESSAGE(p.prepare(sr, 512, 2, err), err);
+    MeasureOptions o;
+    o.sampleRate = sr;
+    return measureLinear(p, o);
+}
+}  // namespace
+
+TEST_CASE("VST3: テスト用プラグインを読み、パラメーター、ゲイン、R の遅延、reset、遅延の申告が測れる") {
+    vst3::Vst3Processor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_VST3_GAIN, err), err);
+    REQUIRE(p.classNames().size() == 1);  // Audio Module Class だけ (コントローラーのクラスは数えない)
+    CHECK(p.classNames()[0] == "Presto Test Gain");
+    REQUIRE_MESSAGE(p.instantiate(0, err), err);
+    CHECK(p.abiVersion() == 3);
+    CHECK(p.inputChannels() == 2);
+    CHECK(p.outputChannels() == 2);
+    REQUIRE(p.params().size() == 2);
+    CHECK(p.params()[0].name == "Gain");
+    CHECK(p.params()[0].unit == "dB");
+    CHECK(p.params()[1].name == "R Delay");
+    CHECK(p.params()[0].minValue == 0.0);
+    CHECK(p.params()[0].maxValue == 1.0);
+    CHECK(p.params()[0].defaultValue == doctest::Approx(0.5));
+
+    // ゲイン 0 dB (既定)
+    const auto r0 = runVst3(p, err);
+    REQUIRE_MESSAGE(r0.ok, r0.error);
+    CHECK(p.latency() == 0);
+    const auto v0 = makeView(r0, Wiring::Both);
+    CHECK(at(v0, v0.h[0][0], 1000.0) == doctest::Approx(0.0).epsilon(0.01));
+    CHECK(at(v0, v0.h[1][1], 1000.0) == doctest::Approx(0.0).epsilon(0.01));
+    CHECK(valueAtFreq(v0.freqHz, v0.lrTimeDiffMs, 1000.0) == doctest::Approx(0.0).epsilon(1e-3));
+
+    // ゲイン -6 dB (正規化値 0.375)。表示はプラグインの表記
+    REQUIRE(p.setParam(0, 0.375, err));
+    CHECK(p.getParam(0) == doctest::Approx(0.375));
+    CHECK(p.paramDisplay(0, 0.375).find("-6") != std::string::npos);
+    const auto r1 = measureLinear(p, MeasureOptions{});  // reset しながら測る。値は保たれる
+    REQUIRE_MESSAGE(r1.ok, r1.error);
+    CHECK(p.getParam(0) == doctest::Approx(0.375));
+    const auto v1 = makeView(r1, Wiring::Both);
+    CHECK(at(v1, v1.h[0][0], 1000.0) == doctest::Approx(-6.0).epsilon(0.005));
+    CHECK(at(v1, v1.h[1][1], 1000.0) == doctest::Approx(-6.0).epsilon(0.005));
+
+    // R を 1 サンプル遅らせる: L と R の時間差が 1/48 ms
+    REQUIRE(p.setParam(1, 1.0, err));
+    const auto r2 = measureLinear(p, MeasureOptions{});
+    REQUIRE_MESSAGE(r2.ok, r2.error);
+    const auto v2 = makeView(r2, Wiring::Both);
+    CHECK(valueAtFreq(v2.freqHz, v2.lrTimeDiffMs, 1000.0) == doctest::Approx(1.0 / 48.0).epsilon(1e-3));
+    CHECK(r2.h[1][1].ir[1] == doctest::Approx(std::pow(10.0, -6.0 / 20.0)).epsilon(1e-4));
+
+    // 段階のあるパラメーターは段階に丸められる
+    REQUIRE(p.setParam(1, 0.2, err));
+    CHECK(p.getParam(1) == doctest::Approx(0.0));
+
+    // reset: 状態を消す (パラメーターは保つ)
+    REQUIRE(p.setParam(1, 1.0, err));
+    REQUIRE(p.reset(err));
+    CHECK(p.getParam(1) == doctest::Approx(1.0));
+    CHECK(p.getParam(0) == doctest::Approx(0.375));
+}
+
+TEST_CASE("VST3: バンドル (フォルダー) とバンドルの中の DLL も読める。VST3 でないファイルは分かりやすく失敗する") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / L"presto_dsp_vst3_test_bundle" / L"Bundle Gain.vst3";
+    std::error_code ec;
+    fs::remove_all(root.parent_path(), ec);
+    const fs::path bin = root / L"Contents" / L"x86_64-win";
+    fs::create_directories(bin, ec);
+    fs::copy_file(FIXTURE_VST3_GAIN, bin / L"Bundle Gain.vst3", ec);
+    REQUIRE_FALSE(ec);
+    for (const fs::path& path : {root, bin / L"Bundle Gain.vst3"}) {
+        vst3::Vst3Processor p;
+        std::string err;
+        REQUIRE_MESSAGE(p.load(path, err), err);
+        REQUIRE_MESSAGE(p.instantiate(0, err), err);
+        CHECK(p.params().size() == 2);
+    }
+    fs::remove_all(root.parent_path(), ec);
+
+    vst3::Vst3Processor q;
+    std::string err;
+    CHECK_FALSE(q.load(FIXTURE_ABI1_DLL, err));
+    CHECK(err.find("GetPluginFactory") != std::string::npos);
+    CHECK_FALSE(q.load(L"C:\\no\\such\\file.vst3", err));
+}
+
+TEST_CASE("VST3: 起動チェックで不合格が 0。読み込みの項目は、ファクトリーとコンポーネントとコントローラーの確認になる") {
+    vst3::Vst3Processor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_VST3_GAIN, err), err);
+    REQUIRE_MESSAGE(p.instantiate(0, err), err);
+    const auto hr = measureHealth(p);
+    REQUIRE(hr.ok);
+    CHECK(hr.failCount == 0);
+    CHECK(findHealth(hr, "load") == HealthStatus::Pass);
+    CHECK(findHealth(hr, "reset") == HealthStatus::Pass);
+    CHECK(findHealth(hr, "latency") == HealthStatus::Pass);
+    CHECK(findHealth(hr, "params") == HealthStatus::Pass);
+    for (const auto& it : hr.items) {
+        if (it.key == "load") {
+            CHECK(it.detail.find("VST3") != std::string::npos);
+            CHECK(it.detail.find("コントローラー") != std::string::npos);
+        }
+    }
+}
+

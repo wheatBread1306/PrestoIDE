@@ -1,0 +1,22 @@
+{
+  "name": "python",
+  "title": "Python",
+  "languageServers": [
+    {
+      "languages": ["python"],
+      "command": ["{plugin}/bin/python-launch.exe", "--folder", "{folder}", "--run", "{plugin}/bin/ty.exe", "server"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "python",
+      "languages": ["python"],
+      "command": ["{plugin}/bin/python-launch.exe", "--folder", "{folder}", "{plugin}/adapter.py"],
+      "launch": { "type": "python", "request": "launch", "name": "{file}", "program": "{file}", "cwd": "{folder}", "console": "internalConsole", "justMyCode": true }
+    }
+  ],
+  "targets": {
+    "when": ["pyproject.toml", "uv.lock", "requirements.txt", "setup.py", "pytest.ini", "tox.ini", "conftest.py", "main.py", "app.py"],
+    "command": ["{plugin}/bin/python-launch.exe", "--folder", "{folder}", "{plugin}/targets.py"]
+  }
+}

@@ -1,0 +1,9 @@
+build*/
+out/
+tools/
+.vs/
+*.user
+__pycache__/
+.claude/
+/dist/
+samples/*/bin/

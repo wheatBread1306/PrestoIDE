@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <!-- PrestoIDEのUIに合わせたマットチャコール背景 -->
+    <linearGradient id="uiCharcoal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2B2D30" />
+      <stop offset="100%" stop-color="#18191C" />
+    </linearGradient>
+    <!-- UIのブルーアクセント -->
+    <linearGradient id="uiBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#589DF6" />
+      <stop offset="100%" stop-color="#3574F0" />
+    </linearGradient>
+    <!-- Pループのクリーンなシルバーホワイト -->
+    <linearGradient id="uiWhite" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+    <!-- 実行ボタンと同じグリーンアクセント -->
+    <linearGradient id="uiGreen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#68C16E" />
+      <stop offset="100%" stop-color="#489A4E" />
+    </linearGradient>
+  </defs>
+  <!-- 角丸の背景と微細なボーダー -->
+  <rect x="0" y="0" width="128" height="128" rx="28" fill="url(#uiCharcoal)" />
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="2" />
+  <!-- Pのループ部分 -->
+  <path d="M 46 28 L 70 28 A 22 22 0 0 1 70 72 L 46 72 Z M 50 42 L 68 42 A 8 8 0 0 1 68 58 L 50 58 Z"
+        fill="url(#uiWhite)" fill-rule="evenodd" />
+  <!-- Pの左軸（クリアブルー） -->
+  <rect x="34" y="28" width="16" height="72" rx="3" fill="url(#uiBlue)" />
+  <!-- 高速実行を表す「>>」（グリーン） -->
+  <g fill="none" stroke="url(#uiGreen)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 63 79 L 73 88 L 63 97" />
+    <path d="M 79 79 L 89 88 L 79 97" />
+  </g>
+</svg>

@@ -1,0 +1,34 @@
+# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
+# PATH やシステム設定は変えない。 pwsh -File scripts/fetch-tools.ps1
+param([string]$Only = '')
+$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+$root = Split-Path $PSScriptRoot; $tools = Join-Path $root 'tools'; $dl = Join-Path $tools '.download'
+New-Item -ItemType Directory -Force $dl | Out-Null
+$items = @(
+  @{ name='cmake'; file='cmake-4.5.1-windows-x86_64.zip'; sha='bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c'; url='https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip' }
+  @{ name='ninja'; file='ninja-win.zip'; sha='07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65'; url='https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip' }
+  @{ name='clangd'; file='clangd-windows-23.1.0.zip'; sha='23412a240756a162e7b98a282f36aa2a23a88db5ce16a0cbc4fef7253768c810'; url='https://github.com/clangd/clangd/releases/download/23.1.0/clangd-windows-23.1.0.zip' }
+  @{ name='codelldb'; file='codelldb-win32-x64.zip'; sha='a916e509308dac817732f63ca604a8b93ed29cd16f38a2fa9f0b64ed58e8f51a'; url='https://github.com/vadimcn/codelldb/releases/download/v1.12.3/codelldb-win32-x64.vsix' }
+  @{ name='webview2'; file='microsoft.web.webview2.1.0.4402.50.zip'; sha='ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'; url='https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg' }
+  @{ name='tsgo'; file='typescript-win32-x64-7.0.2.tgz'; sha='61fc4e141d2bc687db580e71bbfa63b9c209f0310645d82ca1b457eb3a24fd19'; url='https://registry.npmjs.org/@typescript/typescript-win32-x64/-/typescript-win32-x64-7.0.2.tgz' }
+  @{ name='js-debug'; file='js-debug-dap-v1.151.0.tar.gz'; sha='e106f4b93e28240a6d02587709c9b243b866f0fa4a2db3fc44d6e7f69bef27d4'; url='https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz' }
+  @{ name='ty'; file='ty-x86_64-pc-windows-msvc-1.4.0.zip'; sha='978f7b9323fca20230151fd412d38a385222dc17c7c643552f6c8be4a583359f'; url='https://github.com/astral-sh/ty/releases/download/1.4.0/ty-x86_64-pc-windows-msvc.zip' }
+  @{ name='ruff'; file='ruff-x86_64-pc-windows-msvc-0.17.7.zip'; sha='e19951c2aaa3df1a94259d2f56e02e3e7eeffa4d275c094b559d1adf9dd0d7a1'; url='https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-pc-windows-msvc.zip' }
+  @{ name='debugpy'; file='debugpy-1.8.22-py2.py3-none-any.whl'; sha='a9e9d3550e15ca479c59333e90845029190531f0cacfedab3b815a57bd913947'; url='https://files.pythonhosted.org/packages/56/3d/c7dc9f35bc9e22cdb53679f844bee40fd5cff871862f60595869a433400d/debugpy-1.8.22-py2.py3-none-any.whl' }
+)
+foreach ($i in $items) {
+  if ($Only -and $i.name -ne $Only) { continue }
+  $f = Join-Path $dl $i.file
+  if (-not (Test-Path -LiteralPath $f)) { curl.exe -fL --retry 3 -sS -o $f $i.url; if ($LASTEXITCODE) { throw "download failed: $($i.name)" } }
+  $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+  if ($h -ne $i.sha) { throw "SHA-256 mismatch: $($i.file) $h" }
+  $dst = Join-Path $tools $i.name
+  if (Test-Path $dst) { Write-Host "$($i.name): exists"; continue }
+  $tmp = "$dst.tmp"; if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+  New-Item -ItemType Directory $tmp | Out-Null
+  & "$env:SystemRoot\System32\tar.exe" -xf $f -C $tmp
+  if ($LASTEXITCODE) { throw "extract failed: $($i.name)" }
+  $kids = @(Get-ChildItem $tmp)
+  if ($kids.Count -eq 1 -and $kids[0].PSIsContainer) { Move-Item $kids[0].FullName $dst; Remove-Item $tmp } else { Move-Item $tmp $dst }
+  Write-Host "$($i.name): ok"
+}
