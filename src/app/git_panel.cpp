@@ -53,6 +53,7 @@ void GitPanel::build() {
     list_->checked.connect([this](int i, bool on) {
         if (i >= 0 && i < static_cast<int>(entries_.size())) check(std::string(entries_[static_cast<size_t>(i)].path), on);
     });
+    list_->contextMenu.connect([this](int i, POINT at) { entryMenu(i, at); });
     unpushedList_ = std::make_unique<ui::ListView>(hwnd());
     unpushedList_->selectionChanged.connect([this](int i) { chooseUnpushed(i); });
     input_ = std::make_unique<ui::TextBox>(hwnd(), core::tr("メッセージ (Ctrl+Enter でコミット)"), true);
@@ -218,6 +219,21 @@ void GitPanel::setPushState(GitPushState state) {
     }
     if (hadButton != showPushButton()) layout();
     else invalidate();
+}
+
+bool GitPanel::canDiscard() const { return !busy_ && !push_.pushing && !push_.syncing && !push_.blocked; }
+
+void GitPanel::entryMenu(int index, POINT screen) {
+    if (mode_ != Mode::Ready || index < 0 || index >= static_cast<int>(entries_.size())) return;
+    const GitEntry entry = entries_[static_cast<size_t>(index)];
+    if (selected_ != entry.path) {  // 右クリックした行を選ぶ (差分もそれに合わせる)
+        list_->select(index, true);
+        choose(index);
+    }
+    ui::popupMenu(GetAncestor(hwnd(), GA_ROOT), screen,
+                  {{core::tr("変更を破棄…"), [this, entry] {
+                        if (discard) discard(entry);
+                    }, canDiscard()}});
 }
 
 bool GitPanel::isDetached() const { return push_.branch.empty() || push_.branch == "(detached)"; }

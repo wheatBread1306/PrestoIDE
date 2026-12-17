@@ -98,4 +98,22 @@ struct SyncButtons {
 // フェッチはリモートがあれば、プルは追跡先のあるブランチだけ。操作が動いている間はどちらも押せない
 SyncButtons syncButtons(const SyncInputs& in);
 
+// ---- 変更の破棄 (1 ファイル)。ここも純粋な判断だけで、git は動かさない ----
+
+// 破棄のしかた。Restore は HEAD の内容に戻す。RemoveNew は HEAD にない (新規に追加した) ファイルで、消える。
+// Rename は名前の変更で、元の名前を戻して新しい名前を消す。Delete は未追跡で、消える。残りは断る理由
+enum class DiscardKind { Restore, RemoveNew, Rename, Delete, Conflicted, Directory, UnsafePath };
+struct DiscardPlan {
+    DiscardKind kind = DiscardKind::UnsafePath;
+    std::vector<std::string> paths;  // 触るパス (Rename は元の名前と新しい名前の 2 つ)。断るときは空
+    bool refused() const { return kind == DiscardKind::Conflicted || kind == DiscardKind::Directory || kind == DiscardKind::UnsafePath; }
+    bool deletes() const { return kind == DiscardKind::RemoveNew || kind == DiscardKind::Delete; }  // ファイルがなくなる
+};
+// リポジトリの根からの相対パスとして安全か ('/' 区切り。空、絶対パス、ドライブ、".." や "." や空の要素、.git の中、末尾の '/' は不可)
+bool isSafeRepoPath(std::string_view path);
+// 状態の 1 行から、どう破棄するか。衝突、ディレクトリ (入れ子のリポジトリ)、安全でないパスは断る
+DiscardPlan planDiscard(const GitEntry& e);
+// git に渡す引数 ("git" 自身は含めない)。パスは必ず 1 つずつ "--" の後ろに置き、リテラルとして扱わせる。断る計画では空
+std::vector<std::string> discardArgs(const DiscardPlan& plan);
+
 }  // namespace app

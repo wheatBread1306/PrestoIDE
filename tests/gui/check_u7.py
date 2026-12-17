@@ -299,7 +299,103 @@ def pull(app):
     c.ok("追跡先なしでもフェッチできる", git("rev-parse", "origin/topic").strip() == git("rev-parse", "refs/heads/topic", cwd=bare).strip())
 
 
+def discard(app):
+    # 1 ファイルずつ捨てる。ほかのファイルの変更には触れない (一時のリポジトリだけ)
+    names = ["d mod.txt", "d del.txt", "d stage.txt", "d other.txt", "d [x].txt"]
+    for n in names:
+        (proj / n).write_text("base\n", "utf-8")
+    git("add", "-A")
+    git("commit", "-m", "discard base")
+    app.wait("破棄の準備", lambda s: not s["git"]["entries"], 15)
+    (proj / "d mod.txt").write_text("edited\n", "utf-8")
+    (proj / "d del.txt").unlink()
+    (proj / "d stage.txt").write_text("staged\n", "utf-8")
+    git("add", "d stage.txt")
+    (proj / "d stage.txt").write_text("staged then edited\n", "utf-8")
+    (proj / "d other.txt").write_text("other edit\n", "utf-8")
+    (proj / "d [x].txt").write_text("glob edit\n", "utf-8")
+    (proj / "d new.txt").write_text("brand new\n", "utf-8")
+    (proj / "d untracked.txt").write_text("keep? no\n", "utf-8")
+    (proj / "d added.txt").write_text("added\n", "utf-8")
+    git("add", "d added.txt")
+    git("mv", "d other.txt", "d renamed.txt")
+    app.wait("変更が一覧に出る", lambda s: len(s["git"]["entries"]) >= 8, 15)
+    app.key("Alt+9")
+    head = git("rev-parse", "HEAD").strip()
+
+    def entry_paths():
+        return sorted(e["path"] for e in app.state()["git"]["entries"])
+
+    def ask_discard(path, button):
+        app.ask("git", select=path)
+        app.command("git.discard")
+        d = app.wait("破棄の確認", lambda s: s["dialog"], 5)
+        app.shot("git_discard_confirm")
+        if button is None:
+            app.ask("dialog", button=-1)
+        else:
+            app.ask("dialog", button=button)
+        app.wait("確認が閉じる", lambda s: s["dialog"] is None, 5)
+        return d
+
+    # キャンセル: 何も変わらない
+    d = ask_discard("d mod.txt", 0)
+    c.ok("確認にファイル名と元に戻せない旨", "d mod.txt" in d["title"] and "元に戻せません" in d["detail"], d)
+    c.ok("キャンセルでは何も捨てない", (proj / "d mod.txt").read_text("utf-8") == "edited\n")
+    ask_discard("d mod.txt", None)
+    c.ok("Esc でも何も捨てない", (proj / "d mod.txt").read_text("utf-8") == "edited\n")
+
+    # 変更したファイル (開いているエディターも読み直される)
+    app.open(proj / "d mod.txt", 0, 0)
+    ask_discard("d mod.txt", 1)
+    app.wait("変更を捨てる", lambda s: "d mod.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("変更したファイルが戻る", (proj / "d mod.txt").read_text("utf-8") == "base\n")
+    app.wait("エディターが読み直される", lambda s: app.text().strip() == "base", 10)
+
+    # 削除したファイル
+    ask_discard("d del.txt", 1)
+    app.wait("削除を捨てる", lambda s: "d del.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("削除したファイルが戻る", (proj / "d del.txt").read_text("utf-8") == "base\n")
+
+    # ステージ済み + その後の編集: 両方戻る
+    ask_discard("d stage.txt", 1)
+    app.wait("ステージ済みを捨てる", lambda s: "d stage.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("ステージ済みの変更も戻る", (proj / "d stage.txt").read_text("utf-8") == "base\n" and not git("diff", "--cached", "--name-only", "--", "d stage.txt").strip())
+
+    # glob の文字を含む名前: 同じ形のほかのファイルに広がらない
+    ask_discard("d [x].txt", 1)
+    app.wait("glob 名を捨てる", lambda s: "d [x].txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("括弧つきの名前だけ戻る", (proj / "d [x].txt").read_text("utf-8") == "base\n")
+
+    # 新しく追加したファイル: 消える。文言も削除
+    d = ask_discard("d added.txt", 1)
+    c.ok("追加したファイルは削除と書く", "削除" in d["title"] or "削除" in d["detail"], d)
+    app.wait("追加を捨てる", lambda s: "d added.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("追加したファイルが消える", not (proj / "d added.txt").exists() and not git("ls-files", "d added.txt").strip())
+
+    # 未追跡: 専用の文言で、そのファイルだけ消える
+    d = ask_discard("d untracked.txt", 0)
+    c.ok("未追跡は削除と書く", "削除" in d["title"] and "管理外" in d["detail"] and d["buttons"][1] == "削除する", d)
+    c.ok("未追跡もキャンセルでは消えない", (proj / "d untracked.txt").exists())
+    ask_discard("d untracked.txt", 1)
+    app.wait("未追跡を消す", lambda s: "d untracked.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("未追跡のファイルが消える", not (proj / "d untracked.txt").exists())
+    c.ok("ほかの未追跡ファイルは残る", (proj / "d new.txt").read_text("utf-8") == "brand new\n")
+
+    # 名前の変更: 元の名前に戻り、新しい名前は消える
+    d = ask_discard("d renamed.txt", 1)
+    app.wait("名前の変更を捨てる", lambda s: "d renamed.txt" not in [e["path"] for e in s["git"]["entries"]], 15)
+    c.ok("名前の変更が戻る", (proj / "d other.txt").read_text("utf-8") == "base\n" and not (proj / "d renamed.txt").exists())
+
+    # ほかのファイルの変更には触れていない。コミットも変わらない
+    c.ok("ほかの変更は残る", entry_paths() == ["d new.txt"] or "d new.txt" in entry_paths(), entry_paths())
+    c.ok("HEAD は変わらない", git("rev-parse", "HEAD").strip() == head)
+    s = app.state()
+    c.ok("破棄が終わっている", not s["git"]["discarding"] and s["dialog"] is None)
+    app.shot("git_discarded")
+
+
 with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
-    for f in (changes, commit, outside, history, push, branches, pull):
+    for f in (changes, commit, outside, history, push, branches, pull, discard):
         c.step(f.__name__, lambda: f(app))
 c.finish()

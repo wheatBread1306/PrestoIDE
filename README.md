@@ -44,7 +44,7 @@ PrestoIDE.exe [folder or file]
 ### Workspace & Built-in Tools
 - **Split Editor Groups**: Drag and drop tabs to reorder, move across groups, or split horizontally/vertically
 - **Built-in Terminal**: ConPTY + `libvterm` terminal with `Ctrl+Click` to open URLs and file paths (`file.cpp:12` or `docs/file.md`)
-- **Git Integration**: Status, diff view, commit, read-only history graph, unpushed commit list, push, fetch and fast-forward-only pull (never merges or discards anything), switching or creating branches, and creating a GitHub repository with the `gh` CLI (uses your `gh auth login`; the IDE stores no token)
+- **Git Integration**: Status, diff view, commit, read-only history graph, unpushed commit list, push, fetch and fast-forward-only pull (never merges), discarding the changes of one file after a confirmation (right-click a file in the Git panel; untracked files are deleted), switching or creating branches, and creating a GitHub repository with the `gh` CLI (uses your `gh auth login`; the IDE stores no token)
 - **Full-Text Search, Markdown Viewer & Embedded Browser**: Search across files, read Markdown in a WebView2 viewer with synchronized scrolling, and run Emscripten `.html` targets in an embedded WebView2 browser
 - **Project Templates**: Built-in presets (Console, Win32 GUI, WebAssembly/Emscripten) plus custom `{{name}}` templates
 - **Bilingual UI**: Switch between English and Japanese (`≡` → View → Change Display Language)

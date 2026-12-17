@@ -1,5 +1,5 @@
-// Git の変更一覧・コミット・push・フェッチ・プル・ブランチの切り替えと作成・gh での GitHub リモート作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
-// フェッチとプル (git pull --ff-only だけ。マージやリベースはしない) もここ。変更の取り消しはターミナルに任せる。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
+// Git の変更一覧・コミット・push・フェッチ・プル・1 ファイルの変更の破棄・ブランチの切り替えと作成・gh での GitHub リモート作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
+// フェッチとプル (git pull --ff-only だけ。マージやリベースはしない) もここ。変更の破棄は 1 ファイルずつ、必ず確認を出す (リポジトリ全体の reset や clean はしない)。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -71,6 +71,7 @@ public:
         panel_.push = [this] { push(); };
         panel_.fetch = [this] { fetch(); };
         panel_.pull = [this] { pull(); };
+        panel_.discard = [this](const GitEntry& e) { discard(e); };
         panel_.openHistory = [this] { openHistory(); };
         panel_.openBranches = [this] { openBranches(); };
         panel_.selectionChanged = [this](const GitEntry& e) {
@@ -121,7 +122,9 @@ public:
                                [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.pull", core::tr("プル"), {}, [this] { pull(); },
                                [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
-        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !committing_ && !switching_ && !creatingRemote_; }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.discard", core::tr("選んだファイルの変更を破棄…"), {}, [this] { discardSelected(); },
+                               [this] { return !shell_.root().empty() && repository_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !discarding_ && !committing_ && !switching_ && !creatingRemote_; }, false, Focus::Other, Group::Git});
 
         shell_.panelShown.connect([this](const std::string& id) {
             if (id == "git") onHistoryShown();
@@ -432,6 +435,7 @@ private:
     void commit() {
         if (committing_ || !repository_) return;
         if (syncing_) return refuse(core::tr("フェッチ・プルが終わってからコミットしてください"));
+        if (discarding_) return refuse(core::tr("変更の破棄が終わってからコミットしてください"));
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからコミットしてください"));
         if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからコミットしてください"));
         shell_.editor().clearNotice("git");
@@ -476,7 +480,7 @@ private:
 
     // ---- ブランチ ----
 
-    bool busyWithGit() const { return committing_ || pushing_ || syncing_ || switching_ || creatingRemote_; }
+    bool busyWithGit() const { return committing_ || pushing_ || syncing_ || discarding_ || switching_ || creatingRemote_; }
 
     void openBranches() {
         if (!repository_ || shell_.root().empty()) return;
@@ -537,6 +541,79 @@ private:
                 history_.showOutput(r.output);
                 shell_.showPanel("git", false);
                 shell_.editor().showNotice({"git", core::trf("切り替えできませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            refresh();
+        });
+    }
+
+    // ---- 変更の破棄 (1 ファイル) ----
+
+    void discardSelected() {
+        if (const GitEntry* e = panel_.selected()) discard(GitEntry(*e));
+        else refuse(core::tr("破棄するファイルを一覧から選んでください"));
+    }
+
+    // 確認の文。何がなくなるか、元に戻せないことを必ず書く
+    std::string discardDetail(const DiscardPlan& plan, const GitEntry& e) const {
+        std::string text;
+        switch (plan.kind) {
+        case DiscardKind::Restore:
+            text = core::tr("最後のコミット (HEAD) の状態に戻します。ステージ済みの変更も含め、このファイルの変更はすべて失われます。");
+            break;
+        case DiscardKind::RemoveNew:
+            text = core::tr("このファイルは新しく追加されたもので、まだコミットにありません。破棄するとファイルが削除されます。");
+            break;
+        case DiscardKind::Rename:
+            text = core::trf("名前の変更を取り消します。{} を削除し、{} を最後のコミットの状態で戻します。", e.path, e.oldPath);
+            break;
+        case DiscardKind::Delete:
+            text = core::tr("このファイルは Git の管理外 (未追跡) です。破棄するとファイルが削除されます。");
+            break;
+        default: break;
+        }
+        text += std::string("\n") + core::tr("この操作は元に戻せません。");
+        if (const editor::Document* d = shell_.editor().find(root_ / core::pathFromUtf8(e.path)); d && d->dirty())
+            text += std::string("\n\n") + core::tr("エディターで開いていて、保存していない編集があります。その編集も失われます。");
+        return text;
+    }
+
+    // 保存していない編集があれば、外での変更として帯が出る (読み直すかを選べる)。黙って古い内容を残すことはない
+    void discard(GitEntry e) {
+        if (!repository_ || shell_.root().empty()) return;
+        if (busyWithGit()) return refuse(core::tr("ほかの Git の操作が終わってから破棄してください"));
+        const DiscardPlan plan = planDiscard(e);
+        switch (plan.kind) {
+        case DiscardKind::Conflicted: return refuse(core::tr("先にターミナルで衝突を解決してください"));
+        case DiscardKind::Directory: return refuse(core::tr("フォルダーや入れ子のリポジトリは破棄できません。ターミナルで操作してください"));
+        case DiscardKind::UnsafePath: return refuse(core::tr("このパスの変更は破棄できません"));
+        default: break;
+        }
+        const bool deletes = plan.deletes();
+        if (ui::confirm(shell_.hwnd(), deletes ? core::trf("{} を削除しますか?", e.path) : core::trf("{} の変更を破棄しますか?", e.path),
+                        discardDetail(plan, e), {core::tr("キャンセル"), deletes ? core::tr("削除する") : core::tr("破棄する")}) != 1)
+            return;
+        if (!repository_ || busyWithGit()) return;  // 確認の間に、ほかの操作が始まっていた
+        shell_.editor().clearNotice("git");
+        discarding_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote(core::trf("{} の変更を破棄しています…", e.path), theme::textDim);
+        git_.discard(e, [this, e](const GitDiscardResult& r) {
+            discarding_ = false;
+            updatePushState();
+            shell_.refreshCommands();
+            if (r.ok) {
+                history_.showOutput("");
+                panel_.setNote(core::trf("{} の変更を破棄しました", e.path), theme::ok);
+                shell_.editor().checkDisk({});
+                reloadAllHeads();
+                invalidateHistory();
+            } else {
+                panel_.setNote(core::tr("破棄できませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("破棄できませんでした: {}", oneLine(r.output)), theme::error,
                                             {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
             }
             refresh();
@@ -614,13 +691,14 @@ private:
         // 追跡先が別の名前なら、送るときは「発行」になる (GitClient::makePush)
         const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
         panel_.setPushState({branch_, upstream_, hasRemote_, own, upstreamGone_, unpushedTotal_, behind_, pushing_, syncing_,
-                             committing_ || switching_ || creatingRemote_});
+                             committing_ || switching_ || creatingRemote_ || discarding_});
     }
 
     void push() {
         if (pushing_ || !repository_) return;
         if (committing_) return refuse(core::tr("コミットが終わってからプッシュしてください"));
         if (syncing_) return refuse(core::tr("フェッチ・プルが終わってからプッシュしてください"));
+        if (discarding_) return refuse(core::tr("変更の破棄が終わってからプッシュしてください"));
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからプッシュしてください"));
         if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからプッシュしてください"));
         if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプッシュできません"));
@@ -670,6 +748,7 @@ private:
         if (committing_) return refuse(core::tr("コミットが終わってから実行してください")), false;
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってから実行してください")), false;
         if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってから実行してください")), false;
+        if (discarding_) return refuse(core::tr("変更の破棄が終わってから実行してください")), false;
         if (opened_ && !hasRemote_) return refuse(core::tr("リモートが設定されていません")), false;
         return true;
     }
@@ -804,6 +883,7 @@ private:
             .set("upstream", upstream_)
             .set("pushing", pushing_)
             .set("syncing", syncing_)
+            .set("discarding", discarding_)
             .set("switching", switching_)
             .set("unpushed", std::move(unpushed))
             .set("entries", std::move(entries))
@@ -854,7 +934,7 @@ private:
     std::vector<GitCommit> unpushed_;
     int unpushedTotal_ = 0, behind_ = 0;
     bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;
-    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, syncing_ = false, switching_ = false, creatingRemote_ = false;
+    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, syncing_ = false, discarding_ = false, switching_ = false, creatingRemote_ = false;
     bool noteIsStatus_ = false, showingCommit_ = false;
     bool historyOpened_ = false, historyDirty_ = true, historyLoading_ = false, historyHasMore_ = false, historyReloadQueued_ = false;
     int historyLoaded_ = 0, logGen_ = 0;

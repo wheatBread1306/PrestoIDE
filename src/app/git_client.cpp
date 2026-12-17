@@ -243,6 +243,10 @@ void GitClient::switchBranch(std::string name, bool create, std::function<void(G
     add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
 }
 
+void GitClient::discard(GitEntry entry, std::function<void(GitDiscardResult)> done) {
+    add<GitDiscardResult>([this, entry = std::move(entry)] { return makeDiscard(entry); }, std::move(done));
+}
+
 void GitClient::createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done) {
     add<GitRemoteResult>([this, options = std::move(options), search = std::move(search)] { return makeRemote(options, search); }, std::move(done));
 }
@@ -531,6 +535,31 @@ GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create) {
     r.args.push_back(core::toWide(name));
     r.readOnly = false;
     r.timeoutMs = INFINITE;  // フックの長さは分からない
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitDiscardResult GitClient::makeDiscard(const GitEntry& expected) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    // 確認を出した後に、ターミナルなどで状態が変わっていたら、確認した内容と違うものを捨てかねない
+    const GitSnapshot now = readStatus(true, {});
+    if (!now.repository || !now.error.empty()) return {false, now.error.empty() ? core::tr("Git のリポジトリではありません") : now.error};
+    const auto it = std::ranges::find_if(now.status.entries, [&](const GitEntry& e) {
+        return e.path == expected.path && e.oldPath == expected.oldPath && e.index == expected.index && e.work == expected.work &&
+               e.conflicted == expected.conflicted;
+    });
+    if (it == now.status.entries.end()) return {false, core::tr("ファイルの状態が変わっています。何も捨てていません。一覧を確かめてから、もう一度試してください")};
+    const DiscardPlan plan = planDiscard(*it);
+    const std::vector<std::string> args = discardArgs(plan);
+    if (args.empty()) return {false, core::tr("このファイルの変更は破棄できません")};
+    // どのパスも、リポジトリの中でなければ触らない
+    for (const std::string& p : plan.paths) {
+        const fs::path rel = (root_ / core::pathFromUtf8(p)).lexically_normal().lexically_relative(root_);
+        if (rel.empty() || rel == L"." || *rel.begin() == L"..") return {false, core::tr("リポジトリの外のパスは破棄できません")};
+    }
+    Run r{root_, {}};
+    for (const std::string& a : args) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
     const Output o = run(r);
     return {o.ok(), o.ok() ? std::string() : o.text()};
 }

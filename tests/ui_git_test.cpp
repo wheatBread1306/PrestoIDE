@@ -241,6 +241,94 @@ TEST_CASE("sync_buttons") {
     CHECK_FALSE(b({true, true, false, true}).pull);
 }
 
+TEST_CASE("discard_path") {
+    CHECK(app::isSafeRepoPath("a.txt"));
+    CHECK(app::isSafeRepoPath("src/日本 語.cpp"));
+    CHECK(app::isSafeRepoPath("dir/.gitignore"));
+    CHECK(app::isSafeRepoPath("a[1]*.txt"));  // パターンの文字は、リテラルとして渡す
+    CHECK_FALSE(app::isSafeRepoPath(""));
+    CHECK_FALSE(app::isSafeRepoPath("/etc/passwd"));
+    CHECK_FALSE(app::isSafeRepoPath("C:/x.txt"));
+    CHECK_FALSE(app::isSafeRepoPath("..\\x.txt"));
+    CHECK_FALSE(app::isSafeRepoPath("../x.txt"));
+    CHECK_FALSE(app::isSafeRepoPath("a/../../x.txt"));
+    CHECK_FALSE(app::isSafeRepoPath("a/./b"));
+    CHECK_FALSE(app::isSafeRepoPath("a//b"));
+    CHECK_FALSE(app::isSafeRepoPath("dir/"));
+    CHECK_FALSE(app::isSafeRepoPath(".git/config"));
+    CHECK_FALSE(app::isSafeRepoPath("sub/.GIT/hooks/x"));
+}
+
+TEST_CASE("discard_plan") {
+    using K = app::DiscardKind;
+    const auto plan = [](char index, char work, std::string path = "a.txt", std::string old = {}, bool conflicted = false) {
+        app::GitEntry e;
+        e.path = std::move(path);
+        e.oldPath = std::move(old);
+        e.index = index;
+        e.work = work;
+        e.conflicted = conflicted;
+        return app::planDiscard(e);
+    };
+    // 変更・削除・ステージ済み (+ 編集) は HEAD に戻す
+    for (const auto [i, w] : {std::pair{'.', 'M'}, {'.', 'D'}, {'M', '.'}, {'M', 'M'}, {'D', '.'}, {'T', '.'}}) {
+        const auto p = plan(i, w);
+        CHECK(p.kind == K::Restore);
+        CHECK(p.paths == std::vector<std::string>{"a.txt"});
+        CHECK_FALSE(p.deletes());
+    }
+    // 新しく追加したファイルは消える
+    CHECK(plan('A', '.').kind == K::RemoveNew);
+    CHECK(plan('A', 'M').kind == K::RemoveNew);
+    CHECK(plan('.', 'A').kind == K::RemoveNew);
+    CHECK(plan('A', '.').deletes());
+    // 未追跡は消える
+    CHECK(plan('?', '?').kind == K::Delete);
+    CHECK(plan('?', '?').deletes());
+    // 名前の変更は、元の名前を戻して新しい名前を消す
+    const auto r = plan('R', '.', "new.txt", "old.txt");
+    CHECK(r.kind == K::Rename);
+    CHECK(r.paths == std::vector<std::string>{"old.txt", "new.txt"});
+    CHECK(plan('R', '.', "new.txt", "../old.txt").kind == K::UnsafePath);
+    // 断るもの
+    CHECK(plan('U', 'U', "a.txt", {}, true).kind == K::Conflicted);
+    CHECK(plan('.', 'M', "a.txt", {}, true).refused());
+    CHECK(plan('?', '?', "nested/").kind == K::Directory);
+    CHECK(plan('.', 'M', "../a.txt").kind == K::UnsafePath);
+    CHECK(plan('?', '?', ".git/x").kind == K::UnsafePath);
+    CHECK(plan('.', 'M', "").refused());
+}
+
+TEST_CASE("discard_args") {
+    using V = std::vector<std::string>;
+    const auto args = [](char index, char work, std::string path, std::string old = {}) {
+        app::GitEntry e;
+        e.path = std::move(path);
+        e.oldPath = std::move(old);
+        e.index = index;
+        e.work = work;
+        return app::discardArgs(app::planDiscard(e));
+    };
+    CHECK(args('.', 'M', "a b.txt") == V{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "a b.txt"});
+    CHECK(args('M', 'M', "x/y.cpp") == V{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "x/y.cpp"});
+    CHECK(args('A', '.', "n.txt") == V{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "n.txt"});
+    CHECK(args('R', '.', "new.txt", "old.txt") ==
+          V{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "old.txt", "new.txt"});
+    // 未追跡は、そのパス 1 つだけの git clean -f (-d -x -f の重ね掛けはしない)
+    CHECK(args('?', '?', "u.txt") == V{"--literal-pathspecs", "clean", "-f", "--", "u.txt"});
+    // 断る計画からは、何も作らない
+    CHECK(args('?', '?', "dir/").empty());
+    CHECK(args('.', 'M', "../a.txt").empty());
+    // どの引数列にも、パスなしの全体操作は出ない
+    for (const V& a : {args('.', 'M', "a"), args('?', '?', "a"), args('R', '.', "b", "a")}) {
+        CHECK(std::ranges::find(a, "--") != a.end());
+        CHECK(std::ranges::find(a, "--hard") == a.end());
+        CHECK(std::ranges::find(a, "-d") == a.end());
+        CHECK(std::ranges::find(a, "-x") == a.end());
+        CHECK(a.back() != "--");
+    }
+}
+
 #else
 TEST_CASE("未実装") { FAIL("app/git_core.cpp がない"); }
 #endif

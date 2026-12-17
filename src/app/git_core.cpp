@@ -1,5 +1,6 @@
 #include "app/git_core.h"
 
+#include <cctype>
 #include <charconv>
 #include <optional>
 
@@ -333,6 +334,66 @@ SyncButtons syncButtons(const SyncInputs& in) {
     b.fetch = true;
     b.pull = in.hasUpstream && !in.detached;
     return b;
+}
+
+bool isSafeRepoPath(std::string_view path) {
+    if (path.empty() || path.size() >= 32768) return false;
+    if (path.front() == '/' || path.back() == '/' || path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos) return false;
+    if (path.find('\0') != std::string_view::npos) return false;
+    while (!path.empty()) {
+        const size_t at = path.find('/');
+        const std::string_view part = path.substr(0, at);
+        if (part.empty() || part == "." || part == "..") return false;
+        std::string lower(part);
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower == ".git") return false;
+        if (at == std::string_view::npos) break;
+        path.remove_prefix(at + 1);
+    }
+    return true;
+}
+
+DiscardPlan planDiscard(const GitEntry& e) {
+    DiscardPlan p;
+    if (e.conflicted || e.index == 'U' || e.work == 'U') {
+        p.kind = DiscardKind::Conflicted;
+        return p;
+    }
+    if (e.path.ends_with('/')) {  // 中にある別のリポジトリ
+        p.kind = DiscardKind::Directory;
+        return p;
+    }
+    if (!isSafeRepoPath(e.path)) return p;
+    if (e.index == '?') {
+        p.kind = DiscardKind::Delete;
+        p.paths = {e.path};
+    } else if (e.index == 'R' || e.work == 'R') {
+        if (!isSafeRepoPath(e.oldPath)) return p;
+        p.kind = DiscardKind::Rename;
+        p.paths = {e.oldPath, e.path};
+    } else if (e.index == 'A' || e.index == 'C' || e.work == 'A' || e.work == 'C') {
+        p.kind = DiscardKind::RemoveNew;
+        p.paths = {e.path};
+    } else {
+        p.kind = DiscardKind::Restore;
+        p.paths = {e.path};
+    }
+    return p;
+}
+
+std::vector<std::string> discardArgs(const DiscardPlan& plan) {
+    if (plan.refused() || plan.paths.empty()) return {};
+    // --literal-pathspecs: "*" や "[" を含む名前を、パターンとして広げさせない
+    std::vector<std::string> a = {"--literal-pathspecs"};
+    if (plan.kind == DiscardKind::Delete) {
+        // 未追跡のこの 1 つだけ。-d や -x は付けない
+        a.insert(a.end(), {"clean", "-f", "--"});
+    } else {
+        // index と作業ツリーの両方を HEAD に戻す (ステージ済みでも戻る)。HEAD にないパスは消える
+        a.insert(a.end(), {"restore", "--source=HEAD", "--staged", "--worktree", "--"});
+    }
+    a.insert(a.end(), plan.paths.begin(), plan.paths.end());
+    return a;
 }
 
 }  // namespace app

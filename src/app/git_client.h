@@ -46,6 +46,10 @@ struct GitSyncResult {
     int commits = 0;                           // プルで取り込んだコミットの数
     std::string output;                        // git の出力のまま (失敗の説明と、プルで何が変わったか)
 };
+struct GitDiscardResult {
+    bool ok = false;
+    std::string output;  // 失敗したときに見せるもの (git の出力のまま、または断った理由)
+};
 struct GitBranchList {
     bool ok = false;
     std::vector<GitBranch> branches;
@@ -102,6 +106,9 @@ public:
     void branches(core::Environment search, std::function<void(GitBranchList)> done);
     // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
     void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done);
+    // 1 ファイルの変更を捨てる。実行の直前に状態を読み直し、entry と違っていたら (画面が古い) 何もせず失敗する。
+    // 触るのは entry のパスだけ。リポジトリ全体の reset / checkout / clean はしない
+    void discard(GitEntry entry, std::function<void(GitDiscardResult)> done);
     // gh でリモートを作る: (リポジトリでなければ git init) → gh repo create で origin を足す → コミットがあれば push。
     // gh の保存済みログインを使う。origin が既にあれば何も変えない
     void createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done);
@@ -141,6 +148,7 @@ private:
     GitBranchList readBranches(const core::Environment& search);
     GitSwitchResult makeSwitch(const std::string& name, bool create);
     GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
+    GitDiscardResult makeDiscard(const GitEntry& expected);
     GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
     GitSyncResult makeFetch(const core::Environment& search);
     GitSyncResult makePull(const std::string& expected, const core::Environment& search);

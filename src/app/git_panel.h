@@ -1,4 +1,4 @@
-// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧、未 push コミット一覧、メッセージ欄、コミット・push・フェッチ・プルのボタン。差分と履歴は下の GitHistoryPanel が持つ
+// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧 (右クリックで 1 ファイルの変更を破棄)、未 push コミット一覧、メッセージ欄、コミット・push・フェッチ・プルのボタン。差分と履歴は下の GitHistoryPanel が持つ
 #pragma once
 #include <functional>
 #include <memory>
@@ -26,7 +26,7 @@ struct GitPushState {
     int behind = 0;
     bool pushing = false;
     bool syncing = false;  // フェッチかプルが動いている
-    bool blocked = false;  // コミット・ブランチの切り替え・GitHub への作成が動いている
+    bool blocked = false;  // コミット・ブランチの切り替え・GitHub への作成・変更の破棄が動いている
 };
 
 class GitPanel : public ui::Widget {
@@ -58,7 +58,7 @@ public:
     void focusMessage();
 
     std::function<void()> shown, commit, push, fetch, pull, openHistory, openBranches;
-    std::function<void(const GitEntry&)> selectionChanged, open;
+    std::function<void(const GitEntry&)> selectionChanged, open, discard;  // discard は右クリックの「変更を破棄」。確認は受け取った側が出す
     std::function<void(const std::string& hash)> unpushedSelected;
 
 protected:
@@ -76,6 +76,8 @@ private:
     ui::Row unpushedRow(int index) const;
     void choose(int index);
     void chooseUnpushed(int index);
+    void entryMenu(int index, POINT screen);
+    bool canDiscard() const;
     bool isDetached() const;
     bool showPushButton() const;
     bool canPush() const;
