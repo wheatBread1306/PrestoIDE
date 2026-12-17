@@ -142,6 +142,70 @@ TEST_CASE("branch_name") {
         CHECK_MESSAGE(!app::isValidBranchName(bad), bad);
     CHECK_FALSE(app::isValidBranchName("a\nb"));
 }
+
+// gh を動かさない純粋な部分だけ。GitHub には触れない
+TEST_CASE("repo_name") {
+    for (const char* ok : {"a", "my-repo", "My_Repo.2", "x.y", "...a", "a.gita"})
+        CHECK_MESSAGE(app::isValidRepoName(ok), ok);
+    for (const char* bad : {"", ".", "..", "a b", "a/b", "日本語", "x.git", "a:b", "a\\b"})
+        CHECK_MESSAGE(!app::isValidRepoName(bad), bad);
+    CHECK_FALSE(app::isValidRepoName(std::string(101, 'a')));
+    CHECK(app::isValidRepoName(std::string(100, 'a')));
+}
+
+TEST_CASE("repo_default_name") {
+    CHECK(app::defaultRepoName("PrestoIDE") == "PrestoIDE");
+    CHECK(app::defaultRepoName("my project") == "my-project");
+    CHECK(app::defaultRepoName("a  b (1)") == "a-b-1");
+    CHECK(app::defaultRepoName("日本語").empty());
+    CHECK(app::defaultRepoName("").empty());
+    CHECK(app::defaultRepoName("x.git").empty());
+}
+
+TEST_CASE("gh_create_args") {
+    const auto a = app::ghCreateArgs({"demo", "", true});
+    const std::vector<std::string> expect = {"repo", "create", "demo", "--private", "--source", ".", "--remote", "origin"};
+    CHECK(a == expect);
+    const auto b = app::ghCreateArgs({"demo", "My tool", false});
+    REQUIRE(b.size() == 10);
+    CHECK(b[3] == "--public");
+    CHECK(b[8] == "--description");
+    CHECK(b[9] == "My tool");
+}
+
+TEST_CASE("gh_auth_status") {
+    const auto ok = app::parseGhAuthStatus(0, "github.com\n  \xE2\x9C\x93 Logged in to github.com account octocat (keyring)\n  - Active account: true\n");
+    CHECK(ok.loggedIn);
+    CHECK(ok.account == "octocat");
+    const auto no = app::parseGhAuthStatus(1, "You are not logged into any GitHub hosts. To log in, run: gh auth login\n");
+    CHECK_FALSE(no.loggedIn);
+    CHECK(no.account.empty());
+    CHECK(app::parseGhAuthStatus(0, "").loggedIn);
+    CHECK_FALSE(app::parseGhAuthStatus(4, "Logged in to github.com account x").loggedIn);
+}
+
+TEST_CASE("gh_failure") {
+    using F = app::GhFailure;
+    CHECK(app::classifyGhCreateFailure("GraphQL: Name already exists on this account (createRepository)") == F::NameTaken);
+    CHECK(app::classifyGhCreateFailure("To get started with GitHub CLI, please run:  gh auth login") == F::NotLoggedIn);
+    CHECK(app::classifyGhCreateFailure("HTTP 401: Bad credentials") == F::NotLoggedIn);
+    CHECK(app::classifyGhCreateFailure("network unreachable") == F::Other);
+    CHECK(app::classifyGhCreateFailure("") == F::Other);
+}
+
+TEST_CASE("remote_plan") {
+    using S = app::RemoteStep;
+    using V = std::vector<S>;
+    CHECK(app::planRemote(false, false, false).steps == V{S::Init, S::Create});
+    CHECK(app::planRemote(true, false, false).steps == V{S::Create});
+    CHECK(app::planRemote(true, false, true).steps == V{S::Create, S::Push});
+    // origin があれば何もしない (上書きしない)
+    for (const bool commits : {false, true}) {
+        const auto p = app::planRemote(true, true, commits);
+        CHECK(p.originExists);
+        CHECK(p.steps.empty());
+    }
+}
 #else
 TEST_CASE("未実装") { FAIL("app/git_core.cpp がない"); }
 #endif

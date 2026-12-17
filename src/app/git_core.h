@@ -51,4 +51,33 @@ bool isValidBranchName(std::string_view name);
 // git push の失敗出力が「送り先が進んでいて拒否」か
 bool isPushRejected(std::string_view out);
 
+// ---- GitHub CLI (gh) でリモートを作る。ここは純粋な判断だけで、gh は動かさない ----
+
+// GitHub のリポジトリ名として使えるか (英数字と . _ - だけ、100 文字まで、"." ".." ".git で終わる" は不可)
+bool isValidRepoName(std::string_view name);
+// フォルダ名から、リポジトリ名の初期値を作る。使えない文字は "-" にする
+std::string defaultRepoName(std::string_view folderName);
+struct GhCreateOptions {
+    std::string name, description;
+    bool isPrivate = true;
+};
+// gh repo create の引数 ("gh" 自身は含めない)。今のフォルダを --source にして origin を足させる。push は別の手順
+std::vector<std::string> ghCreateArgs(const GhCreateOptions& o);
+struct GhAuth {
+    bool loggedIn = false;
+    std::string account;  // "Logged in to github.com account NAME" の NAME。読めなければ空
+};
+// gh auth status の終了コードと出力。終了コード 0 のときだけログイン済み
+GhAuth parseGhAuthStatus(int exitCode, std::string_view out);
+enum class GhFailure { Other, NameTaken, NotLoggedIn };
+// gh repo create が失敗したときの出力から原因を分ける
+GhFailure classifyGhCreateFailure(std::string_view out);
+enum class RemoteStep { Init, Create, Push };
+struct RemotePlan {
+    bool originExists = false;       // true なら何もしない (今ある origin は上書きしない)
+    std::vector<RemoteStep> steps;   // 順番に行う
+};
+// リポジトリでなければ git init、リモートを作り、コミットが 1 つでもあれば push する
+RemotePlan planRemote(bool isRepository, bool hasOrigin, bool hasCommits);
+
 }  // namespace app

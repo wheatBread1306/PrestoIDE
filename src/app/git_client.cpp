@@ -204,12 +204,17 @@ void GitClient::switchBranch(std::string name, bool create, std::function<void(G
     add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
 }
 
+void GitClient::createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done) {
+    add<GitRemoteResult>([this, options = std::move(options), search = std::move(search)] { return makeRemote(options, search); }, std::move(done));
+}
+
 GitClient::Output GitClient::run(const Run& r) {
     core::Environment env = core::currentEnvironment();
     // 別のリポジトリを指したまま起動されていても、開いたフォルダのものを使う
     for (const wchar_t* name : {L"GIT_DIR", L"GIT_WORK_TREE", L"GIT_INDEX_FILE", L"GIT_PREFIX"}) env.erase(name);
     env[L"GIT_TERMINAL_PROMPT"] = L"0";
     env[L"GIT_EDITOR"] = L"true";
+    env[L"GH_PROMPT_DISABLED"] = L"1";  // gh が対話を始めて止まらないように
     if (r.readOnly) env[L"GIT_OPTIONAL_LOCKS"] = L"0";
     core::ProcessOptions o;
     {
@@ -603,6 +608,90 @@ GitPushResult GitClient::makePush(const std::string& expected, const core::Envir
     std::string text = o.text();
     const bool rejected = isPushRejected(text);
     return {false, rejected, std::move(text)};
+}
+
+GitRemoteResult GitClient::makeRemote(const GhCreateOptions& options, const core::Environment& search) {
+    using Stage = GitRemoteResult::Stage;
+    GitRemoteResult result;
+    const auto fail = [&](Stage s, std::string output = {}) {
+        result.stage = s;
+        result.output = std::move(output);
+        return result;
+    };
+    if (!isValidRepoName(options.name)) return fail(Stage::CreateFailed, core::trf("リポジトリ名に使えない文字や形式です: {}", options.name));
+    if (exe_.empty()) {
+        fs::path found = core::findOnPath(search, L"git.exe");
+        std::lock_guard lock(m_);
+        exe_ = std::move(found);
+    }
+    if (exe_.empty()) return fail(Stage::NoGit);
+
+    // gh は git と同じ PATH から探し、標準の場所 (C:\Program Files\GitHub CLI) も見る
+    core::Environment ghSearch = search;
+    const core::Environment current = core::currentEnvironment();
+    for (const wchar_t* var : {L"ProgramFiles", L"ProgramW6432"}) {
+        const auto it = current.find(var);
+        if (it != current.end() && !it->second.empty()) core::prependPath(ghSearch, fs::path(it->second) / L"GitHub CLI");
+    }
+    const fs::path gh = core::findOnPath(ghSearch, L"gh.exe");
+    if (gh.empty()) return fail(Stage::GhMissing);
+
+    // ログインの確認。保存してある認証を gh が読むだけで、こちらはトークンを持たない
+    {
+        Run r{folder_, {L"auth", L"status"}};
+        r.exe = gh;
+        r.timeoutMs = 30000;
+        const Output o = run(r);
+        if (!o.started) return fail(Stage::GhMissing, o.err);
+        if (!parseGhAuthStatus(o.exitCode, o.out + o.err).loggedIn) return fail(Stage::NotLoggedIn);
+    }
+
+    const bool isRepository = locate(search);
+    bool hasOrigin = false, hasCommits = false;
+    if (isRepository) {
+        const Output remotes = run({root_, {L"remote"}});
+        if (!remotes.ok()) return fail(Stage::CreateFailed, remotes.text());
+        for (const auto line : lines(remotes.out))
+            if (trimCr(line) == "origin") hasOrigin = true;
+        hasCommits = run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok();
+    }
+    result.hasCommits = hasCommits;
+    const RemotePlan plan = planRemote(isRepository, hasOrigin, hasCommits);
+    if (plan.originExists) return fail(Stage::OriginExists);
+
+    for (const RemoteStep step : plan.steps) {
+        if (step == RemoteStep::Init) {
+            Run r{folder_, {L"init"}};
+            r.readOnly = false;
+            const Output o = run(r);
+            if (!o.ok() || !locate(search)) return fail(Stage::InitFailed, o.ok() ? core::tr("Git のリポジトリではありません") : o.text());
+            result.initialized = true;
+        } else if (step == RemoteStep::Create) {
+            Run r{root_, {}};
+            for (const std::string& a : ghCreateArgs(options)) r.args.push_back(core::toWide(a));
+            r.exe = gh;
+            r.readOnly = false;
+            r.timeoutMs = 120000;
+            const Output o = run(r);
+            if (!o.ok()) {
+                const std::string text = o.text();
+                switch (classifyGhCreateFailure(o.err + o.out)) {
+                case GhFailure::NameTaken: return fail(Stage::NameTaken, text);
+                case GhFailure::NotLoggedIn: return fail(Stage::NotLoggedIn, text);
+                default: return fail(Stage::CreateFailed, text);
+                }
+            }
+        } else {
+            const Output br = run({root_, {L"symbolic-ref", L"--short", L"-q", L"HEAD"}});
+            const auto names = lines(br.out);
+            const std::string branch = br.ok() && !names.empty() ? trimCr(names.front()) : std::string();
+            const GitPushResult p = makePush(branch, search);
+            if (!p.ok) return fail(Stage::PushFailed, p.output);
+            result.pushed = true;
+        }
+    }
+    result.stage = Stage::Done;
+    return result;
 }
 
 }  // namespace app

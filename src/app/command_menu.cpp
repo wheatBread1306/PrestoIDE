@@ -63,7 +63,7 @@ std::span<const char* const> preferredOrder(Group g) {
         "debug.toggleBreakpoint", "debug.editCondition", "debug.watch",
     };
     static constexpr const char* kGit[] = {
-        "panel.git", "git.commit", "git.push", "git.branch", "git.history",
+        "panel.git", "git.commit", "git.push", "git.branch", "git.createRemote", "git.history",
     };
     static constexpr const char* kAi[] = {
         "ai.mention", "", "ai.status", "ai.register", "",

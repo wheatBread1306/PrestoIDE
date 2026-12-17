@@ -1,4 +1,4 @@
-// Git の変更一覧・コミット・push・ブランチの切り替えと作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
+// Git の変更一覧・コミット・push・ブランチの切り替えと作成・gh での GitHub リモート作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
 // pull や変更の取り消しはターミナルに任せる。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
 #include <algorithm>
 #include <map>
@@ -113,7 +113,9 @@ public:
         shell_.commands().add({"git.history", core::tr("グラフ"), {}, [this] { openHistory(); }, folder, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.branch", core::tr("ブランチの切り替え…"), {}, [this] { openBranches(); },
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
-        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_ && !switching_; }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.createRemote", core::tr("GitHub にリポジトリを作成…"), {}, [this] { createRemote(); },
+                               [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_ && !switching_ && !creatingRemote_; }, false, Focus::Other, Group::Git});
 
         shell_.panelShown.connect([this](const std::string& id) {
             if (id == "git") onHistoryShown();
@@ -424,6 +426,7 @@ private:
     void commit() {
         if (committing_ || !repository_) return;
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからコミットしてください"));
+        if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからコミットしてください"));
         shell_.editor().clearNotice("git");
         std::vector<std::string> paths;
         for (const GitEntry& e : panel_.entries()) {
@@ -462,7 +465,7 @@ private:
 
     // ---- ブランチ ----
 
-    bool busyWithGit() const { return committing_ || pushing_ || switching_; }
+    bool busyWithGit() const { return committing_ || pushing_ || switching_ || creatingRemote_; }
 
     void openBranches() {
         if (!repository_ || shell_.root().empty()) return;
@@ -527,6 +530,72 @@ private:
         });
     }
 
+    // ---- GitHub のリポジトリを gh で作る ----
+
+    void createRemote() {
+        if (shell_.root().empty() || creatingRemote_) return;
+        if (busyWithGit()) return refuse(core::tr("ほかの Git の操作が終わってから作成してください"));
+        const auto name = ui::prompt(shell_.hwnd(), core::tr("GitHub のリポジトリ名"), defaultRepoName(shell_.root().filename().string()));
+        if (!name) return;
+        if (!isValidRepoName(*name)) return refuse(core::trf("リポジトリ名に使えない文字や形式です (英数字と . _ - のみ): {}", *name));
+        const auto description = ui::prompt(shell_.hwnd(), core::tr("説明 (空でもかまいません)"), "");
+        if (!description) return;
+        std::vector<ui::PickItem> items;
+        items.push_back({core::tr("非公開 (private)"), core::tr("自分だけが見られる"), "", ui::Icon::Git});
+        items.push_back({core::tr("公開 (public)"), core::tr("だれでも見られる"), "", ui::Icon::Git});
+        ui::PickOptions options;
+        options.placeholder = core::tr("リポジトリの公開範囲");
+        ui::pick(shell_.hwnd(), std::move(items), std::move(options), [this, name = *name, description = *description](int index) {
+            if (index < 0 || index > 1) return;
+            startCreateRemote({name, description, index == 0});
+        });
+    }
+
+    void startCreateRemote(const GhCreateOptions& options) {
+        if (busyWithGit()) return refuse(core::tr("ほかの Git の操作が終わってから作成してください"));
+        shell_.editor().clearNotice("git");
+        creatingRemote_ = true;
+        shell_.refreshCommands();
+        updatePushState();
+        panel_.setNote(core::trf("GitHub に {} を作成しています…", options.name), theme::textDim);
+        const project::Project* p = shell_.project();
+        git_.createRemote(options, p ? p->environment() : core::currentEnvironment(), [this, options](const GitRemoteResult& r) {
+            using Stage = GitRemoteResult::Stage;
+            creatingRemote_ = false;
+            shell_.refreshCommands();
+            std::string error;
+            switch (r.stage) {
+            case Stage::Done: break;
+            case Stage::NoGit: error = core::tr("git.exe が見つかりません"); break;
+            case Stage::GhMissing:
+                error = core::tr("GitHub CLI (gh) が見つかりません。https://cli.github.com/ から入れてください");
+                break;
+            case Stage::NotLoggedIn: error = core::tr("gh にログインしていません。ターミナルで gh auth login を実行してください"); break;
+            case Stage::OriginExists: error = core::tr("リモート \"origin\" がすでにあるため、作成しませんでした"); break;
+            case Stage::NameTaken: error = core::trf("{} はすでに GitHub にあります。別の名前にしてください", options.name); break;
+            case Stage::InitFailed: error = core::trf("git init できませんでした: {}", oneLine(r.output)); break;
+            case Stage::CreateFailed: error = core::trf("リポジトリを作成できませんでした: {}", oneLine(r.output)); break;
+            case Stage::PushFailed:
+                error = core::trf("リポジトリは作成しましたが、プッシュできませんでした: {}", oneLine(r.output));
+                break;
+            }
+            if (r.stage == Stage::Done) {
+                history_.showOutput("");
+                panel_.setNote(r.pushed ? core::trf("GitHub に {} を作成し、プッシュしました", options.name)
+                                        : core::trf("GitHub に {} を作成しました。コミットしてからプッシュしてください", options.name),
+                               theme::ok);
+                invalidateHistory();
+            } else {
+                panel_.setNote(error, theme::error);
+                if (!r.output.empty()) history_.showOutput(r.output);
+                shell_.editor().showNotice({"git", error, theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            updatePushState();
+            refresh();
+        });
+    }
+
     void updatePushState() {
         // 追跡先が別の名前なら、送るときは「発行」になる (GitClient::makePush)
         const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
@@ -537,6 +606,7 @@ private:
         if (pushing_ || !repository_) return;
         if (committing_) return refuse(core::tr("コミットが終わってからプッシュしてください"));
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからプッシュしてください"));
+        if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからプッシュしてください"));
         if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプッシュできません"));
         if (opened_ && !hasRemote_) return refuse(core::tr("リモートが設定されていません"));
         shell_.editor().clearNotice("git");
@@ -655,7 +725,7 @@ private:
     std::vector<GitCommit> unpushed_;
     int unpushedTotal_ = 0, behind_ = 0;
     bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;
-    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, switching_ = false;
+    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, switching_ = false, creatingRemote_ = false;
     bool noteIsStatus_ = false, showingCommit_ = false;
     bool historyOpened_ = false, historyDirty_ = true, historyLoading_ = false, historyHasMore_ = false, historyReloadQueued_ = false;
     int historyLoaded_ = 0, logGen_ = 0;

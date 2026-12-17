@@ -48,6 +48,14 @@ struct GitSwitchResult {
     bool ok = false;
     std::string output;  // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitRemoteResult {
+    enum class Stage { Done, NoGit, GhMissing, NotLoggedIn, OriginExists, NameTaken, InitFailed, CreateFailed, PushFailed };
+    Stage stage = Stage::CreateFailed;
+    bool initialized = false;  // git init をした
+    bool pushed = false;       // 最初の push まで済んだ
+    bool hasCommits = false;
+    std::string output;  // 失敗したときに見せるもの (git / gh の出力のまま)
+};
 struct GitHeadContent {
     bool tracked = false;  // HEAD に存在してテキストとして読めたときだけ true
     std::string text;      // UTF-8 に変換済み
@@ -81,6 +89,9 @@ public:
     void branches(core::Environment search, std::function<void(GitBranchList)> done);
     // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
     void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done);
+    // gh でリモートを作る: (リポジトリでなければ git init) → gh repo create で origin を足す → コミットがあれば push。
+    // gh の保存済みログインを使う。origin が既にあれば何も変えない
+    void createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done);
     // HEAD にあるファイルの中身を読む (未追跡・新規・バイナリ・リポジトリ外は tracked = false)
     void showHead(std::filesystem::path file, core::Environment search, std::function<void(GitHeadContent)> done);
 
@@ -114,6 +125,7 @@ private:
     GitHeadContent readHead(const std::filesystem::path& file, const core::Environment& search);
     GitBranchList readBranches(const core::Environment& search);
     GitSwitchResult makeSwitch(const std::string& name, bool create);
+    GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
     GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
     GitPushResult makePush(const std::string& expected, const core::Environment& search);
     std::string wholeFile(const std::string& path) const;

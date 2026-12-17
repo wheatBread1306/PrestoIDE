@@ -234,4 +234,72 @@ bool isPushRejected(std::string_view out) {
            out.find("remote contains work that you do") != std::string_view::npos;
 }
 
+bool isValidRepoName(std::string_view name) {
+    if (name.empty() || name.size() > 100 || name == "." || name == ".." || name.ends_with(".git")) return false;
+    for (const char ch : name) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+std::string defaultRepoName(std::string_view folderName) {
+    std::string s;
+    for (const char ch : folderName) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        const char c = ok ? ch : '-';
+        if (c == '-' && !s.empty() && s.back() == '-' && !ok) continue;  // 使えない文字が続くときは 1 つにまとめる
+        s += c;
+    }
+    while (!s.empty() && s.front() == '-') s.erase(s.begin());
+    while (!s.empty() && s.back() == '-') s.pop_back();
+    if (s.size() > 100) s.resize(100);
+    return isValidRepoName(s) ? s : std::string();
+}
+
+std::vector<std::string> ghCreateArgs(const GhCreateOptions& o) {
+    std::vector<std::string> a = {"repo", "create", o.name, o.isPrivate ? "--private" : "--public", "--source", ".", "--remote", "origin"};
+    if (!o.description.empty()) {
+        a.push_back("--description");
+        a.push_back(o.description);
+    }
+    return a;
+}
+
+GhAuth parseGhAuthStatus(int exitCode, std::string_view out) {
+    GhAuth r;
+    r.loggedIn = exitCode == 0;
+    constexpr std::string_view key = " account ";
+    const size_t at = out.find("Logged in to ");
+    if (at != std::string_view::npos) {
+        const size_t k = out.find(key, at);
+        const size_t eol = out.find('\n', at);
+        if (k != std::string_view::npos && (eol == std::string_view::npos || k < eol)) {
+            std::string_view rest = out.substr(k + key.size());
+            const size_t end = rest.find_first_of(" \r\n");
+            r.account = std::string(rest.substr(0, end));
+        }
+    }
+    return r;
+}
+
+GhFailure classifyGhCreateFailure(std::string_view out) {
+    const auto has = [&](std::string_view s) { return out.find(s) != std::string_view::npos; };
+    if (has("Name already exists") || has("already exists on this account") || has("name already exists")) return GhFailure::NameTaken;
+    if (has("gh auth login") || has("not logged in") || has("HTTP 401") || has("Bad credentials")) return GhFailure::NotLoggedIn;
+    return GhFailure::Other;
+}
+
+RemotePlan planRemote(bool isRepository, bool hasOrigin, bool hasCommits) {
+    RemotePlan p;
+    if (hasOrigin) {
+        p.originExists = true;
+        return p;
+    }
+    if (!isRepository) p.steps.push_back(RemoteStep::Init);
+    p.steps.push_back(RemoteStep::Create);
+    if (hasCommits) p.steps.push_back(RemoteStep::Push);
+    return p;
+}
+
 }  // namespace app
