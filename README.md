@@ -4,8 +4,9 @@
   <p>English | <a href="README.ja.md">日本語</a></p>
 </div>
 
-A lightweight, native Windows C++ IDE that gives you code completion, building, running, debugging, and assembly inspection simply by opening a folder.  
-Built in **C++20 / Win32** with no JVM or browser engine for the core editor.
+A **small, fast** Windows IDE, **built directly on Win32**.  
+It is built around C/C++, with other languages added through plugins. It works well for pure C/C++ projects, and especially for multi-language projects that embed C/C++.  
+Written in **C++20 / Win32** with no JVM or browser engine for the core editor.
 
 ```text
 PrestoIDE.exe [folder or file]
@@ -15,8 +16,10 @@ PrestoIDE.exe [folder or file]
 
 ## Why PrestoIDE?
 
-- **Fast & Lightweight Native Core**: Targets < 200 ms startup (~100 ms median measured) and < 50 MB core memory (~14–24 MB measured).
-- **Zero-Config CMake & Ninja**: Automatically detects MSVC and LLVM (`clang-cl`), and builds using bundled CMake and Ninja without modifying your `PATH`. Folders without a `CMakeLists.txt` can still build and run single `.cpp` files.
+- **Fast and lightweight**: To stay light, it uses Win32 directly, with no UI framework in between. It targets < 200 ms startup (~100 ms median measured) and < 50 MB core memory (~14–24 MB measured).
+- **C/C++ out of the box**: No setup needed. Automatically detects MSVC and LLVM (`clang-cl`), and builds using bundled CMake and Ninja without modifying your `PATH`. Folders without a `CMakeLists.txt` can still build and run single `.cpp` files.
+- **Multi-language projects in one window**: JavaScript / TypeScript and Python plugins are included. CMake targets and plugin targets appear in the same list.
+- **Extend it without making the core heavier**: Plugins run as separate processes and start when needed.
 - **Everything Included**: Bundles CMake, Ninja, `clangd`, and `CodeLLDB` out of the box—just install MSVC separately.
 
 ## Features
