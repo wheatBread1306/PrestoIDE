@@ -389,6 +389,9 @@ void MainWindow::newProject() {
         if (!res.warning.empty()) {
             editor_->showNotice({"new-project", res.warning, ui::theme::warning, {}, nullptr});
         }
+        auto latest = loadState();  // 自分で作ったフォルダーは聞かない
+        addTrusted(latest, res.path);
+        saveState(latest);
         if (welcome_) relaunch(res.path);
         else launchWindow(res.path);
     };

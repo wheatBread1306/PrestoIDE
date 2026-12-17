@@ -504,10 +504,40 @@ void MainWindow::startServices() {
     auto latest = loadState();  // 開いただけでも「最近」に残す
     addRecent(latest, target_.project);
     saveState(latest);
+    const bool known = isTrusted(latest, target_.root);
     files_ = std::make_unique<FileIndex>(target_.root, post());
     watcher_ = std::make_unique<core::DirWatcher>(target_.root, post(), [this](std::vector<fs::path> paths) { onFilesChanged(paths); });
+    trusted_ = known || askTrust();
+    if (quitting_) return;  // 確認の間に閉じられた
+    if (!trusted_) {
+        editor_->showNotice({"trust", core::tr("制限モードです。ビルド、デバッグ、補完、git などは止めています。"), theme::warning,
+                             {{core::tr("信頼する"), [this] { trustAndReopen(); }}}, nullptr});
+        return;
+    }
+    trustGranted();
     if (!isFolder(target_.project) || hasCmake(target_.root)) openProject(target_.project);
     else watchForLoneSource(editor_->active());
+}
+
+bool MainWindow::askTrust() {
+    const std::string detail = core::trf(
+        "{}\n\n信頼すると、このフォルダーの中のファイルを使って CMake、ビルド、デバッグ、clangd、git、プラグインなどが動きます。"
+        "信頼しない場合は、閲覧と編集だけができます。",
+        core::pathUtf8(target_.root));
+    // 左端が既定 (Enter)。Esc は -1
+    if (ui::confirm(hwnd_, core::tr("このフォルダーの作成者を信頼しますか？"), detail, {core::tr("信頼しない"), core::tr("信頼して開く")}) != 1)
+        return false;
+    auto latest = loadState();
+    addTrusted(latest, target_.root);
+    saveState(latest);
+    return true;
+}
+
+void MainWindow::trustAndReopen() {
+    auto latest = loadState();
+    addTrusted(latest, target_.root);
+    saveState(latest);
+    relaunch(target_.project);
 }
 
 void MainWindow::startDiscord() {
@@ -527,6 +557,7 @@ void MainWindow::updateDiscord() {
 }
 
 void MainWindow::openProject(const fs::path& path) {
+    if (!trusted_) return;
     project::Events e;
     e.onState = [this](project::State s) {
         projectState(s);
@@ -555,7 +586,7 @@ void MainWindow::onFilesChanged(const std::vector<fs::path>& paths) {
     };
     if (files_ && (paths.empty() || !std::ranges::all_of(paths, inIgnored))) files_->refresh();
     const fs::path cmake = target_.root / L"CMakeLists.txt";
-    if ((!project_ || loneProject_) && std::ranges::any_of(paths, [&](const fs::path& p) { return core::samePath(p, cmake); }) && hasCmake(target_.root))
+    if (trusted_ && (!project_ || loneProject_) && std::ranges::any_of(paths, [&](const fs::path& p) { return core::samePath(p, cmake); }) && hasCmake(target_.root))
         editor_->showNotice({"cmake", core::tr("CMakeLists.txt ができました。CMake のプロジェクトとして開き直せます"), theme::info,
                              {{core::tr("開き直す"), [this] { relaunch(target_.root); }}}, nullptr});
     filesChanged(paths);

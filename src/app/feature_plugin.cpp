@@ -472,6 +472,7 @@ public:
 
         addFixedCommands();
         reloadPlugins();
+        shell_.trustGranted.connect([this] { refreshTargets(); });
 
         shell_.filesChanged.connect([this](const std::vector<fs::path>& paths) {
             if (shell_.root().empty()) return;
@@ -679,7 +680,7 @@ private:
     void refreshTargets() override {
         const uint64_t gen = ++targetsGen_;
         const fs::path root = shell_.root();
-        if (root.empty()) {
+        if (root.empty() || !shell_.trusted()) {
             targets_.clear();
             shell_.setProblems("plugin-targets", {});
             targetsChanged();
@@ -876,6 +877,10 @@ private:
     }
 
     bool startPlugin(const PluginManifest& manifest, PluginRuntime& rt) {
+        if (!shell_.root().empty() && !shell_.trusted()) {
+            shell_.editor().showNotice({"plugin", core::tr("制限モードでは使えません"), theme::warning, {}, nullptr});
+            return false;
+        }
         const uint64_t gen = ++rt.generation;
         rt.stderrLines.clear();
         if (rt.tab) rt.tab->setStarting();

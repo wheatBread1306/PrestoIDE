@@ -34,6 +34,7 @@ public:
     editor::EditorArea& editor() override { return *editor_; }
     const std::filesystem::path& root() const override { return target_.root; }
     project::Project* project() const override { return project_.get(); }
+    bool trusted() const override { return trusted_; }
     FileIndex* files() const override { return files_.get(); }
     json::Value& saved() override { return saved_; }
 
@@ -115,6 +116,8 @@ private:
     void startDiscord();
     void updateDiscord();
     void openProject(const std::filesystem::path& path);
+    bool askTrust();
+    void trustAndReopen();
     void watchForLoneSource(editor::Document* d);
     void onFilesChanged(const std::vector<std::filesystem::path>& paths);
     void collectSession();
@@ -188,6 +191,7 @@ private:
     ULONGLONG shiftUpAt_ = 0;
     bool shiftAlone_ = false, consumed_ = false, quitting_ = false, loneProject_ = false, started_ = false;
     int startupMs_ = -1;
+    bool trusted_ = false;
 };
 
 }  // namespace app

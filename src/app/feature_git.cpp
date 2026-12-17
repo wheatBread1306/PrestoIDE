@@ -128,6 +128,10 @@ public:
             if (active) request();
         });
         shell_.projectOpened.connect([this] { begin(); });
+        shell_.trustGranted.connect([this] {
+            begin();
+            for (editor::Document* d : shell_.editor().documents()) loadHead(d);  // 確認の前に開いた文書
+        });
         if (!shell_.root().empty()) first_.start(1000);  // CMake も C++ もないフォルダでは projectOpened が来ない
 
         shell_.addTestState("git", [this] { return testState(); });
@@ -145,6 +149,7 @@ private:
 
     void begin() {
         first_.stop();
+        if (!shell_.trusted()) return;  // .git/config の設定でプログラムが動きうる
         if (std::exchange(started_, true)) return;
         refresh();
     }
@@ -336,7 +341,7 @@ private:
     }
 
     void loadHead(editor::Document* d) {
-        if (!d || shell_.root().empty()) return;
+        if (!d || shell_.root().empty() || !shell_.trusted()) return;
         docDiffs_[d];
         const project::Project* p = shell_.project();
         git_.showHead(d->path(), p ? p->environment() : core::currentEnvironment(), [this, d](GitHeadContent h) {

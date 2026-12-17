@@ -221,8 +221,24 @@ def _place_on_internal_display(data_dir):
         state_file.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
 
 
+def _pre_trust(data, paths):
+    """信頼の確認が出ないように、テストで開くドライブを state.json の "trusted" に足しておく。"""
+    f = Path(data) / "state.json"
+    try:
+        state = json.loads(f.read_text("utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    trusted = state.get("trusted", [])
+    for p in paths:
+        anchor = Path(p).resolve().anchor
+        if anchor not in trusted:
+            trusted.append(anchor)
+    state["trusted"] = trusted
+    f.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
+
+
 class App:
-    def __init__(self, exe, data_dir, arg=None, shots=None, extra_env=None, timeout=15):
+    def __init__(self, exe, data_dir, arg=None, shots=None, extra_env=None, timeout=15, trust=True):
         self.data = Path(data_dir)
         self.data.mkdir(parents=True, exist_ok=True)
         self.shots = Path(shots or self.data)
@@ -237,6 +253,8 @@ class App:
                 env[k] = v
         if env.get("CPP_EDITOR_DATA") == str(self.data):
             _place_on_internal_display(self.data)
+            if trust:
+                _pre_trust(self.data, [self.data, ROOT] + ([arg] if arg else []))
         self.proc = subprocess.Popen([str(exe)] + ([str(arg)] if arg else []), env=env, cwd=str(self.data))
         try:
             self.hwnd = self._find(timeout)

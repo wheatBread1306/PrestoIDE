@@ -41,4 +41,8 @@ void saveSession(const std::filesystem::path& root, const json::Value& v);
 void addRecent(json::Value& state, const std::filesystem::path& project);
 std::vector<std::filesystem::path> recentProjects(const json::Value& state);
 
+// 信頼したフォルダー (state の "trusted")。配下も信頼する。recent と違い、件数では消さない
+bool isTrusted(const json::Value& state, const std::filesystem::path& folder);
+void addTrusted(json::Value& state, const std::filesystem::path& folder);
+
 }  // namespace app

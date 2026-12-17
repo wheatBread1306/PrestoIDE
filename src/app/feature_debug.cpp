@@ -468,6 +468,7 @@ private:
 
     void launchPlugin(const PluginDebugger& d, const json::Value& launchTemplate, fs::path cwd, std::optional<Place> until = {}) {
         (void)cwd;
+        if (!shell_.trusted()) return notice("debug", core::tr("制限モードでは使えません"));
         if (!shell_.editor().saveAll()) return;
         const core::Environment env = core::currentEnvironment();
         const int port = d.def.tcp ? dap::freeTcpPort() : 0;

@@ -588,7 +588,7 @@ private:
     void scheduleDiffRefresh() { diffDebounce_.start(kDiffDebounceMs); }
 
     void refreshStats() {
-        if (tasks_.empty() || shell_.root().empty()) return;
+        if (tasks_.empty() || shell_.root().empty() || !shell_.trusted()) return;
         struct Query {
             std::string id;
             fs::path worktree;
@@ -637,9 +637,16 @@ private:
         shell_.editor().showNotice({"agents", msg, theme::warning, {}, nullptr});
     }
 
+    bool restricted() {
+        if (shell_.root().empty() || shell_.trusted()) return false;
+        showWarningNotice(core::tr("制限モードでは使えません"));
+        return true;
+    }
+
     // ---- 新しいエージェントのタスク ----
 
     void cmdNew() {
+        if (restricted()) return;
         if (shell_.root().empty()) {
             showErrorNotice(core::tr("フォルダーを開いてからエージェントのタスクを作成してください"));
             return;
@@ -796,6 +803,7 @@ private:
     // ---- 会話の履歴・分岐 (history / fork) ----
 
     void cmdHistory() {
+        if (restricted()) return;
         const AgentTask* t = activeTask();
         if (!t) return;
         const AgentTask snapshot = *t;
@@ -1027,6 +1035,7 @@ private:
     // ---- 差分を見る ----
 
     void cmdDiff() {
+        if (restricted()) return;
         const AgentTask* t = activeTask();
         if (!t) return;
         const AgentTask snapshot = *t;
@@ -1129,6 +1138,7 @@ private:
     // ---- 取り込む (merge) ----
 
     void cmdMerge() {
+        if (restricted()) return;
         const AgentTask* t = activeTask();
         if (!t) return;
         const AgentTask snapshot = *t;
@@ -1223,6 +1233,7 @@ private:
     // ---- 捨てる (discard) ----
 
     void cmdDiscard() {
+        if (restricted()) return;
         const AgentTask* t = activeTask();
         if (!t) return;
         const AgentTask snapshot = *t;
@@ -1293,6 +1304,7 @@ private:
     // ---- 指示を配る (broadcast) ----
 
     void cmdBroadcast() {
+        if (restricted()) return;
         std::vector<const AgentTask*> running;
         for (const auto& t : tasks_) {
             if (isTaskAlive(t)) running.push_back(&t);
@@ -1352,6 +1364,7 @@ private:
     // ---- 再開 (resume) ----
 
     void cmdResume() {
+        if (restricted()) return;
         AgentTask* t = activeTask();
         if (!t || !shell_.terminal) return;
         if (isTaskAlive(*t)) {

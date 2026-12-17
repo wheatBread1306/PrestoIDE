@@ -63,6 +63,7 @@ PluginLspHost::PluginLspHost(Shell& shell) : shell_(shell), sendTimer_([this] { 
         if (auto* c = clientFor(d)) c->save(d->path());
     });
     e.activated.connect([this](editor::Document*) { updateStatus(); });
+    shell_.trustGranted.connect([this] { syncDocuments(); });
 
     // PluginFeature は CodeFeature より後に作られる。メッセージを 1 周させてからつなぐ
     shell_.post()([this, alive = std::weak_ptr<int>(alive_)] {
@@ -137,7 +138,7 @@ void PluginLspHost::syncDocuments() {
 }
 
 void PluginLspHost::startServer(Server& s) {
-    if (s.def.command.empty()) return;
+    if (s.def.command.empty() || !shell_.trusted()) return;
     const core::Environment env = core::currentEnvironment();
     Expand exp;
     exp.plugin = s.def.dir;

@@ -3,6 +3,13 @@
 
 // ---- app (言語切り替え・起動) ----
 {"起動できません: {}", "Cannot launch: {}"},
+{"このフォルダーの作成者を信頼しますか？", "Do you trust the authors of this folder?"},
+{"{}\n\n信頼すると、このフォルダーの中のファイルを使って CMake、ビルド、デバッグ、clangd、git、プラグインなどが動きます。信頼しない場合は、閲覧と編集だけができます。", "{}\n\nIf you trust it, CMake, build, debug, clangd, git, plugins and more will run using the files in this folder. If not, you can only read and edit."},
+{"信頼しない", "Don't Trust"},
+{"信頼して開く", "Trust and Open"},
+{"信頼する", "Trust"},
+{"制限モードです。ビルド、デバッグ、補完、git などは止めています。", "Restricted mode. Build, debug, completion, git and more are turned off."},
+{"制限モードでは使えません", "Not available in restricted mode"},
 {"表示言語を変更…", "Configure Display Language…"},
 {"表示言語を選択", "Select Display Language"},
 {"表示言語を変更", "Configure Display Language"},

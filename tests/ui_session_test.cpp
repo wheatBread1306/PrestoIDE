@@ -209,4 +209,18 @@ TEST_CASE("ファイル一覧") {
 }
 #else
 TEST_CASE("未実装") { FAIL("app/commands.cpp app/session_store.cpp app/file_index.cpp がない"); }
+TEST_CASE("信頼したフォルダー") {
+    auto state = json::Value::makeObject();
+    CHECK_FALSE(isTrusted(state, L"C:\\work\\a"));
+    addTrusted(state, L"C:\\work\\a");
+    addTrusted(state, L"C:\\work\\a\\sub");  // 配下は足さない
+    CHECK(state["trusted"].array.size() == 1);
+    CHECK(isTrusted(state, L"c:/WORK/a/"));
+    CHECK(isTrusted(state, L"C:\\work\\a\\sub"));
+    CHECK_FALSE(isTrusted(state, L"C:\\work\\ab"));
+    CHECK_FALSE(isTrusted(state, L"C:\\work"));
+    CHECK_FALSE(isTrusted(state, L""));
+    addTrusted(state, L"D:\\");
+    CHECK(isTrusted(state, L"D:\\x"));
+}
 #endif

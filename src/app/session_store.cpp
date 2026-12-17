@@ -115,4 +115,24 @@ std::vector<fs::path> recentProjects(const json::Value& state) {
     return r;
 }
 
+bool isTrusted(const json::Value& state, const fs::path& folder) {
+    const std::wstring key = core::pathKey(folder);
+    if (key.empty()) return false;
+    for (const auto& v : state["trusted"].array) {
+        if (!v.isString() || v.string.empty()) continue;
+        const std::wstring base = core::pathKey(core::pathFromUtf8(v.string));
+        if (base.empty() || !key.starts_with(base)) continue;
+        // "C:\a" は "C:\ab" を含まない
+        if (key.size() == base.size() || base.back() == L'\\' || key[base.size()] == L'\\') return true;
+    }
+    return false;
+}
+
+void addTrusted(json::Value& state, const fs::path& folder) {
+    if (folder.empty() || isTrusted(state, folder)) return;
+    auto v = state["trusted"].isArray() ? state["trusted"] : json::Value::makeArray();
+    v.push(core::pathUtf8(folder.lexically_normal()));
+    state.set("trusted", std::move(v));
+}
+
 }  // namespace app

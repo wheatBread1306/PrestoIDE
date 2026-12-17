@@ -71,6 +71,7 @@ public:
     virtual editor::EditorArea& editor() = 0;
     virtual const std::filesystem::path& root() const = 0;  // 最初の画面 (フォルダなし) では空
     virtual project::Project* project() const = 0;          // 最初の描画の後に開く。それまで nullptr
+    virtual bool trusted() const = 0;  // root を信頼したか。false の間は、フォルダーの中身で動くもの (プロセスの起動) を始めない
     virtual FileIndex* files() const = 0;                   // 同じく、それまで nullptr
     virtual json::Value& saved() = 0;  // フォルダごとに保存される Object。自分の id をキーにする ("debug" など)。最初から読める
 
@@ -141,6 +142,7 @@ public:
 
     // ---- 通知 ----
     ui::Signal<> projectOpened;               // project() が使えるようになった (1 回だけ)
+    ui::Signal<> trustGranted;                // 起動の後に trusted() が true になった (1 回だけ。信頼しなければ出ない)
     ui::Signal<project::State> projectState;  // project::Events::onState をそのまま
     ui::Signal<project::OutputKind, std::string> projectOutput;  // project::Events::onOutput をそのまま
     ui::Signal<std::vector<std::filesystem::path>> filesChanged;  // root 以下。空なら全部見直す
