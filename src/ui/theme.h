@@ -74,7 +74,7 @@ enum class Icon : wchar_t {
 
 // 起動直後に 1 回。SetPreferredAppMode(ForceDark) でメニューを暗くする (uxtheme の序数 135。無ければ何もしない)
 void initDarkMode();
-// タイトルバー (DWMWA_USE_IMMERSIVE_DARK_MODE と DWMWA_CAPTION_COLOR)。トップレベルの窓に使う
+// タイトルバー (DWMWA_USE_IMMERSIVE_DARK_MODE と DWMWA_CAPTION_COLOR)。トップレベルのウィンドウに使う
 void darkTitleBar(HWND top);
 // 標準コントロールと Scintilla のスクロールバー ("DarkMode_Explorer")
 void darkScrollBars(HWND child);

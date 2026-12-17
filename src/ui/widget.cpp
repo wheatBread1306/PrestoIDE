@@ -94,7 +94,7 @@ LRESULT CALLBACK Widget::Impl::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return impl->handle(m, w, l);
     } catch (...) {
         logUiException("ui::Widget");
-        if (m == WM_PAINT) ValidateRect(h, nullptr);  // 描けない窓が WM_PAINT を出し続けないように
+        if (m == WM_PAINT) ValidateRect(h, nullptr);  // 描けないウィンドウが WM_PAINT を出し続けないように
         return 0;
     }
 }
@@ -149,7 +149,7 @@ LRESULT Widget::Impl::handle(UINT m, WPARAM w, LPARAM l) {
         case WM_MBUTTONDBLCLK: {
             if (style.focusable && GetFocus() != h) SetFocus(h);
             if (!IsWindow(h) || !GetWindowLongPtrW(h, GWLP_USERDATA)) return 0;
-            SetCapture(h);  // 境目のドラッグが窓の外へ出ても追えるように
+            SetCapture(h);  // 境目のドラッグがウィンドウの外へ出ても追えるように
             const bool twice = m == WM_LBUTTONDBLCLK;  // 左以外の 2 回目は、ただの押下として渡す
             const auto button = m == WM_LBUTTONDOWN || twice                     ? Button::Left
                                 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK ? Button::Right
@@ -256,7 +256,7 @@ void Widget::Impl::sendMouse(MouseEvent::Kind kind, MouseEvent::Button button, W
 namespace {
 
 // 描画先。作るのに数 ms かかるので、UI スレッドの部品すべてで 1 つを使い回す。
-// 窓へ直接描かない理由は core/back_buffer.h
+// ウィンドウへ直接描かない理由は core/back_buffer.h
 // GPU を使うと、それだけで約 50MB 増える (area-U.md の 1)
 struct DcTarget {
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
@@ -303,8 +303,8 @@ void Widget::Impl::paintTo(HDC dc, const RECT* clip) {
     dirty.right = std::clamp(dirty.right, dirty.left, rc.right);
     dirty.bottom = std::clamp(dirty.bottom, dirty.top, rc.bottom);
     if (dirty.right <= dirty.left || dirty.bottom <= dirty.top) return;
-    // 見えている子窓の下は描いても窓に出ない (WS_CLIPCHILDREN)。ソフトウェアの描画は面積に比例して重いので、
-    // 子窓に隠れる部分を除いた範囲だけ描く。パネルの境界のドラッグで、入れ物が 1 回 4ms ほど使っていた
+    // 見えている子ウィンドウの下は描いてもウィンドウに出ない (WS_CLIPCHILDREN)。ソフトウェアの描画は面積に比例して重いので、
+    // 子ウィンドウに隠れる部分を除いた範囲だけ描く。パネルの境界のドラッグで、入れ物が 1 回 4ms ほど使っていた
     if (clip) {
         const HRGN area = CreateRectRgnIndirect(&dirty);
         for (HWND child = GetWindow(hwnd, GW_CHILD); area && child; child = GetWindow(child, GW_HWNDNEXT)) {
@@ -331,7 +331,7 @@ void Widget::Impl::paintTo(HDC dc, const RECT* clip) {
         t.target->SetDpi(scale * 96, scale * 96);
         const HDC memory = t.buffer.prepare(rc.right, rc.bottom);
         if (!memory) return;
-        // 描く範囲だけを結ぶ。DC の描画先は結んだ範囲を丸ごと読み書きするので、窓全体を結ぶと面積の分だけ重い
+        // 描く範囲だけを結ぶ。DC の描画先は結んだ範囲を丸ごと読み書きするので、ウィンドウ全体を結ぶと面積の分だけ重い
         if (FAILED(t.target->BindDC(memory, &dirty))) {
             t.reset();
             continue;
@@ -396,7 +396,7 @@ Widget::Widget(HWND parent, WidgetStyle style) : impl_(std::make_unique<Impl>())
     const DWORD ex = style.popup ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0;
     const HWND h = CreateWindowExW(ex, MAKEINTATOM(cls), L"", flags, 0, 0, 0, 0, parent, nullptr, GetModuleHandleW(nullptr), impl_.get());
     if (!h) {
-        OutputDebugStringA("ui::Widget: 窓を作れません\n");
+        OutputDebugStringA("ui::Widget: ウィンドウを作れません\n");
         return;
     }
     if (style.vscroll) {

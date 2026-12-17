@@ -91,7 +91,7 @@ void TestServer::keepFocus() {
         return;
     }
     if (!focus_ || !IsWindow(focus_) || !IsWindowVisible(focus_)) focus_ = w_.welcome_ ? w_.welcome_->hwnd() : w_.editor_->sciHwnd();
-    w_.lastFocus_ = focus_;  // 窓が有効になるときの WM_SETFOCUS も、同じ場所を指すように
+    w_.lastFocus_ = focus_;  // ウィンドウが有効になるときの WM_SETFOCUS も、同じ場所を指すように
     SetFocus(focus_);
 }
 
@@ -198,7 +198,7 @@ json::Value TestServer::run(const json::Value& r) {
     if (op == "notice")
         return w_.editor_->pressNotice(r["id"].str(), static_cast<size_t>(r["action"].integer())) ? ok : problemError("帯かボタンがない");
     if (op == "dialog") {
-        if (!ui::activeDialog()) return problemError("確認の窓が出ていない");
+        if (!ui::activeDialog()) return problemError("確認のウィンドウが出ていない");
         reserve([n = r["button"].integer()] {
             if (const auto* d = ui::activeDialog()) PostMessageW(d->hwnd, n < 0 ? WM_CLOSE : WM_COMMAND, n < 0 ? 0 : static_cast<WPARAM>(n), 0);
         });
@@ -386,7 +386,7 @@ void TestServer::key(const ui::KeyChord& k) {
         DispatchMessageW(&m);
     }
     SetKeyboardState(before.data());
-    if (c) w_.commands_.run(std::string(c->id));  // 確認の窓を出すことがあるので、修飾キーを戻してから動かす
+    if (c) w_.commands_.run(std::string(c->id));  // 確認のウィンドウを出すことがあるので、修飾キーを戻してから動かす
 }
 
 void TestServer::type(const std::string& text) {

@@ -1,5 +1,5 @@
-// 自前描画の窓 1 枚。HWND を 1 つ持ち、座標は DIP で渡ってくる。
-// 窓の手続きは例外を外に漏らさない (捕まえて OutputDebugString)
+// 自前描画のウィンドウ 1 枚。HWND を 1 つ持ち、座標は DIP で渡ってくる。
+// ウィンドウの手続きは例外を外に漏らさない (捕まえて OutputDebugString)
 #pragma once
 #include <windows.h>
 

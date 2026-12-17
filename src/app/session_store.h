@@ -1,4 +1,4 @@
-// 前回の状態。dataDir()/state.json (窓の位置、最近のフォルダ) と dataDir()/sessions/<名前>-<ハッシュ>.json (フォルダごと)
+// 前回の状態。dataDir()/state.json (ウィンドウの位置、最近のフォルダ) と dataDir()/sessions/<名前>-<ハッシュ>.json (フォルダごと)
 #pragma once
 #include <filesystem>
 #include <optional>
@@ -25,11 +25,11 @@ struct OpenTarget {
 // 無ければ、.c/.cc/.cpp/.cxx は単独ファイル、それ以外は親フォルダ。存在しなければ nullopt。返すのは絶対パス
 std::optional<OpenTarget> resolveTarget(const std::filesystem::path& arg);
 
-// 起動引数 (exe を除いた引数) と state.json、ほかに同じデータ場所の窓が開いているか から、
+// 起動引数 (exe を除いた引数) と state.json、ほかに同じデータ場所のウィンドウが開いているか から、
 // 最初に開く先を決める。nullopt ならようこそ画面
 std::optional<OpenTarget> chooseStartupTarget(std::span<const std::wstring> args, const json::Value& state, bool otherWindowOpen);
 
-// 同じデータ場所の窓を数えるための名前付きイベント名
+// 同じデータ場所のウィンドウを数えるための名前付きイベント名
 std::wstring windowInstanceName(const std::filesystem::path& dataDir);
 
 json::Value loadState();  // 無い、壊れているときは空の Object

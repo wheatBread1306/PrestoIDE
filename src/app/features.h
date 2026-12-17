@@ -7,7 +7,7 @@
 
 namespace app {
 
-// 作られた時点では窓はまだ出ていない。重いこと (プロセス、ファイルの走査) は projectOpened まで始めない。
+// 作られた時点ではウィンドウはまだ出ていない。重いこと (プロセス、ファイルの走査) は projectOpened まで始めない。
 // 作る順は下の並びのとおり。破棄は逆順で、project() より先
 class Feature {
 public:
@@ -25,6 +25,6 @@ std::unique_ptr<Feature> makeBrowserFeature(Shell& shell);  // U11: 組み込み
 std::unique_ptr<Feature> makeMarkdownFeature(Shell& shell);  // U12: Markdown プレビュー
 std::unique_ptr<Feature> makeAiFeature(Shell& shell);        // AI 連携 (MCP サーバー・差分タブ・道具への登録)
 std::unique_ptr<Feature> makePluginFeature(Shell& shell);    // プラグイン (別プロセス・タブ埋め込み)
-std::unique_ptr<Feature> makeAgentsFeature(Shell& shell);    // エージェント作業場 (worktree・並列ターミナル・差分/取り込み)
+std::unique_ptr<Feature> makeAgentsFeature(Shell& shell);    // エージェントワークスペース (worktree・並列ターミナル・差分/取り込み)
 
 }  // namespace app

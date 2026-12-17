@@ -133,7 +133,7 @@ private:
         shown_ = nullptr;
         cache_.clear();
         active_ = 0;
-        // 画面の通知 (押したキーなど) の途中かもしれないので、窓の破棄は後にする
+        // 画面の通知 (押したキーなど) の途中かもしれないので、ウィンドウの破棄は後にする
         later([dead = std::shared_ptr<AsmSide>(std::move(side_))] {});
     }
 

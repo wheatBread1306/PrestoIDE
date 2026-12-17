@@ -682,7 +682,7 @@ bool EditorAreaImpl::moveTabTo(const std::string& tabKey, int targetGroupId, std
     return true;
 }
 
-// ---- タブのドラッグと半透明の重ね窓 ----
+// ---- タブのドラッグと半透明の重ねウィンドウ ----
 
 EditorAreaImpl::DropOverlay::DropOverlay(HWND owner) {
     static const ATOM cls = [] {

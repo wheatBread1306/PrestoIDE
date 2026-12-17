@@ -312,7 +312,7 @@ private:
         virtualHostActive_ = false;
         showingEmpty_ = false;
         shell_.setSide(Side::Browser, nullptr);
-        // クリックやキーの通知の途中かもしれないので、窓と WebView の破棄は 1 周後に回す
+        // クリックやキーの通知の途中かもしれないので、ウィンドウと WebView の破棄は 1 周後に回す
         later([dead = std::shared_ptr<BrowserPane>(std::move(pane_))] {});
         shell_.refreshCommands();
     }

@@ -188,11 +188,11 @@ def step_menu_and_file_ops():
          and same(app.state()["active"], saved_as)
          and not any(same(t["path"], saved_as) and t["dirty"] for t in app.state()["tabs"]))
 
-    # 5) 別の窓が開いている間に引数なしで起動すると、ようこそ画面になる
+    # 5) 別のウィンドウが開いている間に引数なしで起動すると、ようこそ画面になる
     second = App(exe, data_dir, shots=work)
     managed_apps.append(second)
-    s2 = second.wait("2 つ目の窓はようこそ画面", lambda s: s["startupMs"] >= 0 and s["welcome"] and s, 10)
-    c.ok("ほかの窓が開いていれば引数なしでようこそ画面になる", s2["welcome"] is True)
+    s2 = second.wait("2 つ目のウィンドウはようこそ画面", lambda s: s["startupMs"] >= 0 and s["welcome"] and s, 10)
+    c.ok("ほかのウィンドウが開いていれば引数なしでようこそ画面になる", s2["welcome"] is True)
     second.close(10)
 
     # 6) app.newWindow で新しいウィンドウがようこそ画面で開く
@@ -205,8 +205,8 @@ def step_menu_and_file_ops():
     c.ok("app.newWindow でようこそ画面の新しいウィンドウが開く", s_nw["welcome"] is True and nw_target == "")
     nw.close(10)
 
-    # 7) proj1 の窓を閉じる -> lastClosed = proj1 -> 引数なしで起動すると proj1 が開く
-    c.ok("proj1 の窓を閉じる", app.close(10) == 0)
+    # 7) proj1 のウィンドウを閉じる -> lastClosed = proj1 -> 引数なしで起動すると proj1 が開く
+    c.ok("proj1 のウィンドウを閉じる", app.close(10) == 0)
 
     reopened = App(exe, data_dir, shots=work)
     managed_apps.append(reopened)
@@ -220,7 +220,7 @@ def step_menu_and_file_ops():
     managed_apps.append(welcome_app)
     reopened.proc.wait(10)
     s_w = welcome_app.wait("closeFolder 後のようこそ画面", lambda s: s["startupMs"] >= 0 and s["welcome"] and s, 10)
-    c.ok("app.closeFolder でようこそ画面の窓に開き直る", s_w["welcome"] is True and closed_target == "")
+    c.ok("app.closeFolder でようこそ画面のウィンドウに開き直る", s_w["welcome"] is True and closed_target == "")
 
     # ようこそ画面の「≡」メニューでフォルダー不要コマンドが有効・要フォルダーが無効
     fm_w = file_menu_of(welcome_app)

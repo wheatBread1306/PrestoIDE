@@ -46,7 +46,7 @@ public:
     using OnData = std::function<void(std::string_view)>;  // 読み取り用スレッドから直接呼ばれる (Post は通らない)
     using OnExit = std::function<void(int exitCode)>;      // 出力をすべて渡し終えた後に、別スレッドから 1 回だけ
 
-    // 起動に失敗したら nullptr。error に UTF-8 の理由。窓は出さない (CREATE_NO_WINDOW)。
+    // 起動に失敗したら nullptr。error に UTF-8 の理由。ウィンドウは出さない (CREATE_NO_WINDOW)。
     // 継承するハンドルは PROC_THREAD_ATTRIBUTE_HANDLE_LIST で必要なパイプだけに限る
     static std::unique_ptr<Process> start(const ProcessOptions& o, OnData onStdout, OnData onStderr, OnExit onExit,
                                           std::string* error = nullptr);

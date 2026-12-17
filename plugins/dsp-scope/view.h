@@ -456,7 +456,7 @@ inline float drawToolbar(AppState& st, float W, float top) {
             const float pad = W < 960.0f * s ? 14.0f : 22.0f;
             const float segW = segmentedWidth(r, names, pad);
             drawSegmented(st, f.place(segW), names, static_cast<int>(st.waveform), HitId::Wave, pad);
-            // 小さい窓でも「周期数」が 3 段目に回らないよう、幅を詰めて 2 段目に収める
+            // 小さいウィンドウでも「周期数」が 3 段目に回らないよう、幅を詰めて 2 段目に収める
             const float avail = f.right - f.left - segW - 3.0f * f.gap;
             const float sw = std::clamp(avail / 3.0f, 155.0f * s, topSliderWidth(r));
             drawTopSlider(st, f.place(sw), TsScopeFreq);

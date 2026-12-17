@@ -1,4 +1,4 @@
-// U1: 文字コード、改行、編集の適用 (窓なし)
+// U1: 文字コード、改行、編集の適用 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("editor/file_text.cpp")

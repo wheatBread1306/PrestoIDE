@@ -1,7 +1,7 @@
 """U28: DSP スコープ プラグイン (DLL ビルド、自動検出と測定、L と R、パラメーター、グラフ描画、再ビルド時の自動再測定)。
 python tests/gui/check_u28.py --dir build-dev
 
-画面の操作は、プラグインの窓への PostMessage だけ (SendInput、マウス移動、前面化はしない)。
+画面の操作は、プラグインのウィンドウへの PostMessage だけ (SendInput、マウス移動、前面化はしない)。
 ボタンやスライダーの位置は、PRESTOIDE_PLUGIN_TEST=1 のときに stderr へ出る ui-layout の行から読む。
 """
 import ctypes
@@ -119,7 +119,7 @@ def lparam(x, y):
 
 
 def pixel_stats(app, plugin_hwnd, region=None):
-    """プラグインの窓を撮り、(幅, 高さ, bgra) とその窓の左上 (撮った絵の中の位置) を返す。"""
+    """プラグインのウィンドウを撮り、(幅, 高さ, bgra) とそのウィンドウの左上 (撮った絵の中の位置) を返す。"""
     main_rc, sub_rc = wintypes.RECT(), wintypes.RECT()
     user32.GetWindowRect(app.hwnd, ctypes.byref(main_rc))
     user32.GetWindowRect(plugin_hwnd, ctypes.byref(sub_rc))
@@ -224,7 +224,7 @@ def run_checks(app):
     app.shot("dsp_scope_1khz")
     tab_hwnd = rt1["tab"]["tabHwnd"]
     plug = find_plugin_window(tab_hwnd)
-    c.ok("プラグインの窓が見つかる", plug is not None, hex(tab_hwnd))
+    c.ok("プラグインのウィンドウが見つかる", plug is not None, hex(tab_hwnd))
     w, h, bgra, ox, oy, pw, ph = pixel_stats(app, plug)
     rects, scale = last_layout(rt1)
     pane0 = rects.get("pane0")
@@ -335,7 +335,7 @@ def click_rect(app, plug, r, fx=0.5, fy=0.5):
 
 
 def scroll_params(app, plug, clicks):
-    """右のパラメーターの欄をホイールで動かす (clicks が正なら下へ)。窓への PostMessage だけ。"""
+    """右のパラメーターの欄をホイールで動かす (clicks が正なら下へ)。ウィンドウへの PostMessage だけ。"""
     rects = layout_now(app)
     s0 = rects["slider0"]
     main_rc = wintypes.RECT()
@@ -381,7 +381,7 @@ def run_stimulus_modes(app, plug):
          all(k in rects for k in ("tslider0", "tslider1", "sweep0", "pane0")), sorted(rects))
     app.shot("dsp_scope_harmonic_clean")
 
-    # ドライブを上げる (右のパラメーターの欄でも、今のタブの測定がやり直される)。欄は窓が低いと収まらないので、ホイールで下へ
+    # ドライブを上げる (右のパラメーターの欄でも、今のタブの測定がやり直される)。欄はウィンドウが低いと収まらないので、ホイールで下へ
     scroll_params(app, plug, 8)
     rects = layout_now(app)
     c.ok("パラメーターの欄をスクロールすると 6 つ目のスライダーが出る", "slider5" in rects, sorted(rects))

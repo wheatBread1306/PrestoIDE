@@ -49,7 +49,7 @@ bool isInput(UINT m) {
         case WM_MOUSEMOVE:
         case WM_MOUSEWHEEL:
         case WM_VSCROLL:
-        case WM_TIMER:  // 窓の外へドラッグしている間のスクロール
+        case WM_TIMER:  // ウィンドウの外へドラッグしている間のスクロール
             return true;
         default: return false;
     }
@@ -65,7 +65,7 @@ class AsmPaneImpl : public AsmPane {
 public:
     explicit AsmPaneImpl(HWND parent) : AsmPane(parent) {
         sci_ = editor::createSci(hwnd());
-        if (!sci_) throw std::runtime_error(core::tr("Scintilla の窓を作れません"));
+        if (!sci_) throw std::runtime_error(core::tr("Scintilla のウィンドウを作れません"));
         editor::applyLanguage(sci_, editor::Language::Asm);
         sci(sci_, SCI_STYLESETFORE, kHeading, theme::function.ref());
         sci(sci_, SCI_STYLESETBOLD, kHeading, 1);

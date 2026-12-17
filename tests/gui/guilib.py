@@ -95,7 +95,7 @@ def capture(hwnd):
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     w, h = r.right - r.left, r.bottom - r.top
     if w <= 0 or h <= 0:
-        raise RuntimeError("窓の大きさが 0")
+        raise RuntimeError("ウィンドウの大きさが 0")
     dc = user32.GetWindowDC(hwnd)
     mem = gdi32.CreateCompatibleDC(dc)
     bmp = gdi32.CreateCompatibleBitmap(dc, w, h)
@@ -124,8 +124,8 @@ def save_png(path, w, h, bgra):
 
 
 
-# ---- テストの窓を内蔵ディスプレイに出す ----
-# 窓は起動時のマウスカーソルのあるディスプレイに出るので、ユーザーが外部ディスプレイで作業していると
+# ---- テストのウィンドウを内蔵ディスプレイに出す ----
+# ウィンドウは起動時のマウスカーソルのあるディスプレイに出るので、ユーザーが外部ディスプレイで作業していると
 # そちらに出て邪魔になる。state.json の "window" に内蔵ディスプレイの位置を書いておき、そこに出す
 
 class _LUID(ctypes.Structure):
@@ -277,10 +277,10 @@ class App:
                 if cls == WINDOW_CLASS:
                     return hwnd
             time.sleep(0.01)
-        raise RuntimeError("メインの窓が出ない")
+        raise RuntimeError("メインのウィンドウが出ない")
 
     def windows(self):
-        """このプロセスの、見えているトップレベルの窓 (hwnd, クラス名)。"""
+        """このプロセスの、見えているトップレベルのウィンドウ (hwnd, クラス名)。"""
         found = []
 
         def each(hwnd, _):
@@ -313,12 +313,12 @@ class App:
         return self.ask("state")
 
     def command(self, command_id):
-        """コマンドの実行を予約する (確認の窓が出ても待たされない)。無いか無効ならエラー。"""
+        """コマンドの実行を予約する (確認のウィンドウが出ても待たされない)。無いか無効ならエラー。"""
         self.ask("command", id=command_id)
         self._settle()
 
     def key(self, chord):
-        """ "Ctrl+F9" など。アプリの中で修飾キーの状態を作り、本物と同じ経路 (割り当て → 窓) を通す。"""
+        """ "Ctrl+F9" など。アプリの中で修飾キーの状態を作り、本物と同じ経路 (割り当て → ウィンドウ) を通す。"""
         self.ask("key", chord=chord)
         self._settle()
 
@@ -331,7 +331,7 @@ class App:
             time.sleep(0.005)
 
     def type(self, text):
-        """フォーカスのある窓へ WM_CHAR。"""
+        """フォーカスのあるウィンドウへ WM_CHAR。"""
         self.ask("type", text=text)
 
     def open(self, path, line=-1, col=0):

@@ -1,4 +1,4 @@
-// 補完の一覧の窓。フォーカスは編集のまま。中身の決め方は completion_session
+// 補完の一覧のウィンドウ。フォーカスは編集のまま。中身の決め方は completion_session
 #pragma once
 #include <functional>
 #include <string>

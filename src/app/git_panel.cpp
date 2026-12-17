@@ -275,7 +275,7 @@ void GitPanel::focusMessage() {
     else focus();
 }
 
-// ---- 窓 ----
+// ---- ウィンドウ ----
 
 bool GitPanel::message(UINT m, WPARAM w, LPARAM l, LRESULT&) {
     if (m == WM_SHOWWINDOW && w && l == 0) {

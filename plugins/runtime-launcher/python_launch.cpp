@@ -32,7 +32,7 @@ bool isFile(const fs::path& p) {
     return fs::is_regular_file(p, ec);
 }
 
-// 子を隠した窓で起動して、標準出力を最後まで読む。10 秒で打ち切る。失敗か終了コードが 0 でなければ nullopt
+// 子を隠したウィンドウで起動して、標準出力を最後まで読む。10 秒で打ち切る。失敗か終了コードが 0 でなければ nullopt
 std::optional<std::string> capture(const std::wstring& exe, const std::wstring& args, const std::wstring& cwd) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;

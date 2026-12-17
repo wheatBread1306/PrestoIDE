@@ -1,4 +1,4 @@
-// 補完などの、窓のない部分 (code_logic.cpp、tests/ui_code_test.cpp)
+// 補完などの、ウィンドウのない部分 (code_logic.cpp、tests/ui_code_test.cpp)
 #pragma once
 #include <filesystem>
 #include <optional>

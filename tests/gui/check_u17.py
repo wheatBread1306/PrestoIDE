@@ -1,7 +1,7 @@
 """U17: ターミナルのパスを Ctrl+クリックで開く (行番号つき、行番号なし、全角の括弧の中、日本語のファイル名)。
 python tests/gui/check_u17.py --dir build-dev
 
-画面の桁と行の大きさは、pwsh に列数と行数を出させて窓の大きさから求める。操作は自分の窓への PostMessage だけ。
+画面の桁と行の大きさは、pwsh に列数と行数を出させてウィンドウの大きさから求める。操作は自分のウィンドウへの PostMessage だけ。
 """
 import ctypes
 import re

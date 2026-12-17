@@ -1,5 +1,5 @@
 // PrestoIDE DSP スコープ プラグイン (Direct2D / DirectWrite / Win32)
-// 画面は view.h、測定は worker.h と analysis/、状態は app_state.h。ここは窓とイベントのつなぎ。
+// 画面は view.h、測定は worker.h と analysis/、状態は app_state.h。ここはウィンドウとイベントのつなぎ。
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -483,7 +483,7 @@ void openEditor(AppState& st) {
         return;
     }
     std::string err;
-    // テストでは、窓を前面に出さず、いちばん後ろに置く
+    // テストでは、ウィンドウを前面に出さず、いちばん後ろに置く
     if (!g_editor.open(
             st.hwnd, st.selectedPath, st.selectedClass < 0 ? 0 : st.selectedClass,
             [&st](const std::string& id, double v) { onEditorEdit(st, id, v); }, st.testMode, err)) {
@@ -747,7 +747,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MOUSEMOVE: {
             st->mouseX = GET_X_LPARAM(lp);
             st->mouseY = GET_Y_LPARAM(lp);
-            if (!st->mouseTracking && !st->testMode) {  // 画面テストでは本物のカーソルが窓の外にあり、すぐ WM_MOUSELEAVE が来るため
+            if (!st->mouseTracking && !st->testMode) {  // 画面テストでは本物のカーソルがウィンドウの外にあり、すぐ WM_MOUSELEAVE が来るため
                 TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
                 TrackMouseEvent(&tme);
                 st->mouseTracking = true;
@@ -795,7 +795,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // IDE 本体と同じ、モニターごとの DPI に合わせる (描画は GetDpiForWindow の拡大率をかける)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    // 前の起動が残した作業フォルダーを裏で片付ける (大きいことがあるので、窓の作成を待たせない)
+    // 前の起動が残した作業フォルダーを裏で片付ける (大きいことがあるので、ウィンドウの作成を待たせない)
     std::thread([] { dsp_scope::detail::cleanupOrphanWorkDirs(); }).detach();
 
     WNDCLASSEXW wc{};

@@ -147,7 +147,7 @@ def run_flow():
 
     console_app, launched_target = attach_launched(data_dir, work, timeout=20)
     managed_apps.append(console_app)
-    welcome_app.proc.wait(10)  # ようこそ画面の窓は閉じている
+    welcome_app.proc.wait(10)  # ようこそ画面のウィンドウは閉じている
 
     console_dir = projects_dir / "hello_console"
     c.ok("コンソール アプリのファイルと .git ができる",
@@ -165,7 +165,7 @@ def run_flow():
     console_app.wait("コンソール終了", lambda s: not s["build"]["run"]["running"] and "終了コード 0" in s["build"]["run"]["text"], 15)
     c.ok("コンソール アプリのビルドと実行が通る", "Hello, hello_console!" in run_text, run_text[-160:])
 
-    # 3) フォルダーを開いた窓から Win32 GUI アプリを作成 (新しい窓で開く)
+    # 3) フォルダーを開いたウィンドウから Win32 GUI アプリを作成 (新しいウィンドウで開く)
     marker.unlink(missing_ok=True)
     console_app.ask("nextFolderDialog", path=str(projects_dir))
     console_app.command("project.new")
@@ -181,7 +181,7 @@ def run_flow():
     win32_app, win32_target = attach_launched(data_dir, work, timeout=20)
     managed_apps.append(win32_app)
     win32_dir = projects_dir / "hello_win32"
-    c.ok("Win32 GUI アプリのファイルと .git ができ、新しい窓で開く",
+    c.ok("Win32 GUI アプリのファイルと .git ができ、新しいウィンドウで開く",
          (win32_dir / "CMakeLists.txt").exists() and (win32_dir / "src/main.cpp").exists()
          and (win32_dir / ".git").exists() and same(win32_target, win32_dir) and console_app.proc.poll() is None)
 

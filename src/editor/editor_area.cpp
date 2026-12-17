@@ -56,7 +56,7 @@ EditorAreaImpl::EditorAreaImpl(HWND parent, core::Post post) : EditorAreaEx(pare
     };
 
     hidden_ = createSci(hwnd());
-    if (!hidden_) throw std::runtime_error(core::tr("Scintilla の窓を作れません"));
+    if (!hidden_) throw std::runtime_error(core::tr("Scintilla のウィンドウを作れません"));
     ShowWindow(hidden_, SW_HIDE);
     sci(hidden_, SCI_SETMODEVENTMASK, SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT);
     sci(hidden_, SCI_SETPASTECONVERTENDINGS, 1);
@@ -89,7 +89,7 @@ EditorAreaImpl::~EditorAreaImpl() {
     }
 }
 
-// ---- 文書の窓と通知 ----
+// ---- 文書のウィンドウと通知 ----
 
 HWND EditorAreaImpl::viewFor(DocumentImpl* d) {
     if (currentGroup_ && currentGroup_->attachedDoc() == d) return currentGroup_->sciHwnd();
@@ -176,7 +176,7 @@ void EditorAreaImpl::onSciNotify(EditorGroup* g, const SCNotification& n) {
     DocumentImpl* d = g->attachedDoc();
     switch (n.nmhdr.code) {
         case SCN_MODIFIED:
-            // 同じ文書を複数グループで映していても、1 回の編集につき代表の窓から 1 回だけ通知する
+            // 同じ文書を複数グループで映していても、1 回の編集につき代表のウィンドウから 1 回だけ通知する
             if (g->sciHwnd() == ownerOf(d)) {
                 const bool insert = (n.modificationType & SC_MOD_INSERTTEXT) != 0;
                 shiftDetachedTabs(d, n.position, n.length, insert);

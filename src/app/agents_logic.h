@@ -1,4 +1,4 @@
-// エージェント作業場 (feature_agents.cpp) のうち、窓に依存しない純粋な処理と git 操作
+// エージェントワークスペース (feature_agents.cpp) のうち、ウィンドウに依存しない純粋な処理と git 操作
 #pragma once
 #include <windows.h>
 

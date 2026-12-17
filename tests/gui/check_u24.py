@@ -54,7 +54,7 @@ exe, work = setup("u24")
 c = Checker()
 proj = make_project(work / "proj")
 claude_dir = work / "claude-config"
-# プロジェクトの外は、リポジトリの外 (%TEMP%) に作る。ブリッジは親をさかのぼって窓を探すので、
+# プロジェクトの外は、リポジトリの外 (%TEMP%) に作る。ブリッジは親をさかのぼってウィンドウを探すので、
 # work の下だと、このリポジトリを開いている PrestoIDE につながってしまう
 outside_dir = Path(tempfile.mkdtemp(prefix="presto-u24-outside-"))
 

@@ -219,7 +219,7 @@ private:
         });
     }
 
-    // 窓は初めて使うときに作る。それまではタブも出ない
+    // ウィンドウは初めて使うときに作る。それまではタブも出ない
     void ensurePanel() {
         if (panel_) return;
         panel_ = std::make_unique<DebugPanel>(shell_.panelParent());

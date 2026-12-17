@@ -180,7 +180,7 @@ def check_tab_drag(app):
     ty = sy
     drag_start(app, hwnd, sx, sy, tx, ty)
     s = app.wait("タブ列ドラッグ開始", lambda st: st["tabDrag"] and st["tabDrag"]["target"] and st["tabDrag"]["target"]["side"] == "tabbar" and st, 5)
-    c.ok("タブ列の落とし先と案内窓が出る",
+    c.ok("タブ列の落とし先と案内ウィンドウが出る",
          s["tabDrag"]["target"]["side"] == "tabbar" and s["tabDrag"]["overlayVisible"], s["tabDrag"])
     drag_drop(app, hwnd, tx, ty)
     s = app.wait("タブ並べ替え完了", lambda st: st["tabDrag"] is None and st, 5)
@@ -196,7 +196,7 @@ def check_tab_drag(app):
     rx, ry = gw - 30, gh // 2
     drag_start(app, hwnd, sx, sy, rx, ry)
     s = app.wait("右端ドラッグ案内", lambda st: st["tabDrag"] and st["tabDrag"]["target"] and st["tabDrag"]["target"]["side"] == "right" and st, 5)
-    c.ok("右端の案内と重ね窓が出る",
+    c.ok("右端の案内と重ねウィンドウが出る",
          s["tabDrag"]["target"]["side"] == "right" and s["tabDrag"]["overlayVisible"], s["tabDrag"])
     app.shot("u13_drag_right")
     drag_drop(app, hwnd, rx, ry)
@@ -216,7 +216,7 @@ def check_tab_drag(app):
     cy = (lgy + lgh // 2) - rgy
     drag_start(app, rhwnd, sx, sy, cx, cy)
     s = app.wait("中央ドラッグ案内", lambda st: st["tabDrag"] and st["tabDrag"]["target"] and st["tabDrag"]["target"]["side"] == "center" and st, 5)
-    c.ok("中央の案内と重ね窓が出る",
+    c.ok("中央の案内と重ねウィンドウが出る",
          s["tabDrag"]["target"]["side"] == "center" and s["tabDrag"]["overlayVisible"], s["tabDrag"])
     drag_drop(app, rhwnd, cx, cy)
     s = app.wait("中央ドロップで元グループ消滅", lambda st: st["tabDrag"] is None and len(st["groups"]) == 1 and st, 5)

@@ -1,4 +1,4 @@
-// U4: ソースとアセンブリの対応 (窓なし)
+// U4: ソースとアセンブリの対応 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/asm_map.cpp")

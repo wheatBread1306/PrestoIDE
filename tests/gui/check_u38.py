@@ -38,7 +38,7 @@ def asked(app):
 # 信頼しない: 何も動かさず、保存もしない
 with App(exe, data, proj, shots=work, trust=False) as app:
     s = asked(app)
-    c.ok("確認の窓のボタン", s["dialog"]["buttons"] == ["信頼しない", "信頼して開く"], s["dialog"])
+    c.ok("確認のウィンドウのボタン", s["dialog"]["buttons"] == ["信頼しない", "信頼して開く"], s["dialog"])
     app.ask("dialog", button=0)
     app.wait("確認が閉じる", lambda st: not st["dialog"], 10)
     time.sleep(4)  # git の最初の更新 (1 秒後) と構成が始まるはずの時間
@@ -78,8 +78,8 @@ with App(exe, data, proj, shots=work, trust=False) as app:
             end = time.time() + 60
             while time.time() < end and not built():
                 time.sleep(0.2)
-            c.ok("開き直した窓は聞かずに構成する", built() and len(trusted()) == 1, trusted())
+            c.ok("開き直したウィンドウは聞かずに構成する", built() and len(trusted()) == 1, trusted())
         finally:
-            os.kill(pid, signal.SIGTERM)  # このテストが開かせた窓だけを閉じる
+            os.kill(pid, signal.SIGTERM)  # このテストが開かせたウィンドウだけを閉じる
 
 c.finish()

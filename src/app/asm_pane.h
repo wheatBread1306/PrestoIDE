@@ -19,7 +19,7 @@ struct AsmRow {
     uint64_t address = 0;  // 0 でなければ余白に出す
 };
 
-// ---- 窓のない部分 (asm_map.cpp、tests/ui_asm_test.cpp)。行番号はソースが 1 始まり、rows の添字は 0 始まり ----
+// ---- ウィンドウのない部分 (asm_map.cpp、tests/ui_asm_test.cpp)。行番号はソースが 1 始まり、rows の添字は 0 始まり ----
 std::vector<int> rowsForLine(const std::vector<AsmRow>& rows, int sourceLine);
 // rowsForLine のうち topRow に一番近いもの (同じ距離なら上)。その行に命令がなければ、命令のある次の行、無ければ前の行で探す。
 // 1 つも無ければ -1

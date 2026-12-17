@@ -56,7 +56,7 @@ int WINAPI wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
         code = window.run();
     } catch (const std::exception& e) {
         if (instance) CloseHandle(instance);
-        // 暗い窓を作れる状態とは限らないので、ここだけは標準の窓で知らせる
+        // 暗いウィンドウを作れる状態とは限らないので、ここだけは標準のウィンドウで知らせる
         MessageBoxW(nullptr, core::toWide(core::trf("起動できません: {}", e.what())).c_str(), L"PrestoIDE", MB_ICONERROR);
     }
     if (SUCCEEDED(com)) CoUninitialize();

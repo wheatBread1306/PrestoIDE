@@ -1,4 +1,4 @@
-// U7: Git 履歴グラフの列・線・色計算 (窓なし)
+// U7: Git 履歴グラフの列・線・色計算 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 

@@ -1,4 +1,4 @@
-// ツリーのドラッグ＆ドロップ判定とフォルダー移動時のパス付け替え (窓なし)
+// ツリーのドラッグ＆ドロップ判定とフォルダー移動時のパス付け替え (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 

@@ -550,7 +550,7 @@ void popupMenu(HWND owner, POINT screen, const std::vector<MenuItem>& items) {
 
 namespace {
 
-// 自分の通知の中で閉じた窓は、処理を抜けてから破棄する
+// 自分の通知の中で閉じたウィンドウは、処理を抜けてから破棄する
 void destroyLater(std::unique_ptr<Widget> w) {
     static std::vector<std::unique_ptr<Widget>> waiting;
     waiting.push_back(std::move(w));
@@ -633,7 +633,7 @@ private:
 
 std::unique_ptr<PickWindow> openedPick;
 
-// 開いている窓を外す。この後 activePick は空
+// 開いているウィンドウを外す。この後 activePick は空
 void dismissPick() {
     auto w = std::move(openedPick);
     if (!w) return;
@@ -647,7 +647,7 @@ LRESULT CALLBACK PickWindow::watchFocus(HWND h, UINT m, WPARAM w, LPARAM l, UINT
     const LRESULT r = DefSubclassProc(h, m, w, l);
     if (m == WM_KILLFOCUS && openedPick && openedPick->input_.input() == h) {
         try {
-            destroyLater(std::move(openedPick));  // フォーカスが移っている途中なので、窓は後で片付ける
+            destroyLater(std::move(openedPick));  // フォーカスが移っている途中なので、ウィンドウは後で片付ける
         } catch (...) {
             logUiException("ui::pick");
         }

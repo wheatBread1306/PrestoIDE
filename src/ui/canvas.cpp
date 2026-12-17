@@ -343,7 +343,7 @@ void TargetCanvas::icon(Icon i, const Rect& r, Color c, float size) {
         return;
     }
     if (i == Icon::Agents) {
-        // エージェント作業場 (並列ワークツリー / ロボット顔風の自前アイコン)
+        // エージェントワークスペース (並列ワークツリー / ロボット顔風の自前アイコン)
         const float cx = r.x + r.w * 0.5f;
         const float cy = r.y + r.h * 0.5f;
         const float headW = std::round(size * 0.84f);

@@ -1,4 +1,4 @@
-"""U1: 窓の骨組み、タブ、編集、保存、検索、前回の復元。  python tests/gui/check_u1.py --dir build-u1"""
+"""U1: ウィンドウの骨組み、タブ、編集、保存、検索、前回の復元。  python tests/gui/check_u1.py --dir build-u1"""
 import ctypes
 import time
 from pathlib import Path

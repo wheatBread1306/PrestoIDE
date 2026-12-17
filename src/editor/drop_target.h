@@ -1,4 +1,4 @@
-// タブのドラッグ時の落とし先判定 (窓に依存しない純粋な計算)
+// タブのドラッグ時の落とし先判定 (ウィンドウに依存しない純粋な計算)
 #pragma once
 #include <utility>
 #include <vector>
@@ -30,7 +30,7 @@ struct DropResult {
     DropZone zone = DropZone::None;
     int groupId = 0;
     int insertIndex = 0;    // TabBar / Center のときの挿入位置
-    SplitRect previewRect;  // 案内の重ね窓の矩形 (EditorArea 座標 DIP)
+    SplitRect previewRect;  // 案内の重ねウィンドウの矩形 (EditorArea 座標 DIP)
 
     bool valid() const { return zone != DropZone::None; }
     bool operator==(const DropResult&) const = default;

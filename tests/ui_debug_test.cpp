@@ -1,4 +1,4 @@
-// U5: ブレークポイントの記録 (窓なし)
+// U5: ブレークポイントの記録 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/debug_model.cpp")

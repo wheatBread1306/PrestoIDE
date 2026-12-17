@@ -1,4 +1,4 @@
-"""U25: プラグイン (起動時の遅延読み込み、メニュー登録、起動と窓埋め込み、getCurrentSelection、終了と再起動、壊れた定義、ハング検知)。
+"""U25: プラグイン (起動時の遅延読み込み、メニュー登録、起動とウィンドウ埋め込み、getCurrentSelection、終了と再起動、壊れた定義、ハング検知)。
 python tests/gui/check_u25.py --dir build-dev
 """
 import ctypes
@@ -124,10 +124,10 @@ def run_checks(app):
     c.ok("≡ メニューの「プラグイン」分類に plugin.hello.show がある",
          pg is not None and "plugin.hello.show" in child_ids, child_ids)
 
-    # 3. plugin.hello.show で起動し、タブが出て窓が埋め込まれること
+    # 3. plugin.hello.show で起動し、タブが出てウィンドウが埋め込まれること
     app.ask("command", id="plugin.hello.show")
     st1 = app.wait(
-        "プラグインが起動して窓が埋め込まれる",
+        "プラグインが起動してウィンドウが埋め込まれる",
         lambda st: (rt := find_runtime(st, "hello"))
         and rt.get("running")
         and rt.get("pid", 0) > 0
@@ -141,18 +141,18 @@ def run_checks(app):
     emb_hwnd = rt1["tab"]["embeddedHwnd"]
     tab_hwnd = rt1["tab"]["tabHwnd"]
 
-    # 埋め込み窓の描画が反映されるのを少し待つ
+    # 埋め込みウィンドウの描画が反映されるのを少し待つ
     time.sleep(0.3)
     app.shot("plugin_hello")
 
     is_child = bool(user32.IsChild(app.hwnd, emb_hwnd))
     style = user32.GetWindowLongPtrW(emb_hwnd, GWL_STYLE)
-    c.ok("プラグインの窓が PrestoIDE の子窓になっている",
+    c.ok("プラグインのウィンドウが PrestoIDE の子ウィンドウになっている",
          is_child and bool(style & WS_CHILD),
          {"is_child": is_child, "style": hex(style)})
 
     varied, detail = rect_has_varied_pixels(app.hwnd, tab_hwnd)
-    c.ok("プラグインの窓に描画がある (真っ白・真っ黒でない)", varied, detail)
+    c.ok("プラグインのウィンドウに描画がある (真っ白・真っ黒でない)", varied, detail)
 
     # 4. ファイルを開いて選択範囲を変え、plugin.hello.refresh で getCurrentSelection が届くこと
     main_cpp = proj / "src" / "main.cpp"

@@ -1,4 +1,4 @@
-// U0: 共通部品。隠さない窓を前面化せずに出し、自分の窓へのメッセージだけで操作する (マウスやキーボードは動かさない)。
+// U0: 共通部品。隠さないウィンドウを前面化せずに出し、自分のウィンドウへのメッセージだけで操作する (マウスやキーボードは動かさない)。
 // 環境変数 UI_SHOTS にフォルダを入れると、PrintWindow の画像 (BMP) をそこへ出す
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
@@ -91,7 +91,7 @@ void shot(HWND h, const std::string& name) {
     f.write(reinterpret_cast<const char*>(p.data.data()), static_cast<std::streamsize>(p.data.size() * 4));
 }
 
-// 部品を載せる、ふつうのトップレベルの窓
+// 部品を載せる、ふつうのトップレベルのウィンドウ
 struct Host {
     HWND hwnd;
     explicit Host(int w = 700, int h = 420) {

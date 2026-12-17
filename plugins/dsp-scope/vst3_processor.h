@@ -1,4 +1,4 @@
-// VST3 のホスト: Processor の実装 (Vst3Processor) と、プラグインの画面を開く窓 (Vst3Editor)
+// VST3 のホスト: Processor の実装 (Vst3Processor) と、プラグインの画面を開くウィンドウ (Vst3Editor)
 //
 // - 読み込みは DllProcessor と同じく、一時フォルダーへ写してから行う (ビルドの書き込みを妨げないため)
 // - プラグインの呼び出しはすべて SEH で守る。落ちても dsp_scope.exe は落ちず、エラーとして画面に出す
@@ -790,11 +790,11 @@ private:
 };
 
 // ---- プラグインの画面 ----
-// DSP スコープの窓が持ち主の、別の最上位窓にプラグインの IPlugView を載せる。UI スレッドだけで使う
+// DSP スコープのウィンドウが持ち主の、別の最上位ウィンドウにプラグインの IPlugView を載せる。UI スレッドだけで使う
 class Vst3Editor final : public S::IPlugFrame {
 public:
     using EditFn = std::function<void(const std::string& id, double value)>;
-    // 窓の × が押されたとき、持ち主の窓へ post する (UI スレッドで close() を呼んでもらう)
+    // ウィンドウの × が押されたとき、持ち主のウィンドウへ post する (UI スレッドで close() を呼んでもらう)
     static constexpr UINT kMsgClosed = WM_APP + 77;
 
     Vst3Editor() = default;
@@ -806,7 +806,7 @@ public:
     HWND hwnd() const { return hwnd_; }
     const fs::path& path() const { return path_; }
 
-    // background が true なら、窓を前面に出さず最背面に置く (画面テスト用)
+    // background が true なら、ウィンドウを前面に出さず最背面に置く (画面テスト用)
     bool open(HWND owner, const fs::path& path, int classIndex, EditFn onEdit, bool background, std::string& err) {
         close();
         owner_ = owner;
@@ -916,7 +916,7 @@ private:
                 }
                 return 0;
             case WM_CLOSE:
-                // 窓の × で閉じる。プラグインの後始末は、窓の持ち主 (main) が kMsgClosed を受けて close() で行う
+                // ウィンドウの × で閉じる。プラグインの後始末は、ウィンドウの持ち主 (main) が kMsgClosed を受けて close() で行う
                 ShowWindow(hwnd, SW_HIDE);
                 if (self && self->owner_) PostMessageW(self->owner_, kMsgClosed, 0, 0);
                 return 0;
@@ -961,15 +961,15 @@ private:
         hwnd_ = CreateWindowExW(0, kClass, L"プラグインの画面", style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, owner,
                                 nullptr, GetModuleHandleW(nullptr), this);
         if (!hwnd_) {
-            err = "プラグインの画面の窓を作れませんでした";
+            err = "プラグインの画面のウィンドウを作れませんでした";
             return false;
         }
         if (view_->attached(hwnd_, S::kPlatformTypeHWND) != S::kResultOk) {
-            err = "プラグインの画面を窓に取り付けられませんでした";
+            err = "プラグインの画面をウィンドウに取り付けられませんでした";
             return false;
         }
         {
-            // 窓の題: プラグインの名前
+            // ウィンドウの題: プラグインの名前
             const std::string n = proc_.name();
             const int len = MultiByteToWideChar(CP_UTF8, 0, n.c_str(), -1, nullptr, 0);
             if (len > 1) {

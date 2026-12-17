@@ -42,7 +42,7 @@ void drawSplitIcon(ui::Canvas& c, const ui::Rect& r, ui::Color color) {
 
 EditorGroup::EditorGroup(HWND parent, int id, Host host) : Widget(parent), id_(id), host_(std::move(host)) {
     sci_ = createSci(hwnd());
-    if (!sci_) throw std::runtime_error(core::tr("Scintilla の窓を作れません"));
+    if (!sci_) throw std::runtime_error(core::tr("Scintilla のウィンドウを作れません"));
     sci(sci_, SCI_SETVSCROLLBAR, 0);
     ShowWindow(sci_, SW_HIDE);
     SetWindowSubclass(sci_, sciProc, 2, reinterpret_cast<DWORD_PTR>(this));
@@ -799,7 +799,7 @@ void EditorGroup::mouse(const ui::MouseEvent& e) {
     // タブのドラッグ中の処理
     if (dragCand_.active) {
         if (e.kind == Kind::Move) {
-            if (e.button != Button::Left) return;  // 窓の出し入れで Windows が作る移動は、ボタンの状態も位置もドラッグと関係がない
+            if (e.button != Button::Left) return;  // ウィンドウの出し入れで Windows が作る移動は、ボタンの状態も位置もドラッグと関係がない
             if (!dragCand_.started) {
                 const float tx = std::max(static_cast<float>(GetSystemMetrics(SM_CXDRAG)) * 2.0f / scale(), 8.0f);
                 const float ty = std::max(static_cast<float>(GetSystemMetrics(SM_CYDRAG)) * 2.0f / scale(), 8.0f);

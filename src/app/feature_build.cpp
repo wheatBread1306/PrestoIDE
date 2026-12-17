@@ -58,7 +58,7 @@ std::string exitText(int code) {
 }
 
 // コンソールは既定で CP932 なので、UTF-8 で書く今どきのプログラムの日本語が化ける。cmd を挟んで 65001 にしてから動かす。
-// 終了コードはそのまま返り、窓を出すプログラムも終わるまで待つ。コマンド行は環境変数で渡す (% や & を含むパスのため)。
+// 終了コードはそのまま返り、ウィンドウを出すプログラムも終わるまで待つ。コマンド行は環境変数で渡す (% や & を含むパスのため)。
 // 見出しも中で書く。ConPTY は始まるときに画面を消すので、先に書くと見えなくなる。だめなら nullopt
 std::optional<project::LaunchSpec> withUtf8Console(const project::LaunchSpec& spec, const std::string& heading) {
     std::error_code ec;
@@ -212,7 +212,7 @@ private:
         shell_.addPanel(runPanel());
     }
 
-    // 窓は初めて見せるときに作る。それまでは題だけ
+    // ウィンドウは初めて見せるときに作る。それまでは題だけ
     Panel runPanel() {
         Panel p;
         p.id = "run";

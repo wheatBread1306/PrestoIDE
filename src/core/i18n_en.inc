@@ -422,7 +422,7 @@
 {"CMakeLists.txt ができました。CMake のプロジェクトとして開き直せます", "CMakeLists.txt was created. You can reopen this folder as a CMake project"},
 {"開き直す", "Reopen"},
 {"新しいウィンドウを開けません。もう一度試してください", "Cannot open a new window. Please try again"},
-{"窓を作れません", "Cannot create window"},
+{"ウィンドウを作れません", "Cannot create window"},
 
 // ---- app (デバッグ) ----
 {"デバッグの開始", "Start Debugging"},
@@ -552,7 +552,7 @@
 {"ターミナル", "Terminal"},
 {"新しいターミナル", "New Terminal"},
 {"ターミナルの強制終了", "Kill Terminal"},
-{"ターミナルの画面を作れません。ほかの窓を閉じてから、もう一度試してください", "Cannot create terminal view. Close other windows and try again"},
+{"ターミナルの画面を作れません。ほかのウィンドウを閉じてから、もう一度試してください", "Cannot create terminal view. Close other windows and try again"},
 {"シェルを始められません: {}", "Cannot start shell: {}"},
 {"PowerShell が入っているか確かめてください。", "Make sure PowerShell is installed."},
 {"シェルは終了コード {} で終了しました", "Shell exited with code {}"},
@@ -724,7 +724,7 @@
 {"テンプレートを配置できません: {}", "Cannot place template: {}"},
 
 // ---- app (アセンブリ・Markdown・ブラウザー・WebView) ----
-{"Scintilla の窓を作れません", "Cannot create Scintilla window"},
+{"Scintilla のウィンドウを作れません", "Cannot create Scintilla window"},
 {"ソースのこの行へ", "Go to Source Line"},
 {"プロジェクトを構成できていません。「ビルド」のパネルに理由があります", "Project is not configured. Check the Build panel for details"},
 {"構成を待っています…", "Waiting for configure…"},
@@ -976,7 +976,7 @@
 {"プラグイン '{}' の拡張子 '{}' は競合のため無効になりました", "Extension '{}' from plugin '{}' was disabled due to conflict"},
 {"重複する拡張子をどちらかの plugin.json から外してください", "Remove the duplicate extension from one of the plugin.json files"},
 
-// ---- app (エージェント作業場) ----
+// ---- app (エージェントワークスペース) ----
 {"動作中", "Running"},
 {"入力待ち", "Waiting for input"},
 {"エージェント", "Agents"},

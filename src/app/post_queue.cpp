@@ -72,7 +72,7 @@ void PostQueue::drain() {
             if (s->tasks.empty()) return;
             t = std::move(s->tasks.front());
             s->tasks.pop_front();
-            // この仕事が確認の窓などで中のループを回しても、続きが届くようにしておく
+            // この仕事が確認のウィンドウなどで中のループを回しても、続きが届くようにしておく
             if (!s->tasks.empty()) s->request();
         }
         try {
@@ -87,7 +87,7 @@ void PostQueue::drain() {
     }
 }
 
-// ここに来るのは、外側のループではなく、確認の窓や窓のドラッグなどの中のループが配ったとき
+// ここに来るのは、外側のループではなく、確認のウィンドウやウィンドウのドラッグなどの中のループが配ったとき
 LRESULT CALLBACK PostQueue::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* self = reinterpret_cast<PostQueue*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (self && m == kDrain) {

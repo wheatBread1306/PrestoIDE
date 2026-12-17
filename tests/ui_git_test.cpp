@@ -1,4 +1,4 @@
-// U7: git status の解析 (窓なし)
+// U7: git status の解析 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/git_core.cpp")

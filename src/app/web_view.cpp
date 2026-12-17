@@ -697,7 +697,7 @@ struct WebView::Impl {
             Callback<ICoreWebView2NewWindowRequestedEventHandler>(
                 [this, weak](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
                     if (weak.expired() || !args) return S_OK;
-                    args->put_Handled(TRUE);  // 新しい窓は開かない
+                    args->put_Handled(TRUE);  // 新しいウィンドウは開かない
                     LPWSTR raw = nullptr;
                     if (SUCCEEDED(args->get_Uri(&raw))) {
                         const std::string target = takeCoString(raw);

@@ -1,4 +1,4 @@
-// AI 連携 (feature_ai.cpp) のうち、窓に依存しない純粋な処理 (tests/ui_ai_test.cpp で単体テストする)
+// AI 連携 (feature_ai.cpp) のうち、ウィンドウに依存しない純粋な処理 (tests/ui_ai_test.cpp で単体テストする)
 #pragma once
 #include <filesystem>
 #include <optional>

@@ -1,4 +1,4 @@
-// DSP スコープの描画の土台 (Direct2D / DirectWrite)。窓へ直接描かず、メモリ上のバッファへ描いてから転送する。
+// DSP スコープの描画の土台 (Direct2D / DirectWrite)。ウィンドウへ直接描かず、メモリ上のバッファへ描いてから転送する。
 #pragma once
 
 #ifndef WIN32_LEAN_AND_MEAN

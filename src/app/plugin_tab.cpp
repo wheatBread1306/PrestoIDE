@@ -221,7 +221,7 @@ void PluginTab::startProbe() {
                     if (hostHwnd_ && IsWindow(hostHwnd_)) ShowWindow(hostHwnd_, SW_HIDE);
                     state_ = State::Unresponsive;
                     waiting_ = false;
-                    // 相手窓の切り離しは裏スレッドで試みる
+                    // 相手ウィンドウの切り離しは裏スレッドで試みる
                     std::thread([target] {
                         if (IsWindow(target)) {
                             ShowWindowAsync(target, SW_HIDE);

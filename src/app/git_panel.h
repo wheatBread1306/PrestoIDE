@@ -79,7 +79,7 @@ private:
     bool canPush() const;
     std::string pushLabel() const;
 
-    std::unique_ptr<ui::ListView> list_;          // 窓の中身は、初めて見せるときに作る
+    std::unique_ptr<ui::ListView> list_;          // ウィンドウの中身は、初めて見せるときに作る
     std::unique_ptr<ui::ListView> unpushedList_;  // push していないコミットの一覧
     std::unique_ptr<ui::TextBox> input_;
     Mode mode_ = Mode::Loading;

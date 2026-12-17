@@ -1,4 +1,4 @@
-// 全文検索の窓のない部分 (search_core.cpp、tests/ui_search_test.cpp)
+// 全文検索のウィンドウのない部分 (search_core.cpp、tests/ui_search_test.cpp)
 #pragma once
 #include <filesystem>
 #include <functional>

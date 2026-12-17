@@ -564,7 +564,7 @@ private:
         lastPaint_ = Clock::now();
         const Frame f = frame();
         if (f.client.cx <= 0 || f.client.cy <= 0 || !factory()) return;
-        // 窓へ直接描かない理由は core/back_buffer.h。写すのは描き直す範囲だけなので、その外の絵は変わらない
+        // ウィンドウへ直接描かない理由は core/back_buffer.h。写すのは描き直す範囲だけなので、その外の絵は変わらない
         if (!target_) {
             const auto props = targetProperties();
             if (FAILED(factory_->CreateDCRenderTarget(&props, &target_))) return;

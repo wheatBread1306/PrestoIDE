@@ -43,7 +43,7 @@ void PanelHost::add(Panel p) {
         if (rc.right > 0 && h > 0) SetWindowPos(child, nullptr, 0, top, rc.right, h, SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(child, id == current_ ? SW_SHOWNA : SW_HIDE);
     }
-    if (Entry* e = find(id)) {  // 題だけ先に登録し、窓ができてから登録し直してもよい
+    if (Entry* e = find(id)) {  // 題だけ先に登録し、ウィンドウができてから登録し直してもよい
         e->panel = std::move(p);
     } else {
         Entry made;

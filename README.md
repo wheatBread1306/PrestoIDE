@@ -45,7 +45,7 @@ PrestoIDE.exe [folder or file]
 - **Split Editor Groups**: Drag and drop tabs to reorder, move across groups, or split horizontally/vertically
 - **Built-in Terminal**: ConPTY + `libvterm` terminal with `Ctrl+Click` to open URLs and file paths (`file.cpp:12` or `docs/file.md`)
 - **Git Integration**: Status, diff view, commit, read-only history graph, unpushed commit list, and push
-- **Full-Text Search, Markdown Preview & Embedded Browser**: Search across files, preview Markdown with synchronized scrolling, and run Emscripten `.html` targets in an embedded WebView2 browser
+- **Full-Text Search, Markdown Viewer & Embedded Browser**: Search across files, read Markdown in a WebView2 viewer with synchronized scrolling, and run Emscripten `.html` targets in an embedded WebView2 browser
 - **Project Templates**: Built-in presets (Console, Win32 GUI, WebAssembly/Emscripten) plus custom `{{name}}` templates
 - **Bilingual UI**: Switch between English and Japanese (`≡` → View → Change Display Language)
 

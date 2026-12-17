@@ -1,4 +1,4 @@
-// U0: キーの変換と絞り込みの点数 (窓なし)
+// U0: キーの変換と絞り込みの点数 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("ui/keys.cpp") && __has_include("ui/fuzzy.cpp")

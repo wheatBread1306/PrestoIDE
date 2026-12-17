@@ -1,4 +1,4 @@
-// U2: 補完、色、問題の一覧 (窓なし)
+// U2: 補完、色、問題の一覧 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/code_logic.cpp") && __has_include("ui/fuzzy.cpp")

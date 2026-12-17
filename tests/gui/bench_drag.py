@@ -1,7 +1,7 @@
 """境界のドラッグの重さを測る (合否はなし)。
 python tests/gui/bench_drag.py --dir build-dev [--exe <別の exe>]
 
-自分が起動した窓へ WM_MOUSEMOVE を SendMessage し、続けて描き直しを済ませるまでの時間を 1 歩ごとに測る。
+自分が起動したウィンドウへ WM_MOUSEMOVE を SendMessage し、続けて描き直しを済ませるまでの時間を 1 歩ごとに測る。
 マウスは動かさない。
 """
 import ctypes

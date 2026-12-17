@@ -1,4 +1,4 @@
-// 窓の骨組みを作る自前描画の部品: 上の帯、左のアイコン列、左、下のパネル、右、状態表示、最初の画面
+// ウィンドウの骨組みを作る自前描画の部品: 上の帯、左のアイコン列、左、下のパネル、右、状態表示、最初の画面
 #pragma once
 #include <array>
 #include <filesystem>
@@ -62,7 +62,7 @@ private:
     int hover_ = -1, down_ = -1;
 };
 
-// タブの列の下に、選ばれたパネルの窓を敷く
+// タブの列の下に、選ばれたパネルのウィンドウを敷く
 class PanelHost : public ui::Widget {
 public:
     PanelHost(HWND parent, Commands& commands);

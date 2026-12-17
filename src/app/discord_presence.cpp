@@ -178,7 +178,7 @@ json::Value buildDiscordHandshake(std::string_view clientId) {
 
 json::Value buildDiscordActivity(DiscordMode mode, std::string_view projectName, std::string_view fileName, int64_t startTimeSec) {
     if (mode == DiscordMode::Off) return json::Value();
-    // 名前と、一覧の 1 行目に出すもの (0 = 名前) を明示する。送らないと Discord が窓の題などから名前を付けることがある
+    // 名前と、一覧の 1 行目に出すもの (0 = 名前) を明示する。送らないと Discord がウィンドウの題などから名前を付けることがある
     auto activity = json::Value::makeObject().set("name", "PrestoIDE").set("type", 0).set("status_display_type", 0);
     if (mode == DiscordMode::Details) {
         if (!projectName.empty()) activity.set("details", std::string(projectName));

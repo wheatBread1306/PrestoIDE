@@ -2,8 +2,8 @@
 python tests/gui/check_u36.py --dir build-dev
 
 tests/dsp_fixtures/vst3_gain のテスト用プラグイン (ゲインと R の遅延) を CMake で .vst3 として作り、IDE で開いて測る。
-画面の操作は、プラグインの窓への PostMessage だけ (SendInput、マウス移動、前面化はしない)。
-プラグインの画面 (IPlugView の窓) は、テストのときは最背面に置かれる。
+画面の操作は、プラグインのウィンドウへの PostMessage だけ (SendInput、マウス移動、前面化はしない)。
+プラグインの画面 (IPlugView のウィンドウ) は、テストのときは最背面に置かれる。
 """
 import ctypes
 from ctypes import wintypes
@@ -181,7 +181,7 @@ def run_checks(app):
 
     time.sleep(0.4)
     plug = find_plugin_window(rt1["tab"]["tabHwnd"])
-    c.ok("プラグインの窓が見つかる", plug is not None)
+    c.ok("プラグインのウィンドウが見つかる", plug is not None)
     rects = layout_now(app, ("slider0", "slider1", "editor0", "pane0"))
     c.ok("パラメーターのスライダー 2 本と「プラグインの画面を開く」ボタンの配置が出る",
          all(k in rects for k in ("slider0", "slider1", "editor0")), sorted(rects))
@@ -218,14 +218,14 @@ def run_checks(app):
     app.wait("プラグインの画面が開く", lambda st: any(ln.startswith(("editor-opened:", "editor-error:")) for ln in find_runtime(st).get("stderr", [])) and st, 20)
     rt = find_runtime(app.state())
     opened = lines(rt, "editor-opened:")
-    c.ok("プラグインの画面 (IPlugView) が窓として開く", bool(opened), lines(rt, "editor-error:"))
+    c.ok("プラグインの画面 (IPlugView) がウィンドウとして開く", bool(opened), lines(rt, "editor-error:"))
     if opened:
         ed = int(opened[-1].split("hwnd=")[1])
         time.sleep(0.5)
         app.shot("dsp_scope_vst3_editor", ed)
         kids = []
         user32.EnumChildWindows(ed, WNDENUMPROC(lambda h, _: kids.append(h) or True), 0)
-        c.ok("プラグインの画面の窓の中に、プラグインの子窓がある", len(kids) >= 1, kids)
+        c.ok("プラグインの画面のウィンドウの中に、プラグインの子ウィンドウがある", len(kids) >= 1, kids)
         before = len(lr_lines(app))
         if kids:
             app.click(kids[0], 20, 20)  # プラグインの画面のクリック: ゲインを -12 dB にして performEdit する
@@ -241,10 +241,10 @@ def run_checks(app):
         click_rect(app, plug, rects["slider0"], 0.5)
         d = app.wait("スライダーでも測り直される", lambda st: len(parse_tagged(find_runtime(st), "measured-lr")) > before and parse_tagged(find_runtime(st), "measured-lr")[-1], 20)
         c.ok("スライダー 50% で 1 kHz が 0 dB に戻る", abs(num(d["1000Hz_L"])) < 0.3, d)
-        # 閉じる (窓の × と同じ WM_CLOSE)
+        # 閉じる (ウィンドウの × と同じ WM_CLOSE)
         app.post(0x0010, 0, 0, ed)
         app.wait("プラグインの画面が閉じる", lambda st: any(ln == "editor-closed" for ln in find_runtime(st).get("stderr", [])) and st, 10)
-        c.ok("プラグインの画面の窓が消える", not user32.IsWindow(ed))
+        c.ok("プラグインの画面のウィンドウが消える", not user32.IsWindow(ed))
 
     # 起動チェック
     rects = layout_now(app)

@@ -1,4 +1,4 @@
-// エージェント作業場の単体テスト (名前・パス規則、状態判定、JSON 保存復元、git 出力パース、一時リポジトリでの実操作)
+// エージェントワークスペースの単体テスト (名前・パス規則、状態判定、JSON 保存復元、git 出力パース、一時リポジトリでの実操作)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 

@@ -1,4 +1,4 @@
-// U1: コマンド、開く対象の決定、前回の状態 (窓なし)
+// U1: コマンド、開く対象の決定、前回の状態 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/commands.cpp") && __has_include("app/session_store.cpp") && __has_include("app/file_index.cpp") && \
@@ -158,7 +158,7 @@ TEST_CASE("起動時に開く先の決定") {
         REQUIRE(r);
         CHECK(core::samePath(r->project, projB));
     }
-    // ほかの窓が開いていればようこそ画面
+    // ほかのウィンドウが開いていればようこそ画面
     CHECK_FALSE(chooseStartupTarget(noArgs, state, true));
 
     // 3) lastClosed がフォルダー

@@ -1,4 +1,4 @@
-// エディターグループの分割配置を表す純粋な木 (窓に依存しない)
+// エディターグループの分割配置を表す純粋な木 (ウィンドウに依存しない)
 #pragma once
 #include <cstddef>
 #include <optional>

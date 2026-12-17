@@ -1,4 +1,4 @@
-"""U26: エージェント作業場 (worktree 並列タスク、差分タブ、取り込み、指示配布、破棄、MCP 連動)。
+"""U26: エージェントワークスペース (worktree 並列タスク、差分タブ、取り込み、指示配布、破棄、MCP 連動)。
 python tests/gui/check_u26.py --dir build-dev
 """
 import subprocess

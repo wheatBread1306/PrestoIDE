@@ -1,4 +1,4 @@
-// Document の実装。Scintilla の文書 1 つを持ち、操作は「今それを映している窓」を通して行う
+// Document の実装。Scintilla の文書 1 つを持ち、操作は「今それを映しているウィンドウ」を通して行う
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -28,14 +28,14 @@ uint64_t hashBytes(std::string_view bytes);
 class DocumentImpl : public Document {
 public:
     struct Host {  // 編集画面が用意する
-        std::function<HWND(DocumentImpl*)> view;       // この文書を映している窓 (無ければ裏の窓に映す)
+        std::function<HWND(DocumentImpl*)> view;       // この文書を映しているウィンドウ (無ければ裏のウィンドウに映す)
         std::function<int(ui::Color)> tintMarker;      // その色の背景マーカーの番号
         std::function<void(DocumentImpl*)> changed;    // 内容が変わった
         std::function<void(DocumentImpl*)> decorated;  // 印か背景が変わった
         std::function<void(DocumentImpl*)> hintsChanged;  // 型ヒントが変わった
     };
     DocumentImpl(Host& host, HWND anyView, std::filesystem::path path, FileText text, uint64_t diskHash, bool readOnly);
-    ~DocumentImpl() override;  // どの窓にも映っていないこと
+    ~DocumentImpl() override;  // どのウィンドウにも映っていないこと
 
     const std::filesystem::path& path() const override { return path_; }
     const std::string& languageId() const override { return languageId_; }

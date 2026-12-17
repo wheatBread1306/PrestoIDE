@@ -425,7 +425,7 @@ Terminals::Tab* Terminals::startTab(const std::string& id,
     e.onOpenUrl = terminalOpenUrl(shell_);
     tab->view = terminal::View::create(container_->hwnd(), {}, shell_.post(), std::move(e));
     if (!tab->view) {
-        shell_.editor().showNotice({"terminal", core::tr("ターミナルの画面を作れません。ほかの窓を閉じてから、もう一度試してください"), ui::theme::error, {}, nullptr});
+        shell_.editor().showNotice({"terminal", core::tr("ターミナルの画面を作れません。ほかのウィンドウを閉じてから、もう一度試してください"), ui::theme::error, {}, nullptr});
         return nullptr;
     }
     if (!tab->pendingCommand.empty()) {

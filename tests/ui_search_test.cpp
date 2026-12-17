@@ -1,4 +1,4 @@
-// U6: 全文検索 (窓なし)
+// U6: 全文検索 (ウィンドウなし)
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 #if __has_include("app/search_core.cpp") && __has_include("editor/file_text.cpp")

@@ -1,4 +1,4 @@
-// 本体窓の OLE ドラッグ＆ドロップ受け口 (IDropTarget + IDropTargetHelper)
+// 本体ウィンドウの OLE ドラッグ＆ドロップ受け口 (IDropTarget + IDropTargetHelper)
 #pragma once
 #include <windows.h>
 

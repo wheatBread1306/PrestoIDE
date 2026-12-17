@@ -95,7 +95,7 @@ public:
     virtual bool save(Document* d) = 0;   // 失敗は帯で知らせて false
     virtual bool saveAll() = 0;           // 変更のあるものだけ。1 つでも失敗したら false
     virtual bool close(Document* d) = 0;  // 未保存なら確認。取り消しなら false
-    virtual bool confirmCloseAll() = 0;   // 窓を閉じる前。「すべて保存 / 保存しない / キャンセル」
+    virtual bool confirmCloseAll() = 0;   // ウィンドウを閉じる前。「すべて保存 / 保存しない / キャンセル」
     virtual void checkDisk(const std::vector<std::filesystem::path>& paths) = 0;  // 外での変更。空なら全部
     virtual json::Value saveSession() const = 0;
     virtual void restoreSession(const json::Value& v) = 0;  // 前面の 1 つだけをすぐ読み、残りは選ばれたときに読む

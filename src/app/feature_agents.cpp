@@ -1,4 +1,4 @@
-// エージェント作業場 (左パネル "agents"、worktree ごとの並列 CLI エージェント管理)
+// エージェントワークスペース (左パネル "agents"、worktree ごとの並列 CLI エージェント管理)
 #include <windows.h>
 #include <shellapi.h>
 

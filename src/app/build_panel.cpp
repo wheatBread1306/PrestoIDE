@@ -174,7 +174,7 @@ LRESULT CALLBACK BuildPanel::outputProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT
         try {
             const LRESULT pos = sci(h, SCI_GETCURRENTPOS);
             reinterpret_cast<BuildPanel*>(self)->openAt(static_cast<int>(sci(h, SCI_LINEFROMPOSITION, static_cast<WPARAM>(pos))));
-        } catch (const std::exception&) {  // 窓の手続きから漏らさない
+        } catch (const std::exception&) {  // ウィンドウの手続きから漏らさない
         }
         return 0;
     }

@@ -1,4 +1,4 @@
-// 同じ文字列ハイライトの条件判定 (窓に依存しない純粋な関数)
+// 同じ文字列ハイライトの条件判定 (ウィンドウに依存しない純粋な関数)
 #pragma once
 #include <cstddef>
 #include <optional>

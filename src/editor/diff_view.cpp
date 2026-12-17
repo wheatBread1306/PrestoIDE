@@ -83,7 +83,7 @@ public:
         leftSci_ = createSci(hwnd());
         rightSci_ = createSci(hwnd());
         if (!leftSci_ || !rightSci_) {
-            throw std::runtime_error(core::tr("Scintilla の窓を作れません"));
+            throw std::runtime_error(core::tr("Scintilla のウィンドウを作れません"));
         }
 
         const Language lang = languageOf(filePath_);

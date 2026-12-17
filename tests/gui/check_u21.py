@@ -177,7 +177,7 @@ def step_switch_language():
     c.ok("state.json に language=en が残る", saved.get("language") == "en", saved.get("language"))
 
     en_app.shot("after_switch_en")
-    c.ok("英語の窓を閉じる", en_app.close(10) == 0)
+    c.ok("英語のウィンドウを閉じる", en_app.close(10) == 0)
 
     # 環境変数なしで再起動しても英語のまま
     again = App(exe, data_dir, proj, shots=work, extra_env={"CPP_EDITOR_LANG": None})
@@ -322,7 +322,7 @@ def step_english_ui():
     c.ok("言語選択は「日本語」だけが例外", pick_lang["visible"] == ["日本語", "English"] and bad_lang == [],
          pick_lang["visible"])
     p_app.key("Esc")
-    c.ok("英語プロジェクト窓を閉じる", p_app.close(10) == 0)
+    c.ok("英語プロジェクトウィンドウを閉じる", p_app.close(10) == 0)
 
 
 try:

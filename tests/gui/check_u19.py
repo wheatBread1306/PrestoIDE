@@ -137,11 +137,11 @@ def run_flow():
     # README.md を足して説明の読み取りも試す
     (orig_dir / "README.md").write_text("# orig_app\n\nカスタム コンソール用のひな形\n", encoding="utf-8")
 
-    # 2) 開いた窓で project.saveTemplate を実行して保存
+    # 2) 開いたウィンドウで project.saveTemplate を実行して保存
     m2 = orig_app.ask("menu")
     file_menu2 = next((i.get("children", []) for i in m2["items"] if i["text"] == "ファイル"), [])
     save_item2 = next((ch for ch in file_menu2 if ch["id"] == "project.saveTemplate"), None)
-    c.ok("フォルダーを開いた窓では project.saveTemplate が有効", save_item2 is not None and save_item2["enabled"] is True, save_item2)
+    c.ok("フォルダーを開いたウィンドウでは project.saveTemplate が有効", save_item2 is not None and save_item2["enabled"] is True, save_item2)
 
     orig_app.command("project.saveTemplate")
     orig_app.wait("テンプレート名入力", lambda s: s["dialog"] and "テンプレート名" in s["dialog"]["title"], 5)

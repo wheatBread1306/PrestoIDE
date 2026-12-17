@@ -1,4 +1,4 @@
-// 窓の手続き、部品の配置と境目のドラッグ、キーを配る順
+// ウィンドウの手続き、部品の配置と境目のドラッグ、キーを配る順
 #include <windows.h>
 
 #include <shellapi.h>
@@ -62,7 +62,7 @@ void MainWindow::createFrame() {
     }
     CreateWindowExW(0, wc.lpszClassName, L"PrestoIDE", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr,
                     nullptr, wc.hInstance, this);
-    if (!hwnd_) throw std::runtime_error(core::tr("窓を作れません"));
+    if (!hwnd_) throw std::runtime_error(core::tr("ウィンドウを作れません"));
     ui::darkTitleBar(hwnd_);
 }
 
@@ -186,7 +186,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             if (const HWND f = GetFocus(); !active && f && IsChild(hwnd_, f)) lastFocus_ = f;
             DWORD other = 0;
             if (l) GetWindowThreadProcessId(reinterpret_cast<HWND>(l), &other);
-            // 自分の確認の窓や候補の窓との行き来は数えない
+            // 自分の確認のウィンドウや候補のウィンドウとの行き来は数えない
             if (other != GetCurrentProcessId() && !quitting_ && startupMs_ >= 0) {
                 if (active) editor_->checkDisk({});
                 windowActivated(active);
@@ -277,7 +277,7 @@ void MainWindow::initDropTarget() {
         });
     };
     host.dropOther = [this](std::vector<fs::path> paths) {
-        // 落とした側 (エクスプローラー) を待たせないよう、確認の窓などは後で出す
+        // 落とした側 (エクスプローラー) を待たせないよう、確認のウィンドウなどは後で出す
         post()([this, list = std::move(paths)] {
             if (!quitting_) dropOther(list);
         });

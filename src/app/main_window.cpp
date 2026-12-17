@@ -1,4 +1,4 @@
-// 骨組みの組み立て、Shell の受け口、開始と終了。窓の手続きと配置は main_frame.cpp、コマンドは main_commands.cpp
+// 骨組みの組み立て、Shell の受け口、開始と終了。ウィンドウの手続きと配置は main_frame.cpp、コマンドは main_commands.cpp
 #include "app/main_window.h"
 
 #include <commdlg.h>
@@ -237,7 +237,7 @@ MainWindow::~MainWindow() {
 int MainWindow::run() {
     const bool max = state_["window"]["max"].truthy();
     ShowWindow(hwnd_, test_ ? SW_SHOWNOACTIVATE : max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
-    // 画面テストでは、使っている人の窓の前に出ないよう、いちばん後ろへ置く (撮影は PrintWindow なので隠れていてよい)
+    // 画面テストでは、使っている人のウィンドウの前に出ないよう、いちばん後ろへ置く (撮影は PrintWindow なので隠れていてよい)
     if (test_) SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
     // フォーカスは描いてから。最初の SetFocus は IME の用意で数十 ms かかり、その間は白紙に見えるため
@@ -430,7 +430,7 @@ std::vector<project::Problem> MainWindow::problems() const {
 }
 
 void MainWindow::updateTitle() {
-    // VS Code と同じく「ファイル — フォルダー — PrestoIDE」。Discord などが窓の題で名前を付けても PrestoIDE と分かる
+    // VS Code と同じく「ファイル — フォルダー — PrestoIDE」。Discord などがウィンドウの題で名前を付けても PrestoIDE と分かる
     std::string title = target_.root.empty() ? "PrestoIDE" : folderName(target_.root) + " — PrestoIDE";
     if (const auto* d = editor_->active()) title = folderName(d->path()) + (d->dirty() ? " ●" : "") + " — " + title;
     SetWindowTextW(hwnd_, core::toWide(title).c_str());
@@ -483,7 +483,7 @@ void MainWindow::applyFileColor(ui::FileKind kind, std::optional<ui::Color> colo
     if (color) ui::setCustomFileKindColor(kind, *color);
     else ui::resetCustomFileKindColor(kind);
 
-    auto latest = loadState();  // 別の窓とぶつからないよう読み直して重ねる
+    auto latest = loadState();  // 別のウィンドウとぶつからないよう読み直して重ねる
     json::Value colors = latest["fileColors"].isObject() ? latest["fileColors"] : json::Value::makeObject();
     const std::string id = ui::fileKindInfo(kind).id;
     if (color) colors.set(id, ui::formatHexColor(*color));
@@ -609,7 +609,7 @@ void MainWindow::saveAll(bool quitting) {
         writtenSession_ = std::move(text);
     }
     if (!quitting) return;
-    auto latest = loadState();  // 別の窓が「最近」を足しているかもしれないので、読み直して重ねる
+    auto latest = loadState();  // 別のウィンドウが「最近」を足しているかもしれないので、読み直して重ねる
     if (!target_.project.empty()) addRecent(latest, target_.project);
     latest.set("lastClosed", target_.project.empty() ? std::string() : core::pathUtf8(target_.project));
     latest.set("window", placement()).set("zoom", state_["zoom"]).set("typeHints", editor_->hintsVisible());
@@ -650,7 +650,7 @@ void MainWindow::quit() {
     project_.reset();
     revokeDropTarget();
     DestroyWindow(hwnd_);
-    WebView::flushCleanup();  // 中でメッセージを回すので、機能も窓もなくなってから (ここでは this を使わない)
+    WebView::flushCleanup();  // 中でメッセージを回すので、機能もウィンドウもなくなってから (ここでは this を使わない)
 }
 
 bool MainWindow::launchWindow(const fs::path& target) {
@@ -680,7 +680,7 @@ void MainWindow::relaunch(const fs::path& target) {
     if (quitting_ || !readyToQuit()) return;
     saveAll(true);
     if (!launchWindow(target)) return;
-    post()([this] { quit(); });  // メニューや候補の窓の中から呼ばれていても、戻ってから片付ける
+    post()([this] { quit(); });  // メニューや候補のウィンドウの中から呼ばれていても、戻ってから片付ける
 }
 
 }  // namespace app

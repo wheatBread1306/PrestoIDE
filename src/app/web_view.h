@@ -64,7 +64,7 @@ public:
     static void flushCleanup(DWORD timeoutMs = 1500);
 
     // リンク移動の横取り (NavigationStarting / NewWindowRequested)。
-    // true を返すと横取り済みとして移動を止める。newWindow が true のとき、false でも新しい窓は開かず同じ場所で開く
+    // true を返すと横取り済みとして移動を止める。newWindow が true のとき、false でも新しいウィンドウは開かず同じ場所で開く
     std::function<bool(const std::string& url, bool newWindow)> onNavigate;
     std::function<bool(const ui::KeyChord& chord)> onKey;
     std::function<void()> onStateChanged;

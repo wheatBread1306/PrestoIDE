@@ -56,7 +56,7 @@ TransferResult transferFiles(HWND owner, const std::vector<fs::path>& paths, con
     if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op)))) return TransferResult::Failed;
     if (FAILED(SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(&dest)))) return TransferResult::Failed;
     if (owner) op->SetOwnerWindow(owner);
-    // 同名時の確認は Windows の「置換またはスキップ」の窓に任せる
+    // 同名時の確認は Windows の「置換またはスキップ」のウィンドウに任せる
     op->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR);
     for (const fs::path& p : paths) {
         ComPtr<IShellItem> src;

@@ -208,7 +208,7 @@ inline void drawSpectrumPane(AppState& st, const D2D1_RECT_F& O, const D2D1_RECT
 
     std::vector<LegendItem> items;
     for (const auto& ln : lines) items.push_back({ln.label, ln.color, false});
-    // 低い窓では、凡例が上部の倍音番号 (P.top + 28*s) に重ならないよう、見出しのボタンの左へ逃がす
+    // 低いウィンドウでは、凡例が上部の倍音番号 (P.top + 28*s) に重ならないよう、見出しのボタンの左へ逃がす
     const float legH = 26.0f * s;
     if (P.bottom - legH - 6.0f * s >= P.top + 30.0f * s) {
         drawLegendItems(st, P, items, false, L"", 0.0f, true, true);

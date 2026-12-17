@@ -126,7 +126,7 @@ HWND createSci(HWND parent) {
                                    0, 0, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!h) return nullptr;
     SetWindowSubclass(h, subclass, 1, 0);
-    RevokeDragDrop(h);  // ファイルのドロップを、親の窓で受けるため
+    RevokeDragDrop(h);  // ファイルのドロップを、親のウィンドウで受けるため
     sci(h, SCI_SETDRAGDROPENABLED, 0);
     sci(h, SCI_SETCODEPAGE, SC_CP_UTF8);
     sci(h, SCI_SETTECHNOLOGY, SC_TECHNOLOGY_DEFAULT);

@@ -1,4 +1,4 @@
-// U1 が持つコマンド (area-U.md の 4) と、それが出す候補の窓
+// U1 が持つコマンド (area-U.md の 4) と、それが出す候補のウィンドウ
 #include <shobjidl.h>
 #include <wrl/client.h>
 
@@ -235,7 +235,7 @@ void MainWindow::pickCommand() {
                       [&](size_t i) { return std::max(ui::fuzzyScore(query, items[i].text), ui::fuzzyScore(query, items[i].detail)); });
     };
     ui::pick(hwnd_, items, std::move(options), [this, items](int i) {
-        // 候補の窓が閉じて、フォーカスが元に戻ってから動かす
+        // 候補のウィンドウが閉じて、フォーカスが元に戻ってから動かす
         post()([this, id = items[static_cast<size_t>(i)].detail] { commands_.run(id); });
     });
 }

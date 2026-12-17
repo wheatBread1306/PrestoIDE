@@ -1,5 +1,5 @@
-// Shell の実装。窓を 1 つ持ち、部品を並べ、キーを配り、状態を保存する
-// main_window.cpp: 組み立て、開始と終了 / main_frame.cpp: 窓の手続き、配置、キー / main_commands.cpp: U1 のコマンド
+// Shell の実装。ウィンドウを 1 つ持ち、部品を並べ、キーを配り、状態を保存する
+// main_window.cpp: 組み立て、開始と終了 / main_frame.cpp: ウィンドウの手続き、配置、キー / main_commands.cpp: U1 のコマンド
 #pragma once
 #include <windows.h>
 
@@ -121,7 +121,7 @@ private:
     void watchForLoneSource(editor::Document* d);
     void onFilesChanged(const std::vector<std::filesystem::path>& paths);
     void collectSession();
-    void saveAll(bool quitting);  // 変わっていれば書く。終了時は窓の位置も
+    void saveAll(bool quitting);  // 変わっていれば書く。終了時はウィンドウの位置も
     bool readyToQuit();
     void quit();
     bool launchWindow(const std::filesystem::path& target);

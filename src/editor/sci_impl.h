@@ -1,4 +1,4 @@
-// sci.cpp の内側。lexer と見た目を別々に付け替えるため (文書を差し替えても lexer は文書に残るが、見た目は窓のもの)
+// sci.cpp の内側。lexer と見た目を別々に付け替えるため (文書を差し替えても lexer は文書に残るが、見た目はウィンドウのもの)
 #pragma once
 #include "editor/sci.h"
 #include "ui/theme.h"
