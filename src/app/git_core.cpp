@@ -1,5 +1,7 @@
 #include "app/git_core.h"
 
+#include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <optional>
 
@@ -186,11 +188,275 @@ std::vector<GitCommit> parseLog(std::string_view out) {
     return commits;
 }
 
+std::vector<GitBranch> parseBranches(std::string_view out) {
+    std::vector<GitBranch> r;
+    while (!out.empty()) {
+        const size_t nl = out.find('\n');
+        std::string_view line = out.substr(0, nl);
+        out.remove_prefix(nl == std::string_view::npos ? out.size() : nl + 1);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        const size_t a = line.find('\x1f');
+        if (a == std::string_view::npos) continue;
+        const std::string_view head = line.substr(0, a);
+        line.remove_prefix(a + 1);
+        const size_t b = line.find('\x1f');
+        const std::string_view name = line.substr(0, b);
+        if (name.empty() || name.front() == '(') continue;  // (HEAD detached at ...) など
+        GitBranch br;
+        br.name = std::string(name);
+        if (b != std::string_view::npos) br.upstream = std::string(line.substr(b + 1));
+        br.current = head == "*";
+        r.push_back(std::move(br));
+    }
+    return r;
+}
+
+bool isValidBranchName(std::string_view name) {
+    if (name.empty() || name == "@" || name.front() == '-' || name.front() == '/' || name.back() == '/' || name.back() == '.') return false;
+    if (name.find("..") != std::string_view::npos || name.find("//") != std::string_view::npos || name.find("@{") != std::string_view::npos) return false;
+    for (const char ch : name) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f || std::string_view(" ~^:?*[\\").find(ch) != std::string_view::npos) return false;
+    }
+    size_t start = 0;
+    while (start <= name.size()) {  // 各要素は "." で始まらず、".lock" で終わらない
+        size_t end = name.find('/', start);
+        if (end == std::string_view::npos) end = name.size();
+        const std::string_view part = name.substr(start, end - start);
+        if (part.front() == '.' || part.ends_with(".lock")) return false;
+        start = end + 1;
+    }
+    return true;
+}
+
 bool isPushRejected(std::string_view out) {
     return out.find("non-fast-forward") != std::string_view::npos ||
            out.find("fetch first") != std::string_view::npos ||
            out.find("tip of your current branch is behind") != std::string_view::npos ||
            out.find("remote contains work that you do") != std::string_view::npos;
+}
+
+bool isValidRepoName(std::string_view name) {
+    if (name.empty() || name.size() > 100 || name == "." || name == ".." || name.ends_with(".git")) return false;
+    for (const char ch : name) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+std::string defaultRepoName(std::string_view folderName) {
+    std::string s;
+    for (const char ch : folderName) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        const char c = ok ? ch : '-';
+        if (c == '-' && !s.empty() && s.back() == '-' && !ok) continue;  // 使えない文字が続くときは 1 つにまとめる
+        s += c;
+    }
+    while (!s.empty() && s.front() == '-') s.erase(s.begin());
+    while (!s.empty() && s.back() == '-') s.pop_back();
+    if (s.size() > 100) s.resize(100);
+    return isValidRepoName(s) ? s : std::string();
+}
+
+std::vector<std::string> ghCreateArgs(const GhCreateOptions& o) {
+    std::vector<std::string> a = {"repo", "create", o.name, o.isPrivate ? "--private" : "--public", "--source", ".", "--remote", "origin"};
+    if (!o.description.empty()) {
+        a.push_back("--description");
+        a.push_back(o.description);
+    }
+    return a;
+}
+
+GhAuth parseGhAuthStatus(int exitCode, std::string_view out) {
+    GhAuth r;
+    r.loggedIn = exitCode == 0;
+    constexpr std::string_view key = " account ";
+    const size_t at = out.find("Logged in to ");
+    if (at != std::string_view::npos) {
+        const size_t k = out.find(key, at);
+        const size_t eol = out.find('\n', at);
+        if (k != std::string_view::npos && (eol == std::string_view::npos || k < eol)) {
+            std::string_view rest = out.substr(k + key.size());
+            const size_t end = rest.find_first_of(" \r\n");
+            r.account = std::string(rest.substr(0, end));
+        }
+    }
+    return r;
+}
+
+GhFailure classifyGhCreateFailure(std::string_view out) {
+    const auto has = [&](std::string_view s) { return out.find(s) != std::string_view::npos; };
+    if (has("Name already exists") || has("already exists on this account") || has("name already exists")) return GhFailure::NameTaken;
+    if (has("gh auth login") || has("not logged in") || has("HTTP 401") || has("Bad credentials")) return GhFailure::NotLoggedIn;
+    return GhFailure::Other;
+}
+
+RemotePlan planRemote(bool isRepository, bool hasOrigin, bool hasCommits) {
+    RemotePlan p;
+    if (hasOrigin) {
+        p.originExists = true;
+        return p;
+    }
+    if (!isRepository) p.steps.push_back(RemoteStep::Init);
+    p.steps.push_back(RemoteStep::Create);
+    if (hasCommits) p.steps.push_back(RemoteStep::Push);
+    return p;
+}
+
+SyncFailure classifySyncFailure(std::string_view out) {
+    const auto has = [&](std::string_view needle) { return out.find(needle) != std::string_view::npos; };
+    // 分かれてしまったブランチ (fast-forward できない)
+    if (has("Not possible to fast-forward") || has("Diverging branches") || has("have diverged") || has("refusing to merge unrelated histories"))
+        return SyncFailure::Diverged;
+    // 作業中の変更や未追跡のファイルを上書きしてしまうとき
+    if (has("would be overwritten by merge") || has("would be overwritten by checkout") || has("Please commit your changes or stash them") ||
+        has("untracked working tree files would be overwritten"))
+        return SyncFailure::WouldOverwrite;
+    if (has("There is no tracking information") || has("no upstream configured") || has("has no upstream branch") ||
+        has("You asked to pull from the remote") || has("Your configuration specifies to merge with the ref"))
+        return SyncFailure::NoUpstream;
+    if (has("No remote repository specified") || has("No configured push destination") || has("does not appear to be a git repository") ||
+        has("No such remote"))
+        return SyncFailure::NoRemote;
+    if (has("Authentication failed") || has("could not read Username") || has("could not read Password") || has("Permission denied") ||
+        has("terminal prompts disabled") || has("Invalid username or password") || has("Host key verification failed") ||
+        has("Repository not found"))
+        return SyncFailure::Auth;
+    if (has("Could not resolve host") || has("unable to access") || has("Connection timed out") || has("Connection refused") ||
+        has("Could not read from remote repository") || has("Failed to connect") || has("Network is unreachable"))
+        return SyncFailure::Network;
+    return SyncFailure::Other;
+}
+
+SyncButtons syncButtons(const SyncInputs& in) {
+    SyncButtons b;
+    if (in.busy || !in.hasRemote) return b;
+    b.fetch = true;
+    b.pull = in.hasUpstream && !in.detached;
+    return b;
+}
+
+bool isSafeRepoPath(std::string_view path) {
+    if (path.empty() || path.size() >= 32768) return false;
+    if (path.front() == '/' || path.back() == '/' || path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos) return false;
+    if (path.find('\0') != std::string_view::npos) return false;
+    while (!path.empty()) {
+        const size_t at = path.find('/');
+        const std::string_view part = path.substr(0, at);
+        if (part.empty() || part == "." || part == "..") return false;
+        std::string lower(part);
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower == ".git") return false;
+        if (at == std::string_view::npos) break;
+        path.remove_prefix(at + 1);
+    }
+    return true;
+}
+
+DiscardPlan planDiscard(const GitEntry& e) {
+    DiscardPlan p;
+    if (e.conflicted || e.index == 'U' || e.work == 'U') {
+        p.kind = DiscardKind::Conflicted;
+        return p;
+    }
+    if (e.path.ends_with('/')) {  // 中にある別のリポジトリ
+        p.kind = DiscardKind::Directory;
+        return p;
+    }
+    if (!isSafeRepoPath(e.path)) return p;
+    if (e.index == '?') {
+        p.kind = DiscardKind::Delete;
+        p.paths = {e.path};
+    } else if (e.index == 'R' || e.work == 'R') {
+        if (!isSafeRepoPath(e.oldPath)) return p;
+        p.kind = DiscardKind::Rename;
+        p.paths = {e.oldPath, e.path};
+    } else if (e.index == 'A' || e.index == 'C' || e.work == 'A' || e.work == 'C') {
+        p.kind = DiscardKind::RemoveNew;
+        p.paths = {e.path};
+    } else {
+        p.kind = DiscardKind::Restore;
+        p.paths = {e.path};
+    }
+    return p;
+}
+
+std::vector<std::string> discardArgs(const DiscardPlan& plan) {
+    if (plan.refused() || plan.paths.empty()) return {};
+    // --literal-pathspecs: "*" や "[" を含む名前を、パターンとして広げさせない
+    std::vector<std::string> a = {"--literal-pathspecs"};
+    if (plan.kind == DiscardKind::Delete) {
+        // 未追跡のこの 1 つだけ。-d や -x は付けない
+        a.insert(a.end(), {"clean", "-f", "--"});
+    } else {
+        // index と作業ツリーの両方を HEAD に戻す (ステージ済みでも戻る)。HEAD にないパスは消える
+        a.insert(a.end(), {"restore", "--source=HEAD", "--staged", "--worktree", "--"});
+    }
+    a.insert(a.end(), plan.paths.begin(), plan.paths.end());
+    return a;
+}
+
+AmendDecision planAmend(const AmendInputs& in) {
+    if (!in.hasCommit) return AmendDecision::NoCommit;
+    if (in.isMerge) return AmendDecision::Merge;  // マージコミットは直さない (ターミナルで)
+    return in.pushed ? AmendDecision::Pushed : AmendDecision::Ok;
+}
+
+std::vector<GitStash> parseStashList(std::string_view out) {
+    std::vector<GitStash> r;
+    while (!out.empty()) {
+        const size_t nl = out.find('\n');
+        std::string_view line = out.substr(0, nl);
+        out.remove_prefix(nl == std::string_view::npos ? out.size() : nl + 1);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        const size_t a = line.find('\x1f');
+        if (a == std::string_view::npos) continue;
+        const std::string_view ref = line.substr(0, a);
+        line.remove_prefix(a + 1);
+        const size_t b = line.find('\x1f');
+        if (b == std::string_view::npos) continue;
+        const std::string_view time = line.substr(0, b);
+        constexpr std::string_view prefix = "stash@{";
+        if (!ref.starts_with(prefix) || !ref.ends_with('}')) continue;
+        const std::string_view num = ref.substr(prefix.size(), ref.size() - prefix.size() - 1);
+        if (num.empty() || num.size() > 6 || num.find_first_not_of("0123456789") != std::string_view::npos) continue;
+        GitStash st;
+        st.index = std::stoi(std::string(num));
+        if (!time.empty() && time.size() < 19 && time.find_first_not_of("0123456789") == std::string_view::npos) st.time = std::stoll(std::string(time));
+        st.message = std::string(line.substr(b + 1));
+        r.push_back(std::move(st));
+    }
+    return r;
+}
+
+bool isStashIndexInList(const std::vector<GitStash>& list, int index) {
+    return index >= 0 && std::ranges::any_of(list, [index](const GitStash& s) { return s.index == index; });
+}
+
+std::string stashRef(int index) { return "stash@{" + std::to_string(index) + "}"; }
+
+std::vector<std::string> stashArgs(StashOp op, const std::vector<GitStash>& list, int index) {
+    if (!isStashIndexInList(list, index)) return {};
+    const char* verb = op == StashOp::Apply ? "apply" : op == StashOp::Pop ? "pop" : "drop";
+    return {"stash", verb, stashRef(index)};
+}
+
+std::vector<std::string> stashPushArgs(const std::string& message) {
+    std::vector<std::string> a{"stash", "push", "-u"};
+    if (message.find_first_not_of(" \t\r\n") != std::string::npos) {
+        a.push_back("-m");
+        a.push_back(message);
+    }
+    return a;
+}
+
+StashAge stashAge(int64_t now, int64_t then) {
+    const int64_t sec = now > then ? now - then : 0;
+    if (sec < 60) return {0, 'm'};
+    if (sec < 3600) return {static_cast<int>(sec / 60), 'm'};
+    if (sec < 86400) return {static_cast<int>(sec / 3600), 'h'};
+    return {static_cast<int>(std::min<int64_t>(sec / 86400, 99999)), 'd'};
 }
 
 }  // namespace app

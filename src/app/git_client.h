@@ -34,10 +34,54 @@ struct GitCommitResult {
     bool ok = false;
     std::string output;  // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitAmendInfo {
+    bool ok = false;
+    AmendInputs inputs;
+    std::string message;  // 直前のコミットのメッセージ (git log -1 --format=%B)
+    std::string error;    // ok でないときの理由
+};
 struct GitPushResult {
     bool ok = false;
     bool rejected = false;  // 送り先が進んでいて拒否された
     std::string output;     // 失敗したときに見せるもの (git の出力のまま)
+};
+struct GitSyncResult {
+    bool ok = false;
+    SyncFailure failure = SyncFailure::Other;  // ok でないときの原因
+    bool changed = false;                      // フェッチなら新しい参照が来た。プルなら HEAD が進んだ
+    int commits = 0;                           // プルで取り込んだコミットの数
+    std::string output;                        // git の出力のまま (失敗の説明と、プルで何が変わったか)
+};
+struct GitDiscardResult {
+    bool ok = false;
+    std::string output;  // 失敗したときに見せるもの (git の出力のまま、または断った理由)
+};
+struct GitBranchList {
+    bool ok = false;
+    std::vector<GitBranch> branches;
+    std::string error;
+};
+struct GitStashList {
+    bool ok = false;
+    std::vector<GitStash> stashes;  // 新しいものが先
+    std::string error;
+};
+struct GitStashResult {
+    bool ok = false;
+    bool nothing = false;  // 退避する変更がなかった (ok のとき)
+    std::string output;    // 失敗したときに見せるもの (git の出力のまま、または断った理由)
+};
+struct GitSwitchResult {
+    bool ok = false;
+    std::string output;  // 失敗したときに見せるもの (git の出力のまま)
+};
+struct GitRemoteResult {
+    enum class Stage { Done, NoGit, GhMissing, NotLoggedIn, OriginExists, NameTaken, InitFailed, CreateFailed, PushFailed };
+    Stage stage = Stage::CreateFailed;
+    bool initialized = false;  // git init をした
+    bool pushed = false;       // 最初の push まで済んだ
+    bool hasCommits = false;
+    std::string output;  // 失敗したときに見せるもの (git / gh の出力のまま)
 };
 struct GitHeadContent {
     bool tracked = false;  // HEAD に存在してテキストとして読めたときだけ true
@@ -65,9 +109,36 @@ public:
     void showCommit(std::string hash, std::function<void(std::string)> done);
     // 今の状態を読み直し、paths にあるものだけをコミットする
     void commit(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done);
+    // 直前のコミットを読む (メッセージ、マージか、push 済みか)。amend の前の判断に使う
+    void amendInfo(std::function<void(GitAmendInfo)> done);
+    // paths (空でもよい) を直前のコミットに足し、メッセージを message にして git commit --amend する。force push はしない
+    void amend(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done);
     // 今のブランチを別スレッドで push する。実行中なら始めず false を返す
     // branch は画面に出ているブランチ。今のものと違っていたら送らない
     bool push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done);
+    // リモートから取ってくる (作業ツリーは変えない)。push と同じ 1 本の列で動くので、プッシュ中などは始めず false を返す。
+    // 対話は止めてあるので、認証が要るときは待たずに失敗する
+    bool fetch(core::Environment search, std::function<void(GitSyncResult)> done);
+    // git pull --ff-only。マージもリベースもしない。fast-forward できなければ何も変えずに失敗する。実行中なら false
+    // branch は画面に出ているブランチ。今のものと違っていたら実行しない
+    bool pull(std::string branch, core::Environment search, std::function<void(GitSyncResult)> done);
+    // ローカルのブランチの一覧
+    void branches(core::Environment search, std::function<void(GitBranchList)> done);
+    // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
+    void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done);
+    // 1 ファイルの変更を捨てる。実行の直前に状態を読み直し、entry と違っていたら (画面が古い) 何もせず失敗する。
+    // 触るのは entry のパスだけ。リポジトリ全体の reset / checkout / clean はしない
+    void discard(GitEntry entry, std::function<void(GitDiscardResult)> done);
+    // 退避の一覧 (新しいものが先)
+    void stashList(std::function<void(GitStashList)> done);
+    // 変更 (未追跡も含む) を退避して作業ツリーをきれいにする。変更がなければ何もせず nothing
+    void stash(std::string message, std::function<void(GitStashResult)> done);
+    // 実行の直前に一覧を読み直し、expected (番号、時刻、説明) と同じものがなければ何もせず失敗する。
+    // apply は退避を残す。pop は、きれいに適用できたときだけ消す (衝突したら残る)。drop は消す。force はしない
+    void stashOp(StashOp op, GitStash expected, std::function<void(GitStashResult)> done);
+    // gh でリモートを作る: (リポジトリでなければ git init) → gh repo create で origin を足す → コミットがあれば push。
+    // gh の保存済みログインを使う。origin が既にあれば何も変えない
+    void createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done);
     // HEAD にあるファイルの中身を読む (未追跡・新規・バイナリ・リポジトリ外は tracked = false)
     void showHead(std::filesystem::path file, core::Environment search, std::function<void(GitHeadContent)> done);
 
@@ -88,6 +159,8 @@ private:
         size_t limit = SIZE_MAX;    // 標準出力がこれを超えたら止める
         std::filesystem::path exe;  // 空なら exe_ を使う
     };
+    // push / fetch / pull の 1 本の列。動いていれば始めず false
+    bool startNet(std::function<GitSyncResult()> work, std::function<void(GitSyncResult)> done);
     template <class T>
     void add(std::function<T()> work, std::function<void(T)> done);
     // ---- 以下は裏のスレッドだけ ----
@@ -99,7 +172,19 @@ private:
     GitLogPage readLog(int skip, int count, const core::Environment& search);
     std::string readCommitDiff(const std::string& hash);
     GitHeadContent readHead(const std::filesystem::path& file, const core::Environment& search);
-    GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
+    GitBranchList readBranches(const core::Environment& search);
+    GitSwitchResult makeSwitch(const std::string& name, bool create);
+    GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
+    GitDiscardResult makeDiscard(const GitEntry& expected);
+    GitStashList readStashes();
+    GitStashResult makeStash(const std::string& message);
+    GitStashResult makeStashOp(StashOp op, const GitStash& expected);
+    GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message, bool amend = false);
+    GitAmendInfo readAmendInfo();
+    GitSyncResult makeFetch(const core::Environment& search);
+    GitSyncResult makePull(const std::string& expected, const core::Environment& search);
+    // 取得などで使う git.exe と root_ を決める。見つからなければ説明を返す
+    std::string prepare(const core::Environment& search, std::filesystem::path& exe, std::filesystem::path& root);
     GitPushResult makePush(const std::string& expected, const core::Environment& search);
     std::string wholeFile(const std::string& path) const;
 

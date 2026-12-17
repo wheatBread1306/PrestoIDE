@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <set>
 #include <utility>
 
@@ -163,6 +164,14 @@ void GitClient::commit(std::vector<std::string> paths, std::string message, std:
     add<GitCommitResult>([this, paths = std::move(paths), message = std::move(message)] { return makeCommit(paths, message); }, std::move(done));
 }
 
+void GitClient::amendInfo(std::function<void(GitAmendInfo)> done) {
+    add<GitAmendInfo>([this] { return readAmendInfo(); }, std::move(done));
+}
+
+void GitClient::amend(std::vector<std::string> paths, std::string message, std::function<void(GitCommitResult)> done) {
+    add<GitCommitResult>([this, paths = std::move(paths), message = std::move(message)] { return makeCommit(paths, message, true); }, std::move(done));
+}
+
 bool GitClient::push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done) {
     {
         std::lock_guard lock(m_);
@@ -192,8 +201,74 @@ bool GitClient::push(std::string branch, core::Environment search, std::function
     return true;
 }
 
+bool GitClient::startNet(std::function<GitSyncResult()> work, std::function<void(GitSyncResult)> done) {
+    {
+        std::lock_guard lock(m_);
+        if (pushing_ || stop_) return false;
+        pushing_ = true;
+    }
+    if (pushThread_.joinable()) pushThread_.join();
+    pushThread_ = std::thread([this, work = std::move(work), done = std::move(done), post = post_, alive = std::weak_ptr<int>(alive_)] {
+        GitSyncResult result{};
+        try {
+            result = work();
+        } catch (const std::exception& e) {
+            OutputDebugStringA(e.what());
+            result = {};
+            result.output = e.what();
+        }
+        bool stopped = false;
+        {
+            std::lock_guard lock(m_);
+            pushing_ = false;
+            stopped = stop_;
+        }
+        if (stopped) return;
+        post([done = std::move(done), alive, result = std::move(result)]() mutable {
+            if (!alive.expired()) done(std::move(result));
+        });
+    });
+    return true;
+}
+
+bool GitClient::fetch(core::Environment search, std::function<void(GitSyncResult)> done) {
+    return startNet([this, search = std::move(search)] { return makeFetch(search); }, std::move(done));
+}
+
+bool GitClient::pull(std::string branch, core::Environment search, std::function<void(GitSyncResult)> done) {
+    return startNet([this, branch = std::move(branch), search = std::move(search)] { return makePull(branch, search); }, std::move(done));
+}
+
 void GitClient::showHead(fs::path file, core::Environment search, std::function<void(GitHeadContent)> done) {
     add<GitHeadContent>([this, file = std::move(file), search = std::move(search)] { return readHead(file, search); }, std::move(done));
+}
+
+void GitClient::branches(core::Environment search, std::function<void(GitBranchList)> done) {
+    add<GitBranchList>([this, search = std::move(search)] { return readBranches(search); }, std::move(done));
+}
+
+void GitClient::switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done) {
+    add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
+}
+
+void GitClient::stashList(std::function<void(GitStashList)> done) {
+    add<GitStashList>([this] { return readStashes(); }, std::move(done));
+}
+
+void GitClient::stash(std::string message, std::function<void(GitStashResult)> done) {
+    add<GitStashResult>([this, message = std::move(message)] { return makeStash(message); }, std::move(done));
+}
+
+void GitClient::stashOp(StashOp op, GitStash expected, std::function<void(GitStashResult)> done) {
+    add<GitStashResult>([this, op, expected = std::move(expected)] { return makeStashOp(op, expected); }, std::move(done));
+}
+
+void GitClient::discard(GitEntry entry, std::function<void(GitDiscardResult)> done) {
+    add<GitDiscardResult>([this, entry = std::move(entry)] { return makeDiscard(entry); }, std::move(done));
+}
+
+void GitClient::createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done) {
+    add<GitRemoteResult>([this, options = std::move(options), search = std::move(search)] { return makeRemote(options, search); }, std::move(done));
 }
 
 GitClient::Output GitClient::run(const Run& r) {
@@ -202,6 +277,7 @@ GitClient::Output GitClient::run(const Run& r) {
     for (const wchar_t* name : {L"GIT_DIR", L"GIT_WORK_TREE", L"GIT_INDEX_FILE", L"GIT_PREFIX"}) env.erase(name);
     env[L"GIT_TERMINAL_PROMPT"] = L"0";
     env[L"GIT_EDITOR"] = L"true";
+    env[L"GH_PROMPT_DISABLED"] = L"1";  // gh が対話を始めて止まらないように
     if (r.readOnly) env[L"GIT_OPTIONAL_LOCKS"] = L"0";
     core::ProcessOptions o;
     {
@@ -453,7 +529,139 @@ GitHeadContent GitClient::readHead(const fs::path& file, const core::Environment
     return {true, std::move(decoded->text)};
 }
 
-GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, const std::string& message) {
+GitBranchList GitClient::readBranches(const core::Environment& search) {
+    GitBranchList list;
+    if (!locate(search)) {
+        list.error = core::tr("Git のリポジトリではありません");
+        return list;
+    }
+    const Output o = run({root_, {L"branch", L"--no-color", L"--format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short)"}});
+    if (!o.ok()) {
+        list.error = o.text();
+        return list;
+    }
+    list.ok = true;
+    list.branches = parseBranches(o.out);
+    return list;
+}
+
+GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    if (create && !isValidBranchName(name)) return {false, core::trf("ブランチ名に使えない文字や形式です: {}", name)};
+    if (!create && (name.empty() || name.front() == '-')) return {false, core::trf("ブランチ名が正しくありません: {}", name)};
+    // --force や --discard-changes は付けない。作業中の変更と衝突すれば git が断る
+    Run r{root_, {L"switch"}};
+    r.args.push_back(create ? L"-c" : L"--no-guess");
+    r.args.push_back(core::toWide(name));
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;  // フックの長さは分からない
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitStashList GitClient::readStashes() {
+    GitStashList list;
+    if (exe_.empty() || root_.empty()) {
+        list.error = core::tr("Git のリポジトリではありません");
+        return list;
+    }
+    const Output o = run({root_, {L"-c", L"i18n.logOutputEncoding=UTF-8", L"stash", L"list", L"--format=%gd%x1f%ct%x1f%gs"}});
+    if (!o.ok()) {
+        list.error = o.text();
+        return list;
+    }
+    list.ok = true;
+    list.stashes = parseStashList(core::ensureUtf8(o.out));
+    return list;
+}
+
+GitStashResult GitClient::makeStash(const std::string& message) {
+    if (exe_.empty() || root_.empty()) return {false, false, core::tr("Git のリポジトリではありません")};
+    // 今の状態で決める。変更がなければ、空の退避は作らない
+    const GitSnapshot now = readStatus(true, {});
+    if (!now.repository || !now.error.empty()) return {false, false, now.error.empty() ? core::tr("Git のリポジトリではありません") : now.error};
+    if (now.status.entries.empty()) return {true, true, {}};
+    Run r{root_, {L"-c", L"i18n.commitEncoding=UTF-8"}};
+    for (const std::string& a : stashPushArgs(message)) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;
+    const Output o = run(r);
+    return {o.ok(), false, o.ok() ? std::string() : o.text()};
+}
+
+GitStashResult GitClient::makeStashOp(StashOp op, const GitStash& expected) {
+    if (exe_.empty() || root_.empty()) return {false, false, core::tr("Git のリポジトリではありません")};
+    // 確認の後に番号がずれていたら、別の退避を触りかねない
+    const GitStashList now = readStashes();
+    if (!now.ok) return {false, false, now.error};
+    const auto it = std::ranges::find_if(now.stashes, [&](const GitStash& s) {
+        return s.index == expected.index && s.time == expected.time && s.message == expected.message;
+    });
+    if (it == now.stashes.end()) return {false, false, core::tr("退避の一覧が変わっています。何も変えていません。一覧を開き直してください")};
+    const std::vector<std::string> args = stashArgs(op, now.stashes, expected.index);
+    if (args.empty()) return {false, false, core::tr("この退避は操作できません")};
+    Run r{root_, {}};
+    for (const std::string& a : args) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
+    const Output o = run(r);
+    return {o.ok(), false, o.ok() ? std::string() : o.text()};
+}
+
+GitDiscardResult GitClient::makeDiscard(const GitEntry& expected) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    // 確認を出した後に、ターミナルなどで状態が変わっていたら、確認した内容と違うものを捨てかねない
+    const GitSnapshot now = readStatus(true, {});
+    if (!now.repository || !now.error.empty()) return {false, now.error.empty() ? core::tr("Git のリポジトリではありません") : now.error};
+    const auto it = std::ranges::find_if(now.status.entries, [&](const GitEntry& e) {
+        return e.path == expected.path && e.oldPath == expected.oldPath && e.index == expected.index && e.work == expected.work &&
+               e.conflicted == expected.conflicted;
+    });
+    if (it == now.status.entries.end()) return {false, core::tr("ファイルの状態が変わっています。何も捨てていません。一覧を確かめてから、もう一度試してください")};
+    const DiscardPlan plan = planDiscard(*it);
+    const std::vector<std::string> args = discardArgs(plan);
+    if (args.empty()) return {false, core::tr("このファイルの変更は破棄できません")};
+    // どのパスも、リポジトリの中でなければ触らない
+    for (const std::string& p : plan.paths) {
+        const fs::path rel = (root_ / core::pathFromUtf8(p)).lexically_normal().lexically_relative(root_);
+        if (rel.empty() || rel == L"." || *rel.begin() == L"..") return {false, core::tr("リポジトリの外のパスは破棄できません")};
+    }
+    Run r{root_, {}};
+    for (const std::string& a : args) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitAmendInfo GitClient::readAmendInfo() {
+    if (exe_.empty() || root_.empty()) return {false, {}, {}, core::tr("Git のリポジトリではありません")};
+    GitAmendInfo info;
+    if (!run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok()) {
+        info.ok = true;  // コミットがまだない
+        return info;
+    }
+    info.inputs.hasCommit = true;
+    const Output parent2 = run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD^2"}});
+    info.inputs.isMerge = parent2.ok();
+    Run msg{root_, {L"-c", L"i18n.logOutputEncoding=UTF-8", L"log", L"-1", L"--format=%B"}};
+    const Output m = run(msg);
+    if (!m.ok()) {
+        info.error = m.text();
+        return info;
+    }
+    info.message = core::ensureUtf8(m.out);
+    while (!info.message.empty() && (info.message.back() == '\n' || info.message.back() == '\r')) info.message.pop_back();
+    // 追跡ブランチから辿れるなら、もう push 済み (直すと force push が要る)
+    const Output remote = run({root_, {L"branch", L"-r", L"--contains", L"HEAD"}});
+    if (!remote.ok()) {
+        info.error = remote.text();
+        return info;
+    }
+    info.inputs.pushed = !lines(remote.out).empty() && remote.out.find_first_not_of(" \t\r\n") != std::string::npos;
+    info.ok = true;
+    return info;
+}
+
+GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, const std::string& message, bool amend) {
     if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
     // 保存した直後や、ターミナルで git を使った直後でも、今の状態で決める
     const GitSnapshot now = readStatus(true, {});
@@ -472,7 +680,8 @@ GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, con
         if (!gone) committed.push_back(e.path);
         if (renamed) committed.push_back(e.oldPath);
     }
-    if (staged.empty() && committed.empty()) return {false, core::tr("コミットする変更がありません")};
+    if (staged.empty() && committed.empty() && !amend) return {false, core::tr("コミットする変更がありません")};
+    if (amend && !run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok()) return {false, core::tr("修正するコミットがありません")};
     if (!staged.empty()) {  // パスなしの git add -A は全部を足してしまう
         TempFile file;
         Run r{root_, {L"add", L"-A"}};
@@ -480,13 +689,15 @@ GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, con
         if (!addPaths(r.args, staged, file)) return {false, core::tr("一時ファイルを書けません")};
         if (const Output o = run(r); !o.ok()) return {false, o.text()};
     }
-    if (committed.empty()) return {false, core::tr("コミットする変更がありません")};
+    if (committed.empty() && !amend) return {false, core::tr("コミットする変更がありません")};
     TempFile file;
     Run r{root_, {L"-c", L"i18n.commitEncoding=UTF-8", L"commit", L"--only", L"-F", L"-"}};
+    // メッセージだけを直すときは、index にある別の変更を巻き込まない (--only にパスなし)
+    if (amend) r.args.insert(r.args.begin() + 3, L"--amend");
     r.readOnly = false;
     r.input = message;
     r.timeoutMs = INFINITE;  // フックの長さは分からない
-    if (!addPaths(r.args, committed, file)) return {false, core::tr("一時ファイルを書けません")};
+    if (!committed.empty() && !addPaths(r.args, committed, file)) return {false, core::tr("一時ファイルを書けません")};
     const Output o = run(r);
     return {o.ok(), o.ok() ? std::string() : o.text()};
 }
@@ -565,6 +776,197 @@ GitPushResult GitClient::makePush(const std::string& expected, const core::Envir
     std::string text = o.text();
     const bool rejected = isPushRejected(text);
     return {false, rejected, std::move(text)};
+}
+
+std::string GitClient::prepare(const core::Environment& search, fs::path& exe, fs::path& root) {
+    {
+        std::lock_guard lock(m_);
+        exe = exe_;
+        root = root_;
+    }
+    if (exe.empty()) exe = core::findOnPath(search, L"git.exe");
+    if (exe.empty()) return core::tr("git.exe が見つかりません");
+    if (root.empty()) {
+        Run r{folder_, {L"rev-parse", L"--show-toplevel"}};
+        r.exe = exe;
+        const Output o = run(r);
+        const auto found = lines(o.out);
+        if (!o.ok() || found.empty()) return core::tr("Git のリポジトリではありません");
+        root = core::pathFromUtf8(trimCr(found[0])).make_preferred();
+    }
+    return {};
+}
+
+GitSyncResult GitClient::makeFetch(const core::Environment& search) {
+    GitSyncResult result;
+    fs::path exe, root;
+    if (std::string why = prepare(search, exe, root); !why.empty()) {
+        result.output = std::move(why);
+        return result;
+    }
+    const auto runGit = [&](std::vector<std::wstring> args, bool readOnly, DWORD timeoutMs) {
+        Run r{root, std::move(args)};
+        r.readOnly = readOnly;
+        r.timeoutMs = timeoutMs;
+        r.exe = exe;
+        return run(r);
+    };
+    // リモートの参照が動いたかを、前後で比べて知る
+    const auto refs = [&] { return runGit({L"for-each-ref", L"--format=%(objectname) %(refname)", L"refs/remotes"}, true, 60000).out; };
+    const std::string before = refs();
+    // 追跡先があればそのリモート、なければ origin。リベースやマージはしない
+    const Output o = runGit({L"fetch"}, false, kPushTimeoutMs);
+    if (!o.ok()) {
+        result.output = o.text();
+        result.failure = classifySyncFailure(result.output);
+        return result;
+    }
+    result.ok = true;
+    result.changed = refs() != before;
+    result.output = o.text();
+    if (o.err.empty() && o.out.empty()) result.output.clear();
+    return result;
+}
+
+GitSyncResult GitClient::makePull(const std::string& expected, const core::Environment& search) {
+    GitSyncResult result;
+    fs::path exe, root;
+    if (std::string why = prepare(search, exe, root); !why.empty()) {
+        result.output = std::move(why);
+        return result;
+    }
+    const auto runGit = [&](std::vector<std::wstring> args, bool readOnly, DWORD timeoutMs) {
+        Run r{root, std::move(args)};
+        r.readOnly = readOnly;
+        r.timeoutMs = timeoutMs;
+        r.exe = exe;
+        return run(r);
+    };
+    const Output br = runGit({L"symbolic-ref", L"--short", L"-q", L"HEAD"}, true, 60000);
+    if (br.started && !br.timedOut && br.exitCode == 1) {
+        result.output = core::tr("ブランチにチェックアウトしていないためプルできません (detached HEAD)");
+        return result;
+    }
+    if (!br.ok()) {
+        result.output = br.text();
+        return result;
+    }
+    const auto names = lines(br.out);
+    const std::string branch = names.empty() ? std::string() : trimCr(names.front());
+    if (branch.empty()) {
+        result.output = core::tr("ブランチにチェックアウトしていないためプルできません (detached HEAD)");
+        return result;
+    }
+    if (branch != expected) {
+        result.output = core::trf("ブランチが {} に変わっています。確かめてから、もう一度プルしてください", branch);
+        return result;
+    }
+    const auto head = [&] {
+        const Output h = runGit({L"rev-parse", L"-q", L"--verify", L"HEAD"}, true, 60000);
+        const auto l = lines(h.out);
+        return h.ok() && !l.empty() ? trimCr(l.front()) : std::string();
+    };
+    const std::string before = head();
+    // --ff-only: fast-forward できなければ何も変えずに断る。--no-rebase: pull.rebase の設定があっても、リベースしない
+    const Output o = runGit({L"pull", L"--ff-only", L"--no-rebase"}, false, kPushTimeoutMs);
+    result.output = o.text();
+    if (!o.ok()) {
+        result.failure = classifySyncFailure(result.output);
+        return result;
+    }
+    result.ok = true;
+    const std::string after = head();
+    result.changed = after != before;
+    if (result.changed && !before.empty()) {
+        const Output n = runGit({L"rev-list", L"--count", core::toWide(before + ".." + after)}, true, 60000);
+        const auto l = lines(n.out);
+        if (n.ok() && !l.empty()) result.commits = std::atoi(trimCr(l.front()).c_str());
+    }
+    return result;
+}
+
+GitRemoteResult GitClient::makeRemote(const GhCreateOptions& options, const core::Environment& search) {
+    using Stage = GitRemoteResult::Stage;
+    GitRemoteResult result;
+    const auto fail = [&](Stage s, std::string output = {}) {
+        result.stage = s;
+        result.output = std::move(output);
+        return result;
+    };
+    if (!isValidRepoName(options.name)) return fail(Stage::CreateFailed, core::trf("リポジトリ名に使えない文字や形式です: {}", options.name));
+    if (exe_.empty()) {
+        fs::path found = core::findOnPath(search, L"git.exe");
+        std::lock_guard lock(m_);
+        exe_ = std::move(found);
+    }
+    if (exe_.empty()) return fail(Stage::NoGit);
+
+    // gh は git と同じ PATH から探し、標準の場所 (C:\Program Files\GitHub CLI) も見る
+    core::Environment ghSearch = search;
+    const core::Environment current = core::currentEnvironment();
+    for (const wchar_t* var : {L"ProgramFiles", L"ProgramW6432"}) {
+        const auto it = current.find(var);
+        if (it != current.end() && !it->second.empty()) core::prependPath(ghSearch, fs::path(it->second) / L"GitHub CLI");
+    }
+    const fs::path gh = core::findOnPath(ghSearch, L"gh.exe");
+    if (gh.empty()) return fail(Stage::GhMissing);
+
+    // ログインの確認。保存してある認証を gh が読むだけで、こちらはトークンを持たない
+    {
+        Run r{folder_, {L"auth", L"status"}};
+        r.exe = gh;
+        r.timeoutMs = 30000;
+        const Output o = run(r);
+        if (!o.started) return fail(Stage::GhMissing, o.err);
+        if (!parseGhAuthStatus(o.exitCode, o.out + o.err).loggedIn) return fail(Stage::NotLoggedIn);
+    }
+
+    const bool isRepository = locate(search);
+    bool hasOrigin = false, hasCommits = false;
+    if (isRepository) {
+        const Output remotes = run({root_, {L"remote"}});
+        if (!remotes.ok()) return fail(Stage::CreateFailed, remotes.text());
+        for (const auto line : lines(remotes.out))
+            if (trimCr(line) == "origin") hasOrigin = true;
+        hasCommits = run({root_, {L"rev-parse", L"--verify", L"-q", L"HEAD"}}).ok();
+    }
+    result.hasCommits = hasCommits;
+    const RemotePlan plan = planRemote(isRepository, hasOrigin, hasCommits);
+    if (plan.originExists) return fail(Stage::OriginExists);
+
+    for (const RemoteStep step : plan.steps) {
+        if (step == RemoteStep::Init) {
+            Run r{folder_, {L"init"}};
+            r.readOnly = false;
+            const Output o = run(r);
+            if (!o.ok() || !locate(search)) return fail(Stage::InitFailed, o.ok() ? core::tr("Git のリポジトリではありません") : o.text());
+            result.initialized = true;
+        } else if (step == RemoteStep::Create) {
+            Run r{root_, {}};
+            for (const std::string& a : ghCreateArgs(options)) r.args.push_back(core::toWide(a));
+            r.exe = gh;
+            r.readOnly = false;
+            r.timeoutMs = 120000;
+            const Output o = run(r);
+            if (!o.ok()) {
+                const std::string text = o.text();
+                switch (classifyGhCreateFailure(o.err + o.out)) {
+                case GhFailure::NameTaken: return fail(Stage::NameTaken, text);
+                case GhFailure::NotLoggedIn: return fail(Stage::NotLoggedIn, text);
+                default: return fail(Stage::CreateFailed, text);
+                }
+            }
+        } else {
+            const Output br = run({root_, {L"symbolic-ref", L"--short", L"-q", L"HEAD"}});
+            const auto names = lines(br.out);
+            const std::string branch = br.ok() && !names.empty() ? trimCr(names.front()) : std::string();
+            const GitPushResult p = makePush(branch, search);
+            if (!p.ok) return fail(Stage::PushFailed, p.output);
+            result.pushed = true;
+        }
+    }
+    result.stage = Stage::Done;
+    return result;
 }
 
 }  // namespace app

@@ -72,6 +72,41 @@ TEST_CASE("大きすぎる差分は 1 つにまとめる") {
     REQUIRE(r.size() == 1);
     CHECK(r[0] == LineChange{0, 1500, ChangeKind::Modified});
 }
+TEST_CASE("ガターの印: 行ごとの種類に直す") {
+    using editor::gutterMarks;
+    CHECK(gutterMarks({}, 0).empty());
+    CHECK(gutterMarks({{0, 1, ChangeKind::Added}}, -1).empty());
+    {
+        const auto m = gutterMarks({}, 3);
+        REQUIRE(m.size() == 3);
+        for (const auto& e : m) CHECK_FALSE(e.has_value());
+    }
+    {
+        const auto m = gutterMarks({{1, 2, ChangeKind::Added}, {4, 1, ChangeKind::Modified}, {5, 1, ChangeKind::Deleted}}, 6);
+        REQUIRE(m.size() == 6);
+        CHECK_FALSE(m[0].has_value());
+        CHECK(m[1] == ChangeKind::Added);
+        CHECK(m[2] == ChangeKind::Added);
+        CHECK_FALSE(m[3].has_value());
+        CHECK(m[4] == ChangeKind::Modified);
+        CHECK(m[5] == ChangeKind::Deleted);
+    }
+    // 範囲外は切り詰める。Deleted は最終行に付く。Added / Modified は Deleted より優先
+    {
+        const auto m = gutterMarks({{1, 10, ChangeKind::Modified}, {9, 1, ChangeKind::Deleted}, {2, 1, ChangeKind::Deleted}}, 3);
+        REQUIRE(m.size() == 3);
+        CHECK(m[1] == ChangeKind::Modified);
+        CHECK(m[2] == ChangeKind::Modified);
+    }
+    // diffLines の結果をそのまま渡せる
+    {
+        const auto m = gutterMarks(diffLines("1\n2\n3\n4\n5\n6\n", "1\nTWO\n3\n4\n4.5\n5\n"), 6);
+        REQUIRE(m.size() == 6);
+        CHECK(m[1] == ChangeKind::Modified);
+        CHECK(m[4] == ChangeKind::Added);
+        CHECK(m[5].has_value());
+    }
+}
 #else
 TEST_CASE("未実装") { FAIL("editor/line_diff.cpp がない"); }
 #endif
