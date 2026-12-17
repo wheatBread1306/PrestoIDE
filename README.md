@@ -1,0 +1,136 @@
+<div align="center">
+  <img src="res/prestoide.svg" alt="PrestoIDE" width="96" height="96">
+  <h1>PrestoIDE</h1>
+  <p>English | <a href="README.ja.md">日本語</a></p>
+</div>
+
+A lightweight, native Windows C++ IDE that gives you code completion, building, running, debugging, and assembly inspection simply by opening a folder.  
+Built in **C++20 / Win32** with no JVM or browser engine for the core editor.
+
+```text
+PrestoIDE.exe [folder or file]
+```
+
+> Pass `--new-window` to open the welcome screen even if another PrestoIDE window is already open.
+
+## Why PrestoIDE?
+
+- **Fast & Lightweight Native Core**: Targets < 200 ms startup (~100 ms median measured) and < 50 MB core memory (~14–24 MB measured).
+- **Zero-Config CMake & Ninja**: Automatically detects MSVC and LLVM (`clang-cl`), and builds using bundled CMake and Ninja without modifying your `PATH`. Folders without a `CMakeLists.txt` can still build and run single `.cpp` files.
+- **Everything Included**: Bundles CMake, Ninja, `clangd`, and `CodeLLDB` out of the box—just install MSVC separately.
+
+## Features
+
+### C++ Editing & Intelligence (`clangd` + Scintilla)
+- Code completion, go-to-definition, find references, rename symbol, and document formatting
+- `clang-tidy` diagnostics and quick fixes (`Alt+Enter`)
+- CLion-style inline type hints for `auto` variables and lambdas
+- Occurrence highlighting, overview scrollbar strip with diagnostics/Git markers, and file-type icons & colors
+
+### Build, Run & Debug (`CodeLLDB`)
+- 6 automatic build configurations: `Dev` / `Release` / `RelWithDebInfo` × `MSVC` / `LLVM` (`clang-cl`), or follows `CMakePresets.json` if present
+- Integrated debugger with breakpoints, step over/into/out, call stack, variables, registers, disassembly view, and instruction-level stepping
+- **Release Assembly View (`Alt+2`)**: Inspect correlated Release assembly side-by-side with source lines (or live disassembly while paused in the debugger)
+
+### Workspace & Built-in Tools
+- **Split Editor Groups**: Drag and drop tabs to reorder, move across groups, or split horizontally/vertically
+- **Built-in Terminal**: ConPTY + `libvterm` terminal with `Ctrl+Click` to open URLs and file paths (`file.cpp:12` or `docs/file.md`)
+- **Git Integration**: Status, diff view, commit, read-only history graph, unpushed commit list, and push
+- **Full-Text Search, Markdown Preview & Embedded Browser**: Search across files, preview Markdown with synchronized scrolling, and run Emscripten `.html` targets in an embedded WebView2 browser
+- **Project Templates**: Built-in presets (Console, Win32 GUI, WebAssembly/Emscripten) plus custom `{{name}}` templates
+- **Bilingual UI**: Switch between English and Japanese (`≡` → View → Change Display Language)
+
+### AI Integration, Agents & Plugins
+- **Built-in MCP Server (`PrestoIDE.exe --mcp`)**: Exposes editor selection, diagnostics, file operations, and `openDiff` review tabs over Claude Code lock files and named pipes
+- **Agent Workspace**: Manage parallel `git worktree` tasks with embedded terminals, waiting-for-input badges, read-only diff review, `--no-ff` merges, and conversation branching (Claude Code `.jsonl` session fork)
+- **Out-of-Process Plugin SDK (`sdk/presto_plugin.h`)**: Stdio JSON-RPC plugins that can embed their own windows into editor tabs, including a bundled **DSP Scope** plugin (`sdk/presto_dsp.h`)
+- **Bundled Web Plugin (JavaScript / TypeScript)**: Declarative `plugin.json` extension providing `tsgo` LSP support (JS/TS/JSX/TSX), `js-debug` Node.js debugging, `package.json` target detection, and syntax highlighting for `.astro`, `.vue`, and `.svelte`
+- **Discord Rich Presence**: Optional status display (Off / App only / Project & file name)
+
+## Installation
+
+Run `dist/PrestoIDE-Setup-<version>.exe`.
+
+- Installs per-user into `%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` (no administrator privileges required, `PATH` is untouched).
+- Bundles **CMake**, **Ninja**, **clangd**, and **CodeLLDB**.
+- **Requirement**: Install a C++ compiler separately (**Visual Studio Build Tools** / MSVC).
+
+## Key Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+F9` / `Shift+F10` / `Shift+F9` | Build / Run / Debug |
+| `F8` / `F7` / `Shift+F8` / `F9` / `Ctrl+F2` | Step over / Step into / Step out / Continue / Stop |
+| `Alt+2` | Open Release assembly side-by-side (or disassembly when paused) |
+| `Alt+F12` | Toggle terminal |
+| `Ctrl+B` / `F10` | Go to definition / Switch header & source |
+| `Shift+F6` / `Alt+F7` | Rename symbol / Find references |
+| `Ctrl+Shift+F` / `Ctrl+Alt+L` | Find in files / Format document |
+| `Alt+Enter` | Show quick fixes for warnings and errors |
+| `Alt+1` | Toggle file tree |
+| `Ctrl+J` | Toggle bottom panel |
+| `Ctrl+S` | Save all |
+
+Every command is also accessible from the top-left `≡` menu.
+
+## CLI (`probe`)
+
+A lightweight command-line companion for quick checks and AI agents:
+
+```text
+probe errors <folder>                      Print errors and warnings concisely
+probe build  <folder> [target]             Build the project or target
+probe run    <folder> <target>             Run a target
+probe asm    <folder> <source>             Generate correlated Release assembly
+probe debug  <folder> <target> <file:line> Run debugger up to file:line
+```
+
+> Supports `--lang ja|en` to override output language.
+
+## Building from Source
+
+Requirements: Windows 10/11, **MSVC (Visual Studio Build Tools)**, PowerShell (`pwsh`), and **NSIS** (only required for `package.ps1`).
+
+```powershell
+pwsh -File scripts/fetch-tools.ps1      # Download pinned CMake, Ninja, clangd, CodeLLDB, WebView2 SDK
+pwsh -File scripts/build.ps1            # Build Release into build/
+pwsh -File scripts/build.ps1 -Test .    # Run ctest suite
+pwsh -File scripts/package.ps1          # Create installer in dist/ (requires NSIS)
+```
+
+## Project Structure
+
+- `src/core`, `src/project`, `src/rpc` — Core utilities, process/job management, CMake & toolchain detection, JSON-RPC
+- `src/lsp`, `src/dap`, `src/asm` — `clangd` client, `CodeLLDB` client, assembly generation & line mapping
+- `src/terminal`, `src/mcp` — ConPTY + `libvterm` terminal, MCP server
+- `src/ui`, `src/editor`, `src/app` — Win32 UI widgets, Scintilla editor, application features
+- `src/probe` — CLI `probe` executable
+- `sdk/`, `samples/` — Plugin SDK (`presto_plugin.h`, `presto_dsp.h`) and sample plugins
+- `third_party/` — Vendored core dependencies
+
+## Third-Party Libraries & Tools
+
+Core libraries compiled into `PrestoIDE`:
+
+| Name | Version | License |
+|---|---|---|
+| Scintilla | 5.7.0 | HPND-style |
+| Lexilla | 5.6.0 | HPND-style |
+| libvterm | 0.3.3 | MIT |
+| md4c | 0.6.0 | MIT |
+| Seti UI Font | `2d6c5e6` | MIT |
+| WebView2 SDK | 1.0.4402.50 | BSD-style |
+| doctest (tests only) | 2.5.3 | MIT |
+
+External tools fetched by `scripts/fetch-tools.ps1` and bundled in the installer:
+
+| Name | Version | License |
+|---|---|---|
+| CMake | 4.5.1 | BSD-3-Clause |
+| Ninja | 1.13.2 | Apache-2.0 |
+| clangd | 23.1.0 | Apache-2.0 (with LLVM Exception) |
+| CodeLLDB | 1.12.3 | MIT |
+
+## License
+
+[MIT License](LICENSE) © 2026 wheatBread1306
