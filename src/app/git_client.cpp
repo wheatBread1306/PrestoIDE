@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <set>
 #include <utility>
 
@@ -190,6 +191,44 @@ bool GitClient::push(std::string branch, core::Environment search, std::function
         });
     });
     return true;
+}
+
+bool GitClient::startNet(std::function<GitSyncResult()> work, std::function<void(GitSyncResult)> done) {
+    {
+        std::lock_guard lock(m_);
+        if (pushing_ || stop_) return false;
+        pushing_ = true;
+    }
+    if (pushThread_.joinable()) pushThread_.join();
+    pushThread_ = std::thread([this, work = std::move(work), done = std::move(done), post = post_, alive = std::weak_ptr<int>(alive_)] {
+        GitSyncResult result{};
+        try {
+            result = work();
+        } catch (const std::exception& e) {
+            OutputDebugStringA(e.what());
+            result = {};
+            result.output = e.what();
+        }
+        bool stopped = false;
+        {
+            std::lock_guard lock(m_);
+            pushing_ = false;
+            stopped = stop_;
+        }
+        if (stopped) return;
+        post([done = std::move(done), alive, result = std::move(result)]() mutable {
+            if (!alive.expired()) done(std::move(result));
+        });
+    });
+    return true;
+}
+
+bool GitClient::fetch(core::Environment search, std::function<void(GitSyncResult)> done) {
+    return startNet([this, search = std::move(search)] { return makeFetch(search); }, std::move(done));
+}
+
+bool GitClient::pull(std::string branch, core::Environment search, std::function<void(GitSyncResult)> done) {
+    return startNet([this, branch = std::move(branch), search = std::move(search)] { return makePull(branch, search); }, std::move(done));
 }
 
 void GitClient::showHead(fs::path file, core::Environment search, std::function<void(GitHeadContent)> done) {
@@ -608,6 +647,113 @@ GitPushResult GitClient::makePush(const std::string& expected, const core::Envir
     std::string text = o.text();
     const bool rejected = isPushRejected(text);
     return {false, rejected, std::move(text)};
+}
+
+std::string GitClient::prepare(const core::Environment& search, fs::path& exe, fs::path& root) {
+    {
+        std::lock_guard lock(m_);
+        exe = exe_;
+        root = root_;
+    }
+    if (exe.empty()) exe = core::findOnPath(search, L"git.exe");
+    if (exe.empty()) return core::tr("git.exe が見つかりません");
+    if (root.empty()) {
+        Run r{folder_, {L"rev-parse", L"--show-toplevel"}};
+        r.exe = exe;
+        const Output o = run(r);
+        const auto found = lines(o.out);
+        if (!o.ok() || found.empty()) return core::tr("Git のリポジトリではありません");
+        root = core::pathFromUtf8(trimCr(found[0])).make_preferred();
+    }
+    return {};
+}
+
+GitSyncResult GitClient::makeFetch(const core::Environment& search) {
+    GitSyncResult result;
+    fs::path exe, root;
+    if (std::string why = prepare(search, exe, root); !why.empty()) {
+        result.output = std::move(why);
+        return result;
+    }
+    const auto runGit = [&](std::vector<std::wstring> args, bool readOnly, DWORD timeoutMs) {
+        Run r{root, std::move(args)};
+        r.readOnly = readOnly;
+        r.timeoutMs = timeoutMs;
+        r.exe = exe;
+        return run(r);
+    };
+    // リモートの参照が動いたかを、前後で比べて知る
+    const auto refs = [&] { return runGit({L"for-each-ref", L"--format=%(objectname) %(refname)", L"refs/remotes"}, true, 60000).out; };
+    const std::string before = refs();
+    // 追跡先があればそのリモート、なければ origin。リベースやマージはしない
+    const Output o = runGit({L"fetch"}, false, kPushTimeoutMs);
+    if (!o.ok()) {
+        result.output = o.text();
+        result.failure = classifySyncFailure(result.output);
+        return result;
+    }
+    result.ok = true;
+    result.changed = refs() != before;
+    result.output = o.text();
+    if (o.err.empty() && o.out.empty()) result.output.clear();
+    return result;
+}
+
+GitSyncResult GitClient::makePull(const std::string& expected, const core::Environment& search) {
+    GitSyncResult result;
+    fs::path exe, root;
+    if (std::string why = prepare(search, exe, root); !why.empty()) {
+        result.output = std::move(why);
+        return result;
+    }
+    const auto runGit = [&](std::vector<std::wstring> args, bool readOnly, DWORD timeoutMs) {
+        Run r{root, std::move(args)};
+        r.readOnly = readOnly;
+        r.timeoutMs = timeoutMs;
+        r.exe = exe;
+        return run(r);
+    };
+    const Output br = runGit({L"symbolic-ref", L"--short", L"-q", L"HEAD"}, true, 60000);
+    if (br.started && !br.timedOut && br.exitCode == 1) {
+        result.output = core::tr("ブランチにチェックアウトしていないためプルできません (detached HEAD)");
+        return result;
+    }
+    if (!br.ok()) {
+        result.output = br.text();
+        return result;
+    }
+    const auto names = lines(br.out);
+    const std::string branch = names.empty() ? std::string() : trimCr(names.front());
+    if (branch.empty()) {
+        result.output = core::tr("ブランチにチェックアウトしていないためプルできません (detached HEAD)");
+        return result;
+    }
+    if (branch != expected) {
+        result.output = core::trf("ブランチが {} に変わっています。確かめてから、もう一度プルしてください", branch);
+        return result;
+    }
+    const auto head = [&] {
+        const Output h = runGit({L"rev-parse", L"-q", L"--verify", L"HEAD"}, true, 60000);
+        const auto l = lines(h.out);
+        return h.ok() && !l.empty() ? trimCr(l.front()) : std::string();
+    };
+    const std::string before = head();
+    // --ff-only: fast-forward できなければ何も変えずに断る。--no-rebase: pull.rebase の設定があっても、リベースしない
+    const Output o = runGit({L"pull", L"--ff-only", L"--no-rebase"}, false, kPushTimeoutMs);
+    result.output = o.text();
+    if (!o.ok()) {
+        result.failure = classifySyncFailure(result.output);
+        return result;
+    }
+    result.ok = true;
+    const std::string after = head();
+    result.changed = after != before;
+    if (result.changed && !before.empty()) {
+        const Output n = runGit({L"rev-list", L"--count", core::toWide(before + ".." + after)}, true, 60000);
+        const auto l = lines(n.out);
+        if (n.ok() && !l.empty()) result.commits = std::atoi(trimCr(l.front()).c_str());
+    }
+    return result;
 }
 
 GitRemoteResult GitClient::makeRemote(const GhCreateOptions& options, const core::Environment& search) {

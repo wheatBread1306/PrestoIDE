@@ -217,7 +217,89 @@ def branches(app):
     git("checkout", "--", "topic.txt")
 
 
+def pull(app):
+    # 二つ目のクローンから origin (一時フォルダの bare) の topic を進める。ネットワークには出ない
+    other = work / "other"
+    bare = work / "origin.git"
+    assert git("rev-parse", "--abbrev-ref", "HEAD").strip() == "topic"
+    git("fetch", "origin", cwd=other)
+    git("checkout", "-B", "topic", "origin/topic", cwd=other)
+    (other / "topic.txt").write_text("from other 1\n", "utf-8")
+    git("commit", "-am", "other topic 1", cwd=other)
+    git("push", "origin", "topic", cwd=other)
+    git("reset", "--hard", "origin/topic")  # フォークだけに送ったコミットを外し、origin と同じところから始める
+    app.open(proj / "topic.txt", 0, 0)
+    local = git("rev-parse", "HEAD").strip()
+
+    # フェッチ: 追跡ブランチだけが進み、作業ツリーと HEAD は変わらない
+    app.ask("git", fetch=True)
+    s = app.wait("フェッチ", lambda s: not s["git"]["syncing"] and "\u2193" in s["status"]["git"] and s, 20)
+    c.ok("フェッチで追跡ブランチが進む", git("rev-parse", "origin/topic").strip() == git("rev-parse", "refs/heads/topic", cwd=bare).strip())
+    c.ok("フェッチは HEAD とファイルを変えない", git("rev-parse", "HEAD").strip() == local and (proj / "topic.txt").read_text("utf-8").strip() == "topic")
+    app.shot("git_fetched")
+
+    # プル: fast-forward で取り込み、開いているエディターにも反映される
+    app.ask("git", pull=True)
+    s = app.wait("プル", lambda s: not s["git"]["syncing"] and "\u2193" not in s["status"]["git"] and s, 20)
+    c.ok("プルで HEAD が進む", git("rev-parse", "HEAD").strip() == git("rev-parse", "origin/topic").strip())
+    c.ok("マージコミットは作らない", len(git("rev-list", "--parents", "-1", "HEAD").split()) == 2)
+    c.ok("ファイルが更新される", (proj / "topic.txt").read_text("utf-8").strip() == "from other 1")
+    s = app.wait("開いているエディターが更新される", lambda s: app.text().strip() == "from other 1" and s, 10)
+    c.ok("プルの結果が出る", "topic.txt" in s["git"]["output"], s["git"]["output"])
+    app.shot("git_pulled")
+
+    # もう一度プル: 何も変わらない
+    head = git("rev-parse", "HEAD").strip()
+    app.ask("git", pull=True)
+    app.wait("最新のままプル", lambda s: not s["git"]["syncing"], 20)
+    c.ok("最新のときは何も変えない", git("rev-parse", "HEAD").strip() == head)
+
+    # 分かれた履歴: 強制せず、git の理由を見せる
+    (other / "other.txt").write_text("remote side\n", "utf-8")
+    git("add", "other.txt", cwd=other)
+    git("commit", "-m", "other topic 2", cwd=other)
+    git("push", "origin", "topic", cwd=other)
+    (proj / "mine.txt").write_text("local side\n", "utf-8")
+    git("add", "mine.txt")
+    git("commit", "-m", "mine diverged")
+    mine = git("rev-parse", "HEAD").strip()
+    app.ask("git", fetch=True)
+    app.wait("分かれる前のフェッチ", lambda s: not s["git"]["syncing"], 20)
+    app.ask("git", pull=True)
+    s = app.wait("分かれていて失敗", lambda s: not s["git"]["syncing"] and s["git"]["output"] and s, 20)
+    c.ok("分かれたときは何も変えない", git("rev-parse", "HEAD").strip() == mine and not (proj / "other.txt").exists())
+    c.ok("マージの途中にならない", not (proj / ".git" / "MERGE_HEAD").exists() and not git("status", "--porcelain"))
+    c.ok("git の理由が出る", "fast-forward" in s["git"]["output"].lower() or "diverge" in s["git"]["output"].lower(), s["git"]["output"])
+
+    # 作業中の変更が上書きされるときも、強制しない
+    git("reset", "--hard", "origin/topic~1")
+    (other / "topic.txt").write_text("from other 3\n", "utf-8")
+    git("commit", "-am", "other topic 3", cwd=other)
+    git("pull", "--no-rebase", "--no-edit", cwd=other)
+    git("push", "origin", "topic", cwd=other)
+    app.ask("git", fetch=True)
+    app.wait("上書き前のフェッチ", lambda s: not s["git"]["syncing"], 20)
+    (proj / "topic.txt").write_text("my edit\n", "utf-8")
+    app.wait("変更が一覧に出る", lambda s: any(e["path"] == "topic.txt" for e in s["git"]["entries"]), 15)
+    before = git("rev-parse", "HEAD").strip()
+    app.ask("git", pull=True)
+    s = app.wait("上書きで失敗", lambda s: not s["git"]["syncing"] and s["git"]["output"] and s, 20)
+    c.ok("上書きされるときは何も変えない", git("rev-parse", "HEAD").strip() == before and (proj / "topic.txt").read_text("utf-8").strip() == "my edit")
+    c.ok("git の理由が出る (上書き)", "topic.txt" in s["git"]["output"], s["git"]["output"])
+    git("checkout", "--", "topic.txt")
+
+    # 追跡先がなくても、フェッチはできる。プルは何もしない
+    git("branch", "--unset-upstream")
+    app.wait("追跡先なし", lambda s: s["git"]["upstream"] == "", 15)
+    before = git("rev-parse", "HEAD").strip()
+    app.ask("git", pull=True)
+    c.ok("追跡先なしのプルは何もしない", not app.state()["git"]["syncing"] and git("rev-parse", "HEAD").strip() == before)
+    app.ask("git", fetch=True)
+    app.wait("追跡先なしのフェッチ", lambda s: not s["git"]["syncing"], 20)
+    c.ok("追跡先なしでもフェッチできる", git("rev-parse", "origin/topic").strip() == git("rev-parse", "refs/heads/topic", cwd=bare).strip())
+
+
 with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
-    for f in (changes, commit, outside, history, push, branches):
+    for f in (changes, commit, outside, history, push, branches, pull):
         c.step(f.__name__, lambda: f(app))
 c.finish()

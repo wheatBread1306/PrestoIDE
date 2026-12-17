@@ -302,4 +302,37 @@ RemotePlan planRemote(bool isRepository, bool hasOrigin, bool hasCommits) {
     return p;
 }
 
+SyncFailure classifySyncFailure(std::string_view out) {
+    const auto has = [&](std::string_view needle) { return out.find(needle) != std::string_view::npos; };
+    // 分かれてしまったブランチ (fast-forward できない)
+    if (has("Not possible to fast-forward") || has("Diverging branches") || has("have diverged") || has("refusing to merge unrelated histories"))
+        return SyncFailure::Diverged;
+    // 作業中の変更や未追跡のファイルを上書きしてしまうとき
+    if (has("would be overwritten by merge") || has("would be overwritten by checkout") || has("Please commit your changes or stash them") ||
+        has("untracked working tree files would be overwritten"))
+        return SyncFailure::WouldOverwrite;
+    if (has("There is no tracking information") || has("no upstream configured") || has("has no upstream branch") ||
+        has("You asked to pull from the remote") || has("Your configuration specifies to merge with the ref"))
+        return SyncFailure::NoUpstream;
+    if (has("No remote repository specified") || has("No configured push destination") || has("does not appear to be a git repository") ||
+        has("No such remote"))
+        return SyncFailure::NoRemote;
+    if (has("Authentication failed") || has("could not read Username") || has("could not read Password") || has("Permission denied") ||
+        has("terminal prompts disabled") || has("Invalid username or password") || has("Host key verification failed") ||
+        has("Repository not found"))
+        return SyncFailure::Auth;
+    if (has("Could not resolve host") || has("unable to access") || has("Connection timed out") || has("Connection refused") ||
+        has("Could not read from remote repository") || has("Failed to connect") || has("Network is unreachable"))
+        return SyncFailure::Network;
+    return SyncFailure::Other;
+}
+
+SyncButtons syncButtons(const SyncInputs& in) {
+    SyncButtons b;
+    if (in.busy || !in.hasRemote) return b;
+    b.fetch = true;
+    b.pull = in.hasUpstream && !in.detached;
+    return b;
+}
+
 }  // namespace app

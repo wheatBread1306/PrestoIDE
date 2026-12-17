@@ -1,4 +1,4 @@
-// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧、未 push コミット一覧、メッセージ欄、コミット・push ボタン。差分と履歴は下の GitHistoryPanel が持つ
+// 左の「Git」パネル: 今のブランチ (押すと切り替え)、変更の一覧、未 push コミット一覧、メッセージ欄、コミット・push・フェッチ・プルのボタン。差分と履歴は下の GitHistoryPanel が持つ
 #pragma once
 #include <functional>
 #include <memory>
@@ -25,6 +25,8 @@ struct GitPushState {
     int unpushed = 0;
     int behind = 0;
     bool pushing = false;
+    bool syncing = false;  // フェッチかプルが動いている
+    bool blocked = false;  // コミット・ブランチの切り替え・GitHub への作成が動いている
 };
 
 class GitPanel : public ui::Widget {
@@ -55,7 +57,7 @@ public:
     void focusList();
     void focusMessage();
 
-    std::function<void()> shown, commit, push, openHistory, openBranches;
+    std::function<void()> shown, commit, push, fetch, pull, openHistory, openBranches;
     std::function<void(const GitEntry&)> selectionChanged, open;
     std::function<void(const std::string& hash)> unpushedSelected;
 
@@ -78,6 +80,8 @@ private:
     bool showPushButton() const;
     bool canPush() const;
     std::string pushLabel() const;
+    SyncButtons syncButtons() const;
+    std::string pullLabel() const;
 
     std::unique_ptr<ui::ListView> list_;          // ウィンドウの中身は、初めて見せるときに作る
     std::unique_ptr<ui::ListView> unpushedList_;  // push していないコミットの一覧
@@ -90,9 +94,10 @@ private:
     std::set<std::string> unchecked_;
     std::string selected_, selectedUnpushed_, note_;
     ui::Color noteColor_;
-    ui::Rect historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_;
+    ui::Rect fetchButton_, pullButton_, historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_;
     bool busy_ = false, hoverCommit_ = false, pressedCommit_ = false;
     bool hoverPush_ = false, pressedPush_ = false;
+    bool hoverFetch_ = false, pressedFetch_ = false, hoverPull_ = false, pressedPull_ = false;
     bool hoverHistory_ = false, pressedHistory_ = false;
     bool hoverBranch_ = false, pressedBranch_ = false;
 };

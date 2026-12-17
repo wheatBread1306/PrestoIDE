@@ -222,6 +222,16 @@ void GitPanel::setPushState(GitPushState state) {
 
 bool GitPanel::isDetached() const { return push_.branch.empty() || push_.branch == "(detached)"; }
 
+SyncButtons GitPanel::syncButtons() const {
+    return app::syncButtons({push_.hasRemote, !push_.upstream.empty() && !push_.upstreamGone, isDetached(),
+                             busy_ || push_.pushing || push_.syncing || push_.blocked});
+}
+
+std::string GitPanel::pullLabel() const {
+    if (push_.behind > 0) return core::trf("プル {}↓", push_.behind);
+    return core::tr("プル");
+}
+
 bool GitPanel::showPushButton() const {
     return mode_ == Mode::Ready && (push_.pushing || (push_.hasRemote && !isDetached()));
 }
@@ -299,6 +309,15 @@ void GitPanel::layout() {
         bottomY = pushY - 4;
     } else {
         pushButton_ = {};
+    }
+    if (mode_ == Mode::Ready && push_.hasRemote) {
+        const float syncY = std::max(bottomY - kButtonH, kHeaderH);
+        const float half = std::max((w - 4) / 2, 0.0f);
+        fetchButton_ = {kPad, syncY, half, kButtonH};
+        pullButton_ = {kPad + half + 4, syncY, half, kButtonH};
+        bottomY = syncY - 4;
+    } else {
+        fetchButton_ = pullButton_ = {};
     }
     const float buttonY = std::max(bottomY - kButtonH, kHeaderH);
     const float inputH = std::clamp((r.h - kHeaderH) * 0.20f, 44.0f, std::max(kMessageH, 44.0f));
@@ -390,6 +409,17 @@ void GitPanel::paint(ui::Canvas& c) {
         }
     }
 
+    if (fetchButton_.h > 0) {
+        const SyncButtons sb = syncButtons();
+        const auto draw = [&](const ui::Rect& r, bool on, bool hover, const std::string& label) {
+            c.fill(r, on && hover ? theme::hover : theme::panelBg, 4);
+            c.frame(r, on && hover ? theme::accent : theme::border, 4);
+            c.text(label, r.inset(4, 0), on ? theme::text : theme::textDisabled, ui::Font::Ui, ui::Align::Center);
+        };
+        draw(fetchButton_, sb.fetch, hoverFetch_, push_.syncing ? core::tr("取得しています...") : core::tr("フェッチ"));
+        draw(pullButton_, sb.pull, hoverPull_, pullLabel());
+    }
+
     if (!note_.empty()) c.text(note_, noteRect_, noteColor_, ui::Font::UiSmall);
 }
 
@@ -398,6 +428,8 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
     const bool active = list_ && mode_ != Mode::None && e.kind != Kind::Leave;
     const bool overCommit = active && mode_ == Mode::Ready && commitButton_.contains(e.x, e.y);
     const bool overPush = active && pushButton_.h > 0 && pushButton_.contains(e.x, e.y);
+    const bool overFetch = active && fetchButton_.h > 0 && fetchButton_.contains(e.x, e.y);
+    const bool overPull = active && pullButton_.h > 0 && pullButton_.contains(e.x, e.y);
     const bool overHistory = active && historyButton_.contains(e.x, e.y);
     const bool overBranch = active && mode_ == Mode::Ready && !push_.branch.empty() && branchButton_.contains(e.x, e.y);
     const bool c1 = std::exchange(hoverCommit_, overCommit) != overCommit;
@@ -409,18 +441,24 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
         stopTimer(kPushTip);
         if (overPush && push_.behind > 0) startTimer(kPushTip, 400);
     }
-    if (c1 || c2 || c3 || c4) invalidate();
+    const bool c5 = std::exchange(hoverFetch_, overFetch) != overFetch;
+    const bool c6 = std::exchange(hoverPull_, overPull) != overPull;
+    if (c1 || c2 || c3 || c4 || c5 || c6) invalidate();
     if (e.button != ui::MouseEvent::Button::Left) return;
     if (e.kind == Kind::Down) {
         ui::hideTip();
         stopTimer(kPushTip);
         pressedCommit_ = overCommit;
         pressedPush_ = overPush && canPush();
+        pressedFetch_ = overFetch && syncButtons().fetch;
+        pressedPull_ = overPull && syncButtons().pull;
         pressedHistory_ = overHistory;
         pressedBranch_ = overBranch && !busy_;
     } else if (e.kind == Kind::Up) {
         if (std::exchange(pressedCommit_, false) && overCommit && !busy_ && commit) commit();
         if (std::exchange(pressedPush_, false) && overPush && canPush() && push) push();
+        if (std::exchange(pressedFetch_, false) && overFetch && syncButtons().fetch && fetch) fetch();
+        if (std::exchange(pressedPull_, false) && overPull && syncButtons().pull && pull) pull();
         if (std::exchange(pressedHistory_, false) && overHistory && openHistory) openHistory();
         if (std::exchange(pressedBranch_, false) && overBranch && !busy_ && openBranches) openBranches();
     }

@@ -80,4 +80,22 @@ struct RemotePlan {
 // リポジトリでなければ git init、リモートを作り、コミットが 1 つでもあれば push する
 RemotePlan planRemote(bool isRepository, bool hasOrigin, bool hasCommits);
 
+// ---- フェッチとプル。ここも純粋な判断だけ ----
+
+// git fetch / git pull --ff-only が失敗したときの原因
+enum class SyncFailure { Other, Diverged, WouldOverwrite, NoUpstream, NoRemote, Auth, Network };
+// 失敗したときの git の出力 (標準エラーと標準出力) から原因を分ける
+SyncFailure classifySyncFailure(std::string_view out);
+struct SyncInputs {
+    bool hasRemote = false;
+    bool hasUpstream = false;  // 追跡先が設定されていて、リモートの枝も実在する
+    bool detached = false;
+    bool busy = false;  // フェッチ・プル・プッシュ・コミットなど、ほかの Git の操作が動いている
+};
+struct SyncButtons {
+    bool fetch = false, pull = false;
+};
+// フェッチはリモートがあれば、プルは追跡先のあるブランチだけ。操作が動いている間はどちらも押せない
+SyncButtons syncButtons(const SyncInputs& in);
+
 }  // namespace app

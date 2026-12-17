@@ -39,6 +39,13 @@ struct GitPushResult {
     bool rejected = false;  // 送り先が進んでいて拒否された
     std::string output;     // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitSyncResult {
+    bool ok = false;
+    SyncFailure failure = SyncFailure::Other;  // ok でないときの原因
+    bool changed = false;                      // フェッチなら新しい参照が来た。プルなら HEAD が進んだ
+    int commits = 0;                           // プルで取り込んだコミットの数
+    std::string output;                        // git の出力のまま (失敗の説明と、プルで何が変わったか)
+};
 struct GitBranchList {
     bool ok = false;
     std::vector<GitBranch> branches;
@@ -85,6 +92,12 @@ public:
     // 今のブランチを別スレッドで push する。実行中なら始めず false を返す
     // branch は画面に出ているブランチ。今のものと違っていたら送らない
     bool push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done);
+    // リモートから取ってくる (作業ツリーは変えない)。push と同じ 1 本の列で動くので、プッシュ中などは始めず false を返す。
+    // 対話は止めてあるので、認証が要るときは待たずに失敗する
+    bool fetch(core::Environment search, std::function<void(GitSyncResult)> done);
+    // git pull --ff-only。マージもリベースもしない。fast-forward できなければ何も変えずに失敗する。実行中なら false
+    // branch は画面に出ているブランチ。今のものと違っていたら実行しない
+    bool pull(std::string branch, core::Environment search, std::function<void(GitSyncResult)> done);
     // ローカルのブランチの一覧
     void branches(core::Environment search, std::function<void(GitBranchList)> done);
     // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
@@ -112,6 +125,8 @@ private:
         size_t limit = SIZE_MAX;    // 標準出力がこれを超えたら止める
         std::filesystem::path exe;  // 空なら exe_ を使う
     };
+    // push / fetch / pull の 1 本の列。動いていれば始めず false
+    bool startNet(std::function<GitSyncResult()> work, std::function<void(GitSyncResult)> done);
     template <class T>
     void add(std::function<T()> work, std::function<void(T)> done);
     // ---- 以下は裏のスレッドだけ ----
@@ -127,6 +142,10 @@ private:
     GitSwitchResult makeSwitch(const std::string& name, bool create);
     GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
     GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
+    GitSyncResult makeFetch(const core::Environment& search);
+    GitSyncResult makePull(const std::string& expected, const core::Environment& search);
+    // 取得などで使う git.exe と root_ を決める。見つからなければ説明を返す
+    std::string prepare(const core::Environment& search, std::filesystem::path& exe, std::filesystem::path& root);
     GitPushResult makePush(const std::string& expected, const core::Environment& search);
     std::string wholeFile(const std::string& path) const;
 

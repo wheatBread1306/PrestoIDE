@@ -1,5 +1,5 @@
-// Git の変更一覧・コミット・push・ブランチの切り替えと作成・gh での GitHub リモート作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
-// pull や変更の取り消しはターミナルに任せる。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
+// Git の変更一覧・コミット・push・フェッチ・プル・ブランチの切り替えと作成・gh での GitHub リモート作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
+// フェッチとプル (git pull --ff-only だけ。マージやリベースはしない) もここ。変更の取り消しはターミナルに任せる。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -69,6 +69,8 @@ public:
         };
         panel_.commit = [this] { commit(); };
         panel_.push = [this] { push(); };
+        panel_.fetch = [this] { fetch(); };
+        panel_.pull = [this] { pull(); };
         panel_.openHistory = [this] { openHistory(); };
         panel_.openBranches = [this] { openBranches(); };
         panel_.selectionChanged = [this](const GitEntry& e) {
@@ -115,7 +117,11 @@ public:
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.createRemote", core::tr("GitHub にリポジトリを作成…"), {}, [this] { createRemote(); },
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
-        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_ && !switching_ && !creatingRemote_; }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.fetch", core::tr("フェッチ"), {}, [this] { fetch(); },
+                               [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.pull", core::tr("プル"), {}, [this] { pull(); },
+                               [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !committing_ && !switching_ && !creatingRemote_; }, false, Focus::Other, Group::Git});
 
         shell_.panelShown.connect([this](const std::string& id) {
             if (id == "git") onHistoryShown();
@@ -425,6 +431,7 @@ private:
 
     void commit() {
         if (committing_ || !repository_) return;
+        if (syncing_) return refuse(core::tr("フェッチ・プルが終わってからコミットしてください"));
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからコミットしてください"));
         if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからコミットしてください"));
         shell_.editor().clearNotice("git");
@@ -441,10 +448,14 @@ private:
         }
         if (!shell_.editor().saveAll()) return refuse(core::tr("保存できないファイルがあります"));
         committing_ = true;
+        updatePushState();
+        shell_.refreshCommands();
         panel_.setBusy(true);
         panel_.setNote("", theme::textDim);
         git_.commit(std::move(paths), message, [this, message](const GitCommitResult& r) {
             committing_ = false;
+            updatePushState();
+            shell_.refreshCommands();
             panel_.setBusy(false);
             if (r.ok) {
                 if (panel_.message() == message) panel_.setMessage("");  // 待つ間に次を書き始めていたら残す
@@ -465,7 +476,7 @@ private:
 
     // ---- ブランチ ----
 
-    bool busyWithGit() const { return committing_ || pushing_ || switching_ || creatingRemote_; }
+    bool busyWithGit() const { return committing_ || pushing_ || syncing_ || switching_ || creatingRemote_; }
 
     void openBranches() {
         if (!repository_ || shell_.root().empty()) return;
@@ -508,10 +519,12 @@ private:
         if (!repository_ || busyWithGit()) return;
         shell_.editor().clearNotice("git");
         switching_ = true;
+        updatePushState();
         shell_.refreshCommands();
         panel_.setNote(core::trf("{} に切り替えています…", name), theme::textDim);
         git_.switchBranch(name, create, [this, name, create](const GitSwitchResult& r) {
             switching_ = false;
+            updatePushState();
             shell_.refreshCommands();
             if (r.ok) {
                 history_.showOutput("");
@@ -562,6 +575,7 @@ private:
         git_.createRemote(options, p ? p->environment() : core::currentEnvironment(), [this, options](const GitRemoteResult& r) {
             using Stage = GitRemoteResult::Stage;
             creatingRemote_ = false;
+            updatePushState();
             shell_.refreshCommands();
             std::string error;
             switch (r.stage) {
@@ -599,12 +613,14 @@ private:
     void updatePushState() {
         // 追跡先が別の名前なら、送るときは「発行」になる (GitClient::makePush)
         const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
-        panel_.setPushState({branch_, upstream_, hasRemote_, own, upstreamGone_, unpushedTotal_, behind_, pushing_});
+        panel_.setPushState({branch_, upstream_, hasRemote_, own, upstreamGone_, unpushedTotal_, behind_, pushing_, syncing_,
+                             committing_ || switching_ || creatingRemote_});
     }
 
     void push() {
         if (pushing_ || !repository_) return;
         if (committing_) return refuse(core::tr("コミットが終わってからプッシュしてください"));
+        if (syncing_) return refuse(core::tr("フェッチ・プルが終わってからプッシュしてください"));
         if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからプッシュしてください"));
         if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってからプッシュしてください"));
         if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプッシュできません"));
@@ -645,6 +661,110 @@ private:
         }
     }
 
+    // ---- フェッチとプル ----
+
+    // push と同じ 1 本の列で動く。待っている間も、画面と編集は止まらない
+    bool canStartSync() {
+        if (!repository_ || shell_.root().empty() || syncing_) return false;
+        if (pushing_) return refuse(core::tr("プッシュが終わってから実行してください")), false;
+        if (committing_) return refuse(core::tr("コミットが終わってから実行してください")), false;
+        if (switching_) return refuse(core::tr("ブランチの切り替えが終わってから実行してください")), false;
+        if (creatingRemote_) return refuse(core::tr("GitHub への作成が終わってから実行してください")), false;
+        if (opened_ && !hasRemote_) return refuse(core::tr("リモートが設定されていません")), false;
+        return true;
+    }
+
+    void beginSync(const std::string& note) {
+        shell_.editor().clearNotice("git");
+        syncing_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote(note, theme::textDim);
+    }
+
+    void endSync() {
+        syncing_ = false;
+        updatePushState();
+        shell_.refreshCommands();
+    }
+
+    // 原因ごとの説明。git 自身の出力は、下のパネルにそのまま出す
+    static std::string syncAdvice(SyncFailure f, bool pull) {
+        switch (f) {
+        case SyncFailure::Diverged:
+            return core::tr("ローカルとリモートの履歴が分かれているため、fast-forward できません。何も変えていません。ターミナルでマージかリベースをしてください");
+        case SyncFailure::WouldOverwrite:
+            return core::tr("作業中の変更が上書きされるため、プルしませんでした。何も変えていません。コミットか退避をしてから、もう一度プルしてください");
+        case SyncFailure::NoUpstream:
+            return pull ? core::tr("追跡先のブランチが設定されていないため、プルできません (フェッチはできます)")
+                        : core::tr("取得先が設定されていません");
+        case SyncFailure::NoRemote: return core::tr("リモートが設定されていません");
+        case SyncFailure::Auth: return core::tr("認証できませんでした。ターミナルで認証を済ませてから、もう一度試してください");
+        case SyncFailure::Network: return core::tr("リモートに接続できませんでした。ネットワークを確かめてください");
+        case SyncFailure::Other: break;
+        }
+        return {};
+    }
+
+    void syncFailed(const GitSyncResult& r, bool pull) {
+        const std::string advice = syncAdvice(r.failure, pull);
+        const std::string head = pull ? core::tr("プルできませんでした") : core::tr("フェッチできませんでした");
+        const std::string notice = head + ": " + (advice.empty() ? oneLine(r.output) : advice);
+        panel_.setNote(advice.empty() ? head : advice, theme::error);
+        std::string output = r.output;
+        if (!advice.empty()) {
+            if (!output.empty() && !output.ends_with('\n')) output += '\n';
+            output += advice;
+        }
+        history_.showOutput(output);
+        shell_.showPanel("git", false);
+        shell_.editor().showNotice({"git", notice, theme::error, {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+    }
+
+    void fetch() {
+        if (!canStartSync()) return;
+        beginSync(core::tr("フェッチしています…"));
+        const project::Project* p = shell_.project();
+        if (!git_.fetch(p ? p->environment() : core::currentEnvironment(), [this](const GitSyncResult& r) {
+                endSync();
+                if (r.ok) {
+                    history_.showOutput(r.output);
+                    panel_.setNote(r.changed ? core::tr("フェッチしました。新しい更新があります") : core::tr("フェッチしました。新しい更新はありません"), theme::ok);
+                    invalidateHistory();
+                } else {
+                    syncFailed(r, false);
+                }
+                refresh();
+            }))
+            endSync();
+    }
+
+    // 作業ツリーが書き換わるので、プルで変わったファイルは、外での変更として取り込む (ブランチの切り替えと同じ)
+    void pull() {
+        if (!canStartSync()) return;
+        if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプルできません"));
+        if (upstream_.empty() || upstreamGone_) return refuse(core::tr("追跡先のブランチが設定されていないため、プルできません (フェッチはできます)"));
+        beginSync(core::tr("プルしています…"));
+        const project::Project* p = shell_.project();
+        if (!git_.pull(branch_, p ? p->environment() : core::currentEnvironment(), [this](const GitSyncResult& r) {
+                endSync();
+                if (r.ok) {
+                    history_.showOutput(r.output);
+                    panel_.setNote(!r.changed ? core::tr("すでに最新です")
+                                   : r.commits > 0 ? core::trf("プルしました ({} 件のコミットを取り込みました)", r.commits)
+                                                   : core::tr("プルしました"),
+                                   theme::ok);
+                    shell_.editor().checkDisk({});
+                    reloadAllHeads();
+                    invalidateHistory();
+                } else {
+                    syncFailed(r, true);
+                }
+                refresh();
+            }))
+            endSync();
+    }
+
     void refuse(const std::string& why) { panel_.setNote(why, theme::error); }
 
     static std::string oneLine(std::string s) {  // 帯は 1 行
@@ -683,6 +803,7 @@ private:
         r.set("branch", branch_)
             .set("upstream", upstream_)
             .set("pushing", pushing_)
+            .set("syncing", syncing_)
             .set("switching", switching_)
             .set("unpushed", std::move(unpushed))
             .set("entries", std::move(entries))
@@ -693,6 +814,14 @@ private:
     }
 
     json::Value testOp(const json::Value& v) {
+        if (v.find("fetch")) {
+            fetch();
+            return json::Value::makeObject();
+        }
+        if (v.find("pull")) {
+            pull();
+            return json::Value::makeObject();
+        }
         if (const json::Value* b = v.find("switchBranch")) {
             switchTo(b->str(), v.find("create") && v["create"].truthy());
             return json::Value::makeObject();
@@ -725,7 +854,7 @@ private:
     std::vector<GitCommit> unpushed_;
     int unpushedTotal_ = 0, behind_ = 0;
     bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;
-    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, switching_ = false, creatingRemote_ = false;
+    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, syncing_ = false, switching_ = false, creatingRemote_ = false;
     bool noteIsStatus_ = false, showingCommit_ = false;
     bool historyOpened_ = false, historyDirty_ = true, historyLoading_ = false, historyHasMore_ = false, historyReloadQueued_ = false;
     int historyLoaded_ = 0, logGen_ = 0;

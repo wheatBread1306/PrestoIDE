@@ -206,6 +206,41 @@ TEST_CASE("remote_plan") {
         CHECK(p.steps.empty());
     }
 }
+TEST_CASE("sync_failure") {
+    using F = app::SyncFailure;
+    CHECK(app::classifySyncFailure("fatal: Not possible to fast-forward, aborting.") == F::Diverged);
+    CHECK(app::classifySyncFailure("hint: Diverging branches can't be fast-forwarded, you need to either:") == F::Diverged);
+    CHECK(app::classifySyncFailure("error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\nPlease commit your changes or stash them before you merge.") == F::WouldOverwrite);
+    CHECK(app::classifySyncFailure("error: The following untracked working tree files would be overwritten by merge:") == F::WouldOverwrite);
+    CHECK(app::classifySyncFailure("There is no tracking information for the current branch.\nPlease specify which branch you want to merge with.") == F::NoUpstream);
+    CHECK(app::classifySyncFailure("fatal: No remote repository specified.  Please, specify either a URL or a\nremote name from which new revisions should be fetched.") == F::NoRemote);
+    CHECK(app::classifySyncFailure("fatal: could not read Username for 'https://example.invalid': terminal prompts disabled") == F::Auth);
+    CHECK(app::classifySyncFailure("git@example.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.") == F::Auth);
+    CHECK(app::classifySyncFailure("fatal: unable to access 'https://example.invalid/': Could not resolve host: example.invalid") == F::Network);
+    CHECK(app::classifySyncFailure("something else") == F::Other);
+    CHECK(app::classifySyncFailure("") == F::Other);
+}
+
+TEST_CASE("sync_buttons") {
+    using I = app::SyncInputs;
+    const auto b = [](I in) { return app::syncButtons(in); };
+    // リモートなし: どちらも押せない
+    CHECK_FALSE(b({false, false, false, false}).fetch);
+    CHECK_FALSE(b({false, false, false, false}).pull);
+    // リモートあり・追跡先なし: フェッチだけ
+    CHECK(b({true, false, false, false}).fetch);
+    CHECK_FALSE(b({true, false, false, false}).pull);
+    // 追跡先あり: どちらも
+    CHECK(b({true, true, false, false}).fetch);
+    CHECK(b({true, true, false, false}).pull);
+    // 切り離し: フェッチだけ
+    CHECK(b({true, true, true, false}).fetch);
+    CHECK_FALSE(b({true, true, true, false}).pull);
+    // 別の操作が動いている間は、どちらも押せない
+    CHECK_FALSE(b({true, true, false, true}).fetch);
+    CHECK_FALSE(b({true, true, false, true}).pull);
+}
+
 #else
 TEST_CASE("未実装") { FAIL("app/git_core.cpp がない"); }
 #endif
