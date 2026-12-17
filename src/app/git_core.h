@@ -25,6 +25,11 @@ struct GitRef {
     enum class Kind { Head, Local, Remote, Tag, Other } kind = Kind::Other;
     std::string name;
 };
+struct GitBranch {
+    std::string name;
+    std::string upstream;  // 追跡先。無ければ空
+    bool current = false;
+};
 struct GitCommit {
     std::string hash;
     std::vector<std::string> parents;
@@ -39,6 +44,10 @@ struct GitCommit {
 GitStatus parseStatus(std::string_view out);
 // git log --decorate=full -z --format=%H%x1f%P%x1f%D%x1f%an%x1f%ct%x1f%s の出力
 std::vector<GitCommit> parseLog(std::string_view out);
+// git branch --format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short) の出力。切り離し中の行は飛ばす
+std::vector<GitBranch> parseBranches(std::string_view out);
+// 新しいブランチの名前として使えるか (git check-ref-format --branch と同じ決まり。先頭の "-" も不可)
+bool isValidBranchName(std::string_view name);
 // git push の失敗出力が「送り先が進んでいて拒否」か
 bool isPushRejected(std::string_view out);
 

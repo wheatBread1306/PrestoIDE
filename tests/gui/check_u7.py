@@ -188,7 +188,36 @@ def push(app):
     c.ok("追跡先には送らない", git("rev-parse", "refs/heads/topic", cwd=bare).strip() == git("rev-parse", "HEAD~1").strip())
 
 
+def branches(app):
+    # 作って切り替える (名前は日本語と / を含む)
+    app.ask("git", switchBranch="作業/side", create=True)
+    app.wait("作って切り替え", lambda s: s["git"]["branch"] == "作業/side" and not s["git"]["switching"], 15)
+    c.ok("新しいブランチに切り替わる", git("rev-parse", "--abbrev-ref", "HEAD").strip() == "作業/side")
+    (proj / "topic.txt").write_text("on side\n", "utf-8")
+    git("commit", "-am", "side commit")
+    # 既にある名前や使えない名前では、今のブランチのまま
+    app.ask("git", switchBranch="作業/side", create=True)
+    s = app.wait("同じ名前は失敗", lambda s: not s["git"]["switching"] and s["git"]["output"] and s, 15)
+    c.ok("既存の名前では作れない", s["git"]["branch"] == "作業/side" and "already" in s["git"]["output"].lower(), s["git"]["output"])
+    app.ask("git", switchBranch="bad name", create=True)
+    s = app.wait("使えない名前は失敗", lambda s: not s["git"]["switching"], 15)
+    c.ok("使えない名前では切り替わらない", git("rev-parse", "--abbrev-ref", "HEAD").strip() == "作業/side")
+    # 戻る。ファイルは切り替え先の内容になる
+    app.ask("git", switchBranch="topic")
+    app.wait("topic へ戻る", lambda s: s["git"]["branch"] == "topic" and not s["git"]["switching"], 15)
+    c.ok("ファイルが切り替わる", (proj / "topic.txt").read_text("utf-8").strip() == "topic 2")
+    # 作業中の変更で失敗したら、強制せずに理由を見せる
+    (proj / "topic.txt").write_text("my edit\n", "utf-8")
+    app.wait("変更が一覧に出る", lambda s: any(e["path"] == "topic.txt" for e in s["git"]["entries"]), 15)
+    app.ask("git", switchBranch="作業/side")
+    s = app.wait("衝突で失敗", lambda s: not s["git"]["switching"] and s["git"]["output"] and s, 15)
+    c.ok("失敗しても今のブランチのまま", s["git"]["branch"] == "topic" and git("rev-parse", "--abbrev-ref", "HEAD").strip() == "topic")
+    c.ok("作業中の変更は消えない", (proj / "topic.txt").read_text("utf-8").strip() == "my edit")
+    c.ok("git の理由が出る", "topic.txt" in s["git"]["output"], s["git"]["output"])
+    git("checkout", "--", "topic.txt")
+
+
 with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
-    for f in (changes, commit, outside, history, push):
+    for f in (changes, commit, outside, history, push, branches):
         c.step(f.__name__, lambda: f(app))
 c.finish()

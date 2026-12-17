@@ -116,6 +116,32 @@ TEST_CASE("push_rejected") {
     CHECK_FALSE(app::isPushRejected("Everything up-to-date"));
     CHECK_FALSE(app::isPushRejected(""));
 }
+
+TEST_CASE("branches") {
+    const auto b = app::parseBranches("*\x1fmain\x1forigin/main\n \x1f" "feature/x\x1f\n \x1fフィーチャ\x1f\n"s);
+    REQUIRE(b.size() == 3);
+    CHECK(b[0].name == "main");
+    CHECK(b[0].current);
+    CHECK(b[0].upstream == "origin/main");
+    CHECK(b[1].name == "feature/x");
+    CHECK_FALSE(b[1].current);
+    CHECK(b[1].upstream.empty());
+    CHECK(b[2].name == "フィーチャ");
+    // 切り離し中の行や壊れた行は飛ばす
+    const auto d = app::parseBranches("*\x1f(HEAD detached at abc1234)\x1f\n \x1fmain\x1f\r\nbroken line\n\n"s);
+    REQUIRE(d.size() == 1);
+    CHECK(d[0].name == "main");
+    CHECK(app::parseBranches("").empty());
+}
+
+TEST_CASE("branch_name") {
+    for (const char* ok : {"main", "feature/x", "fix-123", "release_1.0", "a.b", "日本語", "x@y", "a/b/c", "v1.2.3-rc1"})
+        CHECK_MESSAGE(app::isValidBranchName(ok), ok);
+    for (const char* bad : {"", "@", "-x", "--force", "/x", "x/", "x.", "a..b", "a//b", "a@{b", "a b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b",
+                            "a\\b", ".hidden", "a/.b", "x.lock", "a.lock/b", "a\tb", "a\x7f"})
+        CHECK_MESSAGE(!app::isValidBranchName(bad), bad);
+    CHECK_FALSE(app::isValidBranchName("a\nb"));
+}
 #else
 TEST_CASE("未実装") { FAIL("app/git_core.cpp がない"); }
 #endif

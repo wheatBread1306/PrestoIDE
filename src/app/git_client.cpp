@@ -196,6 +196,14 @@ void GitClient::showHead(fs::path file, core::Environment search, std::function<
     add<GitHeadContent>([this, file = std::move(file), search = std::move(search)] { return readHead(file, search); }, std::move(done));
 }
 
+void GitClient::branches(core::Environment search, std::function<void(GitBranchList)> done) {
+    add<GitBranchList>([this, search = std::move(search)] { return readBranches(search); }, std::move(done));
+}
+
+void GitClient::switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done) {
+    add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
+}
+
 GitClient::Output GitClient::run(const Run& r) {
     core::Environment env = core::currentEnvironment();
     // 別のリポジトリを指したまま起動されていても、開いたフォルダのものを使う
@@ -451,6 +459,36 @@ GitHeadContent GitClient::readHead(const fs::path& file, const core::Environment
     auto decoded = editor::decodeFile(o.out);
     if (!decoded) return {};
     return {true, std::move(decoded->text)};
+}
+
+GitBranchList GitClient::readBranches(const core::Environment& search) {
+    GitBranchList list;
+    if (!locate(search)) {
+        list.error = core::tr("Git のリポジトリではありません");
+        return list;
+    }
+    const Output o = run({root_, {L"branch", L"--no-color", L"--format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short)"}});
+    if (!o.ok()) {
+        list.error = o.text();
+        return list;
+    }
+    list.ok = true;
+    list.branches = parseBranches(o.out);
+    return list;
+}
+
+GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    if (create && !isValidBranchName(name)) return {false, core::trf("ブランチ名に使えない文字や形式です: {}", name)};
+    if (!create && (name.empty() || name.front() == '-')) return {false, core::trf("ブランチ名が正しくありません: {}", name)};
+    // --force や --discard-changes は付けない。作業中の変更と衝突すれば git が断る
+    Run r{root_, {L"switch"}};
+    r.args.push_back(create ? L"-c" : L"--no-guess");
+    r.args.push_back(core::toWide(name));
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;  // フックの長さは分からない
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
 }
 
 GitCommitResult GitClient::makeCommit(const std::vector<std::string>& paths, const std::string& message) {

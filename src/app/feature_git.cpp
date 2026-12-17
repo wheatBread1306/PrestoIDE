@@ -1,5 +1,5 @@
-// Git の変更一覧・コミット・push (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
-// pull や枝の操作、変更の取り消しはターミナルに任せる
+// Git の変更一覧・コミット・push・ブランチの切り替えと作成 (左 "git"、Alt+9、Ctrl+K) と、履歴グラフ・差分 (ボトム "git")。
+// pull や変更の取り消しはターミナルに任せる。切り替えは強制しない (作業中の変更で失敗したら git の理由を見せるだけ)
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -70,6 +70,7 @@ public:
         panel_.commit = [this] { commit(); };
         panel_.push = [this] { push(); };
         panel_.openHistory = [this] { openHistory(); };
+        panel_.openBranches = [this] { openBranches(); };
         panel_.selectionChanged = [this](const GitEntry& e) {
             history_.clearOutput();
             shell_.showPanel("git", false);
@@ -110,7 +111,9 @@ public:
                                    panel_.focusMessage();
                                }, folder, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.history", core::tr("グラフ"), {}, [this] { openHistory(); }, folder, false, Focus::Other, Group::Git});
-        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_; }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.branch", core::tr("ブランチの切り替え…"), {}, [this] { openBranches(); },
+                               [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.push", core::tr("プッシュ"), {}, [this] { push(); }, [this] { return !shell_.root().empty() && !pushing_ && !committing_ && !switching_; }, false, Focus::Other, Group::Git});
 
         shell_.panelShown.connect([this](const std::string& id) {
             if (id == "git") onHistoryShown();
@@ -420,6 +423,7 @@ private:
 
     void commit() {
         if (committing_ || !repository_) return;
+        if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからコミットしてください"));
         shell_.editor().clearNotice("git");
         std::vector<std::string> paths;
         for (const GitEntry& e : panel_.entries()) {
@@ -456,6 +460,73 @@ private:
         });
     }
 
+    // ---- ブランチ ----
+
+    bool busyWithGit() const { return committing_ || pushing_ || switching_; }
+
+    void openBranches() {
+        if (!repository_ || shell_.root().empty()) return;
+        if (busyWithGit()) return refuse(core::tr("ほかの Git の操作が終わってから切り替えてください"));
+        const project::Project* p = shell_.project();
+        git_.branches(p ? p->environment() : core::currentEnvironment(), [this](GitBranchList list) {
+            if (!list.ok) return refuse(core::trf("ブランチの一覧を読めません: {}", oneLine(list.error)));
+            if (busyWithGit()) return;
+            std::vector<ui::PickItem> items;
+            items.push_back({core::tr("新しいブランチを作成…"), core::tr("今の HEAD から作って切り替える"), "", ui::Icon::Git});
+            for (const GitBranch& b : list.branches) {
+                ui::PickItem item;
+                item.text = b.name;
+                item.detail = b.current ? core::tr("現在のブランチ") : b.upstream;
+                item.icon = ui::Icon::Git;
+                items.push_back(std::move(item));
+            }
+            const int current = static_cast<int>(std::ranges::find(list.branches, true, &GitBranch::current) - list.branches.begin());
+            ui::PickOptions options;
+            options.placeholder = core::tr("切り替えるブランチ");
+            options.selected = current < static_cast<int>(list.branches.size()) ? current + 1 : 0;
+            ui::pick(shell_.hwnd(), std::move(items), std::move(options), [this, branches = std::move(list.branches)](int index) {
+                if (index == 0) return createBranch();
+                if (index < 1 || index > static_cast<int>(branches.size())) return;
+                const GitBranch& b = branches[static_cast<size_t>(index - 1)];
+                if (!b.current) switchTo(b.name, false);
+            });
+        });
+    }
+
+    void createBranch() {
+        const auto name = ui::prompt(shell_.hwnd(), core::tr("新しいブランチの名前 (今の HEAD から作ります)"), "");
+        if (!name) return;
+        if (!isValidBranchName(*name)) return refuse(core::trf("ブランチ名に使えない文字や形式です: {}", *name));
+        switchTo(*name, true);
+    }
+
+    // 保存していない編集はそのまま。切り替えで書き換わったファイルは、外での変更として取り込む
+    void switchTo(const std::string& name, bool create) {
+        if (!repository_ || busyWithGit()) return;
+        shell_.editor().clearNotice("git");
+        switching_ = true;
+        shell_.refreshCommands();
+        panel_.setNote(core::trf("{} に切り替えています…", name), theme::textDim);
+        git_.switchBranch(name, create, [this, name, create](const GitSwitchResult& r) {
+            switching_ = false;
+            shell_.refreshCommands();
+            if (r.ok) {
+                history_.showOutput("");
+                panel_.setNote(create ? core::trf("ブランチ {} を作って切り替えました", name) : core::trf("ブランチ {} に切り替えました", name), theme::ok);
+                shell_.editor().checkDisk({});
+                reloadAllHeads();
+                invalidateHistory();
+            } else {
+                panel_.setNote(core::tr("切り替えできませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("切り替えできませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            refresh();
+        });
+    }
+
     void updatePushState() {
         // 追跡先が別の名前なら、送るときは「発行」になる (GitClient::makePush)
         const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
@@ -465,6 +536,7 @@ private:
     void push() {
         if (pushing_ || !repository_) return;
         if (committing_) return refuse(core::tr("コミットが終わってからプッシュしてください"));
+        if (switching_) return refuse(core::tr("ブランチの切り替えが終わってからプッシュしてください"));
         if (branch_.empty() || branch_ == "(detached)") return refuse(core::tr("ブランチにチェックアウトしていないためプッシュできません"));
         if (opened_ && !hasRemote_) return refuse(core::tr("リモートが設定されていません"));
         shell_.editor().clearNotice("git");
@@ -541,6 +613,7 @@ private:
         r.set("branch", branch_)
             .set("upstream", upstream_)
             .set("pushing", pushing_)
+            .set("switching", switching_)
             .set("unpushed", std::move(unpushed))
             .set("entries", std::move(entries))
             .set("diff", diff)
@@ -550,6 +623,10 @@ private:
     }
 
     json::Value testOp(const json::Value& v) {
+        if (const json::Value* b = v.find("switchBranch")) {
+            switchTo(b->str(), v.find("create") && v["create"].truthy());
+            return json::Value::makeObject();
+        }
         if (const json::Value* h = v.find("historySelect")) {
             const bool ok = h->isNumber() ? history_.selectRow(h->integer()) : history_.selectByHashOrSubject(h->str());
             auto r = json::Value::makeObject();
@@ -578,7 +655,7 @@ private:
     std::vector<GitCommit> unpushed_;
     int unpushedTotal_ = 0, behind_ = 0;
     bool hasRemote_ = false, hasUpstream_ = false, upstreamGone_ = false;
-    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false;
+    bool started_ = false, opened_ = false, running_ = false, again_ = false, repository_ = false, committing_ = false, pushing_ = false, switching_ = false;
     bool noteIsStatus_ = false, showingCommit_ = false;
     bool historyOpened_ = false, historyDirty_ = true, historyLoading_ = false, historyHasMore_ = false, historyReloadQueued_ = false;
     int historyLoaded_ = 0, logGen_ = 0;

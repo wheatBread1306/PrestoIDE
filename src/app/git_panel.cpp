@@ -290,6 +290,7 @@ void GitPanel::layout() {
     const ui::Rect r = client();
     const float w = std::max(r.w - kPad * 2, 0.0f);
     historyButton_ = {std::max(r.w - kPad - kHistoryW, kPad), (kHeaderH - kHistoryH) / 2, std::min(kHistoryW, w), kHistoryH};
+    branchButton_ = {kPad, (kHeaderH - kHistoryH) / 2, std::max(historyButton_.x - kPad - 6, 0.0f), kHistoryH};
     const float noteY = std::max(r.h - kPad - kNoteH, kHeaderH);
     float bottomY = noteY - 4;
     if (showPushButton()) {
@@ -342,7 +343,13 @@ void GitPanel::paint(ui::Canvas& c) {
     }
     if (!list_) return;
     // 上のバー (履歴を開くボタン)
-    c.text(core::tr("変更"), {kPad + 2, 0, std::max(historyButton_.x - kPad - 6, 0.0f), kHeaderH}, theme::textDim, ui::Font::UiSmall);
+    if (mode_ == Mode::Ready && !push_.branch.empty()) {
+        const bool branchOn = !busy_;
+        c.fill(branchButton_, hoverBranch_ && branchOn ? theme::hover : theme::panelBg, 4);
+        c.text("⎇ " + push_.branch + " ▾", branchButton_.inset(6, 0), branchOn ? theme::text : theme::textDisabled, ui::Font::UiSmall);
+    } else {
+        c.text(core::tr("変更"), {kPad + 2, 0, std::max(historyButton_.x - kPad - 6, 0.0f), kHeaderH}, theme::textDim, ui::Font::UiSmall);
+    }
     c.fill(historyButton_, hoverHistory_ ? theme::hover : theme::panelBg, 4);
     c.frame(historyButton_, theme::border, 4);
     c.text(core::tr("グラフ"), historyButton_, hoverHistory_ ? theme::text : theme::textDim, ui::Font::UiSmall, ui::Align::Center);
@@ -392,15 +399,17 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
     const bool overCommit = active && mode_ == Mode::Ready && commitButton_.contains(e.x, e.y);
     const bool overPush = active && pushButton_.h > 0 && pushButton_.contains(e.x, e.y);
     const bool overHistory = active && historyButton_.contains(e.x, e.y);
+    const bool overBranch = active && mode_ == Mode::Ready && !push_.branch.empty() && branchButton_.contains(e.x, e.y);
     const bool c1 = std::exchange(hoverCommit_, overCommit) != overCommit;
     const bool c2 = std::exchange(hoverHistory_, overHistory) != overHistory;
     const bool c3 = std::exchange(hoverPush_, overPush) != overPush;
+    const bool c4 = std::exchange(hoverBranch_, overBranch) != overBranch;
     if (c3) {
         ui::hideTip();
         stopTimer(kPushTip);
         if (overPush && push_.behind > 0) startTimer(kPushTip, 400);
     }
-    if (c1 || c2 || c3) invalidate();
+    if (c1 || c2 || c3 || c4) invalidate();
     if (e.button != ui::MouseEvent::Button::Left) return;
     if (e.kind == Kind::Down) {
         ui::hideTip();
@@ -408,10 +417,12 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
         pressedCommit_ = overCommit;
         pressedPush_ = overPush && canPush();
         pressedHistory_ = overHistory;
+        pressedBranch_ = overBranch && !busy_;
     } else if (e.kind == Kind::Up) {
         if (std::exchange(pressedCommit_, false) && overCommit && !busy_ && commit) commit();
         if (std::exchange(pressedPush_, false) && overPush && canPush() && push) push();
         if (std::exchange(pressedHistory_, false) && overHistory && openHistory) openHistory();
+        if (std::exchange(pressedBranch_, false) && overBranch && !busy_ && openBranches) openBranches();
     }
 }
 

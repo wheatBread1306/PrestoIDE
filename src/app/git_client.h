@@ -39,6 +39,15 @@ struct GitPushResult {
     bool rejected = false;  // 送り先が進んでいて拒否された
     std::string output;     // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitBranchList {
+    bool ok = false;
+    std::vector<GitBranch> branches;
+    std::string error;
+};
+struct GitSwitchResult {
+    bool ok = false;
+    std::string output;  // 失敗したときに見せるもの (git の出力のまま)
+};
 struct GitHeadContent {
     bool tracked = false;  // HEAD に存在してテキストとして読めたときだけ true
     std::string text;      // UTF-8 に変換済み
@@ -68,6 +77,10 @@ public:
     // 今のブランチを別スレッドで push する。実行中なら始めず false を返す
     // branch は画面に出ているブランチ。今のものと違っていたら送らない
     bool push(std::string branch, core::Environment search, std::function<void(GitPushResult)> done);
+    // ローカルのブランチの一覧
+    void branches(core::Environment search, std::function<void(GitBranchList)> done);
+    // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
+    void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done);
     // HEAD にあるファイルの中身を読む (未追跡・新規・バイナリ・リポジトリ外は tracked = false)
     void showHead(std::filesystem::path file, core::Environment search, std::function<void(GitHeadContent)> done);
 
@@ -99,6 +112,8 @@ private:
     GitLogPage readLog(int skip, int count, const core::Environment& search);
     std::string readCommitDiff(const std::string& hash);
     GitHeadContent readHead(const std::filesystem::path& file, const core::Environment& search);
+    GitBranchList readBranches(const core::Environment& search);
+    GitSwitchResult makeSwitch(const std::string& name, bool create);
     GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message);
     GitPushResult makePush(const std::string& expected, const core::Environment& search);
     std::string wholeFile(const std::string& path) const;

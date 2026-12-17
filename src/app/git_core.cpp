@@ -186,6 +186,47 @@ std::vector<GitCommit> parseLog(std::string_view out) {
     return commits;
 }
 
+std::vector<GitBranch> parseBranches(std::string_view out) {
+    std::vector<GitBranch> r;
+    while (!out.empty()) {
+        const size_t nl = out.find('\n');
+        std::string_view line = out.substr(0, nl);
+        out.remove_prefix(nl == std::string_view::npos ? out.size() : nl + 1);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        const size_t a = line.find('\x1f');
+        if (a == std::string_view::npos) continue;
+        const std::string_view head = line.substr(0, a);
+        line.remove_prefix(a + 1);
+        const size_t b = line.find('\x1f');
+        const std::string_view name = line.substr(0, b);
+        if (name.empty() || name.front() == '(') continue;  // (HEAD detached at ...) など
+        GitBranch br;
+        br.name = std::string(name);
+        if (b != std::string_view::npos) br.upstream = std::string(line.substr(b + 1));
+        br.current = head == "*";
+        r.push_back(std::move(br));
+    }
+    return r;
+}
+
+bool isValidBranchName(std::string_view name) {
+    if (name.empty() || name == "@" || name.front() == '-' || name.front() == '/' || name.back() == '/' || name.back() == '.') return false;
+    if (name.find("..") != std::string_view::npos || name.find("//") != std::string_view::npos || name.find("@{") != std::string_view::npos) return false;
+    for (const char ch : name) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f || std::string_view(" ~^:?*[\\").find(ch) != std::string_view::npos) return false;
+    }
+    size_t start = 0;
+    while (start <= name.size()) {  // 各要素は "." で始まらず、".lock" で終わらない
+        size_t end = name.find('/', start);
+        if (end == std::string_view::npos) end = name.size();
+        const std::string_view part = name.substr(start, end - start);
+        if (part.front() == '.' || part.ends_with(".lock")) return false;
+        start = end + 1;
+    }
+    return true;
+}
+
 bool isPushRejected(std::string_view out) {
     return out.find("non-fast-forward") != std::string_view::npos ||
            out.find("fetch first") != std::string_view::npos ||
