@@ -346,3 +346,52 @@ TEST_CASE("amend_plan") {
     CHECK(plan(true, true, false) == D::Merge);
     CHECK(plan(true, true, true) == D::Merge);
 }
+
+TEST_CASE("stash_list") {
+    const auto l = app::parseStashList("stash@{0}\x1f""1700000100\x1f""On main: 作業中 メモ\nstash@{1}\x1f""1700000000\x1f""WIP on main: abc1234 first\n"
+                                       "stash@{x}\x1f""1\x1f""bad\nstash@{2}\x1f""not-a-time\x1f""odd time\nrandom line\n");
+    REQUIRE(l.size() == 3);
+    CHECK(l[0].index == 0);
+    CHECK(l[0].time == 1700000100);
+    CHECK(l[0].message == "On main: 作業中 メモ");
+    CHECK(l[1].index == 1);
+    CHECK(l[1].message == "WIP on main: abc1234 first");
+    CHECK(l[2].index == 2);
+    CHECK(l[2].time == 0);
+    CHECK(app::parseStashList("").empty());
+    CHECK(app::parseStashList("stash@{-1}\x1f""1\x1f""neg\nstash@{}\x1f""1\x1f""empty\n").empty());
+}
+
+TEST_CASE("stash_index") {
+    const auto l = app::parseStashList("stash@{0}\x1f""1\x1f""a\nstash@{1}\x1f""2\x1f""b\n");
+    CHECK(app::isStashIndexInList(l, 0));
+    CHECK(app::isStashIndexInList(l, 1));
+    CHECK_FALSE(app::isStashIndexInList(l, 2));
+    CHECK_FALSE(app::isStashIndexInList(l, -1));
+    CHECK_FALSE(app::isStashIndexInList({}, 0));
+    CHECK(app::stashRef(7) == "stash@{7}");
+    using Op = app::StashOp;
+    CHECK(app::stashArgs(Op::Apply, l, 1) == std::vector<std::string>{"stash", "apply", "stash@{1}"});
+    CHECK(app::stashArgs(Op::Pop, l, 0) == std::vector<std::string>{"stash", "pop", "stash@{0}"});
+    CHECK(app::stashArgs(Op::Drop, l, 1) == std::vector<std::string>{"stash", "drop", "stash@{1}"});
+    // 一覧にない番号は、何も渡さない
+    CHECK(app::stashArgs(Op::Drop, l, 5).empty());
+    CHECK(app::stashArgs(Op::Pop, l, -1).empty());
+}
+
+TEST_CASE("stash_push_args") {
+    CHECK(app::stashPushArgs("") == std::vector<std::string>{"stash", "push", "-u"});
+    CHECK(app::stashPushArgs("  \n") == std::vector<std::string>{"stash", "push", "-u"});
+    CHECK(app::stashPushArgs("--force x") == std::vector<std::string>{"stash", "push", "-u", "-m", "--force x"});
+}
+
+TEST_CASE("stash_age") {
+    CHECK(app::stashAge(100, 100).n == 0);
+    CHECK(app::stashAge(100, 200).n == 0);
+    CHECK(app::stashAge(3000, 0).n == 50);
+    CHECK(app::stashAge(3000, 0).unit == 'm');
+    CHECK(app::stashAge(7300, 0).n == 2);
+    CHECK(app::stashAge(7300, 0).unit == 'h');
+    CHECK(app::stashAge(86400 * 3 + 5, 0).n == 3);
+    CHECK(app::stashAge(86400 * 3 + 5, 0).unit == 'd');
+}

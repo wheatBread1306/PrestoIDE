@@ -1,5 +1,6 @@
 #include "app/git_core.h"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <optional>
@@ -400,6 +401,62 @@ AmendDecision planAmend(const AmendInputs& in) {
     if (!in.hasCommit) return AmendDecision::NoCommit;
     if (in.isMerge) return AmendDecision::Merge;  // マージコミットは直さない (ターミナルで)
     return in.pushed ? AmendDecision::Pushed : AmendDecision::Ok;
+}
+
+std::vector<GitStash> parseStashList(std::string_view out) {
+    std::vector<GitStash> r;
+    while (!out.empty()) {
+        const size_t nl = out.find('\n');
+        std::string_view line = out.substr(0, nl);
+        out.remove_prefix(nl == std::string_view::npos ? out.size() : nl + 1);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        const size_t a = line.find('\x1f');
+        if (a == std::string_view::npos) continue;
+        const std::string_view ref = line.substr(0, a);
+        line.remove_prefix(a + 1);
+        const size_t b = line.find('\x1f');
+        if (b == std::string_view::npos) continue;
+        const std::string_view time = line.substr(0, b);
+        constexpr std::string_view prefix = "stash@{";
+        if (!ref.starts_with(prefix) || !ref.ends_with('}')) continue;
+        const std::string_view num = ref.substr(prefix.size(), ref.size() - prefix.size() - 1);
+        if (num.empty() || num.size() > 6 || num.find_first_not_of("0123456789") != std::string_view::npos) continue;
+        GitStash st;
+        st.index = std::stoi(std::string(num));
+        if (!time.empty() && time.size() < 19 && time.find_first_not_of("0123456789") == std::string_view::npos) st.time = std::stoll(std::string(time));
+        st.message = std::string(line.substr(b + 1));
+        r.push_back(std::move(st));
+    }
+    return r;
+}
+
+bool isStashIndexInList(const std::vector<GitStash>& list, int index) {
+    return index >= 0 && std::ranges::any_of(list, [index](const GitStash& s) { return s.index == index; });
+}
+
+std::string stashRef(int index) { return "stash@{" + std::to_string(index) + "}"; }
+
+std::vector<std::string> stashArgs(StashOp op, const std::vector<GitStash>& list, int index) {
+    if (!isStashIndexInList(list, index)) return {};
+    const char* verb = op == StashOp::Apply ? "apply" : op == StashOp::Pop ? "pop" : "drop";
+    return {"stash", verb, stashRef(index)};
+}
+
+std::vector<std::string> stashPushArgs(const std::string& message) {
+    std::vector<std::string> a{"stash", "push", "-u"};
+    if (message.find_first_not_of(" \t\r\n") != std::string::npos) {
+        a.push_back("-m");
+        a.push_back(message);
+    }
+    return a;
+}
+
+StashAge stashAge(int64_t now, int64_t then) {
+    const int64_t sec = now > then ? now - then : 0;
+    if (sec < 60) return {0, 'm'};
+    if (sec < 3600) return {static_cast<int>(sec / 60), 'm'};
+    if (sec < 86400) return {static_cast<int>(sec / 3600), 'h'};
+    return {static_cast<int>(std::min<int64_t>(sec / 86400, 99999)), 'd'};
 }
 
 }  // namespace app

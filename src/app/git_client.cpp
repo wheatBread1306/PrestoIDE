@@ -251,6 +251,18 @@ void GitClient::switchBranch(std::string name, bool create, std::function<void(G
     add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
 }
 
+void GitClient::stashList(std::function<void(GitStashList)> done) {
+    add<GitStashList>([this] { return readStashes(); }, std::move(done));
+}
+
+void GitClient::stash(std::string message, std::function<void(GitStashResult)> done) {
+    add<GitStashResult>([this, message = std::move(message)] { return makeStash(message); }, std::move(done));
+}
+
+void GitClient::stashOp(StashOp op, GitStash expected, std::function<void(GitStashResult)> done) {
+    add<GitStashResult>([this, op, expected = std::move(expected)] { return makeStashOp(op, expected); }, std::move(done));
+}
+
 void GitClient::discard(GitEntry entry, std::function<void(GitDiscardResult)> done) {
     add<GitDiscardResult>([this, entry = std::move(entry)] { return makeDiscard(entry); }, std::move(done));
 }
@@ -545,6 +557,54 @@ GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create) {
     r.timeoutMs = INFINITE;  // フックの長さは分からない
     const Output o = run(r);
     return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitStashList GitClient::readStashes() {
+    GitStashList list;
+    if (exe_.empty() || root_.empty()) {
+        list.error = core::tr("Git のリポジトリではありません");
+        return list;
+    }
+    const Output o = run({root_, {L"-c", L"i18n.logOutputEncoding=UTF-8", L"stash", L"list", L"--format=%gd%x1f%ct%x1f%gs"}});
+    if (!o.ok()) {
+        list.error = o.text();
+        return list;
+    }
+    list.ok = true;
+    list.stashes = parseStashList(core::ensureUtf8(o.out));
+    return list;
+}
+
+GitStashResult GitClient::makeStash(const std::string& message) {
+    if (exe_.empty() || root_.empty()) return {false, false, core::tr("Git のリポジトリではありません")};
+    // 今の状態で決める。変更がなければ、空の退避は作らない
+    const GitSnapshot now = readStatus(true, {});
+    if (!now.repository || !now.error.empty()) return {false, false, now.error.empty() ? core::tr("Git のリポジトリではありません") : now.error};
+    if (now.status.entries.empty()) return {true, true, {}};
+    Run r{root_, {L"-c", L"i18n.commitEncoding=UTF-8"}};
+    for (const std::string& a : stashPushArgs(message)) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;
+    const Output o = run(r);
+    return {o.ok(), false, o.ok() ? std::string() : o.text()};
+}
+
+GitStashResult GitClient::makeStashOp(StashOp op, const GitStash& expected) {
+    if (exe_.empty() || root_.empty()) return {false, false, core::tr("Git のリポジトリではありません")};
+    // 確認の後に番号がずれていたら、別の退避を触りかねない
+    const GitStashList now = readStashes();
+    if (!now.ok) return {false, false, now.error};
+    const auto it = std::ranges::find_if(now.stashes, [&](const GitStash& s) {
+        return s.index == expected.index && s.time == expected.time && s.message == expected.message;
+    });
+    if (it == now.stashes.end()) return {false, false, core::tr("退避の一覧が変わっています。何も変えていません。一覧を開き直してください")};
+    const std::vector<std::string> args = stashArgs(op, now.stashes, expected.index);
+    if (args.empty()) return {false, false, core::tr("この退避は操作できません")};
+    Run r{root_, {}};
+    for (const std::string& a : args) r.args.push_back(core::toWide(a));
+    r.readOnly = false;
+    const Output o = run(r);
+    return {o.ok(), false, o.ok() ? std::string() : o.text()};
 }
 
 GitDiscardResult GitClient::makeDiscard(const GitEntry& expected) {

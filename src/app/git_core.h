@@ -127,4 +127,30 @@ struct AmendInputs {
 enum class AmendDecision { Ok, NoCommit, Merge, Pushed };
 AmendDecision planAmend(const AmendInputs& in);
 
+// ---- 変更の退避 (stash)。ここも純粋な判断だけ ----
+
+struct GitStash {
+    int index = 0;        // stash@{index}
+    int64_t time = 0;     // UNIX 秒 (%ct)
+    std::string message;  // 一覧に出す説明 (%gs。"On main: メッセージ" など)
+};
+// git stash list --format=%gd%x1f%ct%x1f%gs の出力。%gd が stash@{数字} の形でない行は飛ばす
+std::vector<GitStash> parseStashList(std::string_view out);
+// 一覧にある番号か。ユーザーの文字ではなく、解析した一覧の番号だけを git に渡すための検査
+bool isStashIndexInList(const std::vector<GitStash>& list, int index);
+// "stash@{N}"。index は isStashIndexInList を通ったものだけ
+std::string stashRef(int index);
+// 退避の操作
+enum class StashOp { Apply, Pop, Drop };
+// git に渡す引数 ("git" 自身は含めない)。list になければ空。force や --index は付けない
+std::vector<std::string> stashArgs(StashOp op, const std::vector<GitStash>& list, int index);
+// git stash push の引数。未追跡も含める (-u)。message が空なら -m は付けない。message は -m の値としてだけ渡す
+std::vector<std::string> stashPushArgs(const std::string& message);
+// 経過時間を、数と単位 ('m' 分、'h' 時間、'd' 日) にする。1 分に満たなければ n = 0
+struct StashAge {
+    int n = 0;
+    char unit = 'm';
+};
+StashAge stashAge(int64_t now, int64_t then);
+
 }  // namespace app

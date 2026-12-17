@@ -61,6 +61,16 @@ struct GitBranchList {
     std::vector<GitBranch> branches;
     std::string error;
 };
+struct GitStashList {
+    bool ok = false;
+    std::vector<GitStash> stashes;  // 新しいものが先
+    std::string error;
+};
+struct GitStashResult {
+    bool ok = false;
+    bool nothing = false;  // 退避する変更がなかった (ok のとき)
+    std::string output;    // 失敗したときに見せるもの (git の出力のまま、または断った理由)
+};
 struct GitSwitchResult {
     bool ok = false;
     std::string output;  // 失敗したときに見せるもの (git の出力のまま)
@@ -119,6 +129,13 @@ public:
     // 1 ファイルの変更を捨てる。実行の直前に状態を読み直し、entry と違っていたら (画面が古い) 何もせず失敗する。
     // 触るのは entry のパスだけ。リポジトリ全体の reset / checkout / clean はしない
     void discard(GitEntry entry, std::function<void(GitDiscardResult)> done);
+    // 退避の一覧 (新しいものが先)
+    void stashList(std::function<void(GitStashList)> done);
+    // 変更 (未追跡も含む) を退避して作業ツリーをきれいにする。変更がなければ何もせず nothing
+    void stash(std::string message, std::function<void(GitStashResult)> done);
+    // 実行の直前に一覧を読み直し、expected (番号、時刻、説明) と同じものがなければ何もせず失敗する。
+    // apply は退避を残す。pop は、きれいに適用できたときだけ消す (衝突したら残る)。drop は消す。force はしない
+    void stashOp(StashOp op, GitStash expected, std::function<void(GitStashResult)> done);
     // gh でリモートを作る: (リポジトリでなければ git init) → gh repo create で origin を足す → コミットがあれば push。
     // gh の保存済みログインを使う。origin が既にあれば何も変えない
     void createRemote(GhCreateOptions options, core::Environment search, std::function<void(GitRemoteResult)> done);
@@ -159,6 +176,9 @@ private:
     GitSwitchResult makeSwitch(const std::string& name, bool create);
     GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
     GitDiscardResult makeDiscard(const GitEntry& expected);
+    GitStashList readStashes();
+    GitStashResult makeStash(const std::string& message);
+    GitStashResult makeStashOp(StashOp op, const GitStash& expected);
     GitCommitResult makeCommit(const std::vector<std::string>& paths, const std::string& message, bool amend = false);
     GitAmendInfo readAmendInfo();
     GitSyncResult makeFetch(const core::Environment& search);

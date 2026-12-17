@@ -501,7 +501,104 @@ def amend(app):
     c.ok("マージコミットは断る", not s["git"]["amend"] and git("rev-parse", "HEAD").strip() == merged)
 
 
+def stash(app):
+    # 一時のリポジトリだけ。変更と未追跡を退避し、適用・取り出し・削除・衝突を確かめる
+    git("checkout", "-f", "-B", "stash-test")
+    app.wait("stash の準備", lambda s: s["git"]["branch"] == "stash-test" and not s["git"]["entries"], 15)
+    (proj / "st base.txt").write_text("base\n", "utf-8")
+    git("add", "-A")
+    git("commit", "-m", "stash base")
+    app.wait("stash の土台", lambda s: not s["git"]["entries"], 15)
+
+    def stashes():
+        return [l for l in git("stash", "list", "--format=%gs").splitlines() if l]
+
+    def wait_count(n):
+        app.wait("退避が %d 件になる" % n, lambda s: len(stashes()) == n and not s["git"]["stashing"], 15)
+
+    (proj / "st base.txt").write_text("modified\n", "utf-8")
+    (proj / "st new 日本.txt").write_text("untracked\n", "utf-8")
+    app.wait("変更が一覧に出る", lambda s: len(s["git"]["entries"]) >= 2, 15)
+    app.ask("git", stash="メモ 1")
+    app.wait("退避した", lambda s: not s["git"]["stashing"] and not s["git"]["entries"], 15)
+    c.ok("退避で作業ツリーがきれいになる", git("status", "--porcelain").strip() == "")
+    c.ok("変更と未追跡が戻っている", (proj / "st base.txt").read_text("utf-8") == "base\n" and not (proj / "st new 日本.txt").exists())
+    c.ok("メッセージ付きで退避される", len(stashes()) == 1 and stashes()[0].endswith("メモ 1"), stashes())
+    # 変更がなければ何も作らない
+    app.ask("git", stash="")
+    app.wait("空の退避の通知", lambda s: not s["git"]["stashing"], 15)
+    c.ok("変更がなければ退避は増えない", len(stashes()) == 1)
+
+    # 適用: 変更が戻り、退避は残る
+    app.ask("git", stashOp="apply", index=0)
+    app.wait("適用で変更が戻る", lambda s: not s["git"]["stashing"] and len(s["git"]["entries"]) >= 2, 15)
+    c.ok("適用で内容が戻る", (proj / "st base.txt").read_text("utf-8") == "modified\n" and (proj / "st new 日本.txt").exists())
+    c.ok("適用では退避が残る", len(stashes()) == 1)
+    git("checkout", "--", "st base.txt")
+    (proj / "st new 日本.txt").unlink()
+    app.wait("戻して片付ける", lambda s: not s["git"]["entries"], 15)
+
+    # 取り出し: 戻って、退避が消える
+    app.ask("git", stashOp="pop", index=0)
+    app.wait("取り出しで変更が戻る", lambda s: not s["git"]["stashing"] and len(s["git"]["entries"]) >= 2, 15)
+    c.ok("取り出しで退避が消える", stashes() == [])
+    c.ok("取り出しで内容が戻る", (proj / "st base.txt").read_text("utf-8") == "modified\n" and (proj / "st new 日本.txt").exists())
+
+    # 削除: 確認コマンドの経路は ui::pick と confirm。ここでは操作そのものを確かめる
+    app.ask("git", stash="捨てる")
+    wait_count(1)
+    app.ask("git", stashOp="drop", index=0)
+    wait_count(0)
+    c.ok("削除で退避が消える", stashes() == [])
+    c.ok("削除しても作業ツリーは変わらない", git("status", "--porcelain").strip() == "")
+
+    # コマンド: 一覧 → 選ぶ → 操作の確認。削除はもう一度確認する
+    (proj / "st base.txt").write_text("for command\n", "utf-8")
+    app.wait("コマンド用の変更", lambda s: s["git"]["entries"], 15)
+    app.ask("git", stash="コマンド")
+    wait_count(1)
+    app.command("git.stashApply")
+    p = app.wait("退避の一覧", lambda s: s["pick"] and s["pick"]["visible"] and s["pick"], 10)
+    c.ok("一覧にメッセージと参照が出る", any("コマンド" in v for v in p["visible"]), p["visible"])
+    app.shot("git_stash_pick")
+    app.key("Enter")
+    d = app.wait("操作の確認", lambda s: s["dialog"], 10)
+    app.shot("git_stash_action")
+    c.ok("操作の確認に 4 つのボタン", len(d["buttons"]) == 4, d)
+    app.ask("dialog", button=3)
+    d = app.wait("削除の確認", lambda s: s["dialog"] and s["dialog"]["title"] != d["title"] and s["dialog"], 10)
+    app.shot("git_stash_drop_confirm")
+    app.ask("dialog", button=0)
+    app.wait("確認が閉じる", lambda s: s["dialog"] is None, 10)
+    c.ok("キャンセルでは削除しない", len(stashes()) == 1)
+    app.command("git.stashApply")
+    app.wait("退避の一覧 2", lambda s: s["pick"] and s["pick"]["visible"], 10)
+    app.key("Enter")
+    app.wait("操作の確認 2", lambda s: s["dialog"], 10)
+    app.ask("dialog", button=3)
+    app.wait("削除の確認 2", lambda s: s["dialog"] and len(s["dialog"]["buttons"]) == 2, 10)
+    app.ask("dialog", button=1)
+    app.wait("削除が終わる", lambda s: s["dialog"] is None and not s["git"]["stashing"], 10)
+    c.ok("確認すると削除される", stashes() == [])
+
+    # 取り出しで衝突: 退避は残り、git の説明が出る
+    git("checkout", "--", "st base.txt")
+    (proj / "st base.txt").write_text("stashed side\n", "utf-8")
+    app.wait("衝突用の変更", lambda s: s["git"]["entries"], 15)
+    app.ask("git", stash="衝突")
+    wait_count(1)
+    (proj / "st base.txt").write_text("committed side\n", "utf-8")
+    git("commit", "-am", "diverge")
+    app.wait("衝突の土台", lambda s: not s["git"]["entries"], 15)
+    app.ask("git", stashOp="pop", index=0)
+    s = app.wait("衝突で失敗", lambda s: not s["git"]["stashing"] and s["git"]["output"] and s, 15)
+    c.ok("衝突しても退避は残る", len(stashes()) == 1 and stashes()[0].endswith("衝突"), stashes())
+    c.ok("git の説明が出る", "conflict" in s["git"]["output"].lower(), s["git"]["output"])
+    git("checkout", "-f", "HEAD", "--", "st base.txt")
+    git("stash", "drop")
+
+
 with App(exe, work / "data", proj, shots=work, extra_env=git_env) as app:
-    for f in (changes, commit, outside, history, push, branches, pull, discard, amend):
+    for f in (changes, commit, outside, history, push, branches, pull, discard, amend, stash):
         c.step(f.__name__, lambda: f(app))
 c.finish()
