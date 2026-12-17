@@ -14,6 +14,8 @@ PrestoIDE.exe [folder or file]
 
 > Pass `--new-window` to open the welcome screen even if another PrestoIDE window is already open.
 
+![A C++ and Node.js project in PrestoIDE: JavaScript, C++ and the running maze app side by side](docs/images/EmscriptenAndNode.png)
+
 ## Why PrestoIDE?
 
 - **Fast and lightweight**: To stay light, it uses Win32 directly, with no UI framework in between. It targets < 200 ms startup (~100 ms median measured) and < 50 MB core memory (~14–24 MB measured).
@@ -34,6 +36,10 @@ PrestoIDE.exe [folder or file]
 - 6 automatic build configurations: `Dev` / `Release` / `RelWithDebInfo` × `MSVC` / `LLVM` (`clang-cl`), or follows `CMakePresets.json` if present
 - Integrated debugger with breakpoints, step over/into/out, call stack, variables, registers, disassembly view, and instruction-level stepping
 - **Release Assembly View (`Alt+2`)**: Inspect correlated Release assembly side-by-side with source lines (or live disassembly while paused in the debugger)
+
+![Release assembly shown next to the C++ source, with matching lines colored](docs/images/Assembly.png)
+
+![Debugger stopped at a break instruction, with disassembly next to the source](docs/images/Debugger.png)
 
 ### Workspace & Built-in Tools
 - **Split Editor Groups**: Drag and drop tabs to reorder, move across groups, or split horizontally/vertically
