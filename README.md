@@ -52,7 +52,9 @@ PrestoIDE.exe [folder or file]
 
 ## Installation
 
-Run `dist/PrestoIDE-Setup-<version>.exe`.
+Download `PrestoIDE-Setup-<version>.exe` from [GitHub Releases](https://github.com/wheatBread1306/PrestoIDE/releases/latest) and run it. To build the installer yourself, see [Building from Source](#building-from-source); it is created in `dist/`.
+
+The installer is not code signed, so Windows SmartScreen may show a warning.
 
 - Installs per-user into `%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` (no administrator privileges required, `PATH` is untouched).
 - Bundles **CMake**, **Ninja**, **clangd**, **CodeLLDB**, **TypeScript** (`tsgo`), **vscode-js-debug**, **ty**, **Ruff**, and **debugpy**.

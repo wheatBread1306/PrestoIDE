@@ -52,7 +52,9 @@ PrestoIDE.exe [フォルダかファイル]
 
 ## インストール
 
-`dist/PrestoIDE-Setup-<バージョン>.exe` を実行します。
+[GitHub Releases](https://github.com/wheatBread1306/PrestoIDE/releases/latest) から `PrestoIDE-Setup-<バージョン>.exe` をダウンロードして実行します。自分でインストーラーを作る場合は、下の「ソースからのビルド」の手順で `dist/` に作成できます。
+
+インストーラーはコード署名していないため、Windows SmartScreen の警告が出ることがあります。
 
 - 管理者権限は不要で、`%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` にインストールされます（`PATH` は変更しません）。
 - **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy** はインストーラーに同梱されています。
