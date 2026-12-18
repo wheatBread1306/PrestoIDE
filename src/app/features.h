@@ -23,6 +23,7 @@ std::unique_ptr<Feature> makeSearchFeature(Shell& shell);   // U6: 全文検索�
 std::unique_ptr<Feature> makeGitFeature(Shell& shell);      // U7: Git
 std::unique_ptr<Feature> makeBrowserFeature(Shell& shell);  // U11: 組み込みブラウザ
 std::unique_ptr<Feature> makeMarkdownFeature(Shell& shell);  // U12: Markdown プレビュー
+std::unique_ptr<Feature> makeMediaFeature(Shell& shell);     // 画像などのビューア (エディターのタブ)
 std::unique_ptr<Feature> makeAiFeature(Shell& shell);        // AI 連携 (MCP サーバー・差分タブ・道具への登録)
 std::unique_ptr<Feature> makePluginFeature(Shell& shell);    // プラグイン (別プロセス・タブ埋め込み)
 std::unique_ptr<Feature> makeAgentsFeature(Shell& shell);    // エージェントワークスペース (worktree・並列ターミナル・差分/取り込み)

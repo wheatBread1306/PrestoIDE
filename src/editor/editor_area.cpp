@@ -498,6 +498,7 @@ void EditorAreaImpl::go(int direction) {
 Document* EditorAreaImpl::open(const fs::path& file, int line, int col, bool focusEditor) {
     std::error_code ec;
     const fs::path path = fs::absolute(file, ec).lexically_normal();
+    if (openOverride && openOverride(path)) return nullptr;
 
     // 1. フォーカス中のグループにあればそこ / 2. 前に出しているグループ / 3. 今の文書のグループ
     EditorGroup* targetGroup = nullptr;

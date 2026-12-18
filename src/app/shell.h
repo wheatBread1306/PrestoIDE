@@ -106,6 +106,8 @@ public:
     virtual void addTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose = {}) = 0;
     virtual void removeTab(const std::string& id) = 0;
     virtual void showTab(const std::string& id, bool focus) = 0;
+    // ファイルの表示 (画像など)。addTab と違い、右隣ではなくフォーカス中のグループの前面のタブの次に足す
+    virtual void addDocumentTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose = {}) = 0;
     virtual void setTabTitle(const std::string& id, const std::string& title) {
         (void)id;
         (void)title;
@@ -141,6 +143,7 @@ public:
     PluginService* plugins = nullptr;
 
     // ---- 通知 ----
+    ui::Signal<> savingSession;               // セッションを書き出す直前 (saved() に残したいものを入れる)
     ui::Signal<> projectOpened;               // project() が使えるようになった (1 回だけ)
     ui::Signal<> trustGranted;                // 起動の後に trusted() が true になった (1 回だけ。信頼しなければ出ない)
     ui::Signal<project::State> projectState;  // project::Events::onState をそのまま

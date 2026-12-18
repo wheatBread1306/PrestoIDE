@@ -382,6 +382,19 @@ void EditorAreaImpl::addToolTab(ToolTab tab) {
     // まだどのグループにもなければ、今のグループの右隣のグループに足す (無ければ右に分割)
     EditorGroup* base = currentGroup_ ? currentGroup_ : (focusedGroup_ ? focusedGroup_ : ensureGroup());
     EditorGroup* dst = nullptr;
+    if (tools_.find(id)->second.inActiveGroup) {
+        // 画像などのファイルの表示は、ファイルを開くときと同じく、フォーカス中のグループの前面のタブの次へ
+        dst = focusedGroup_ ? focusedGroup_ : base;
+        auto made = std::make_unique<GroupTab>();
+        made->kind = GroupTab::Kind::Tool;
+        made->toolId = id;
+        GroupTab* ptr = made.get();
+        auto& tabs = dst->tabs();
+        const auto at = std::ranges::find_if(tabs, [&](const auto& x) { return x.get() == dst->activeTab(); });
+        tabs.insert(at == tabs.end() ? at : at + 1, std::move(made));
+        showTab(dst, ptr, false);
+        return;
+    }
     if (groups_.size() == 1 && base->tabs().empty()) {
         dst = base;
     } else if (const auto rightId = splitTree_.neighbor(base->id(), Direction::Right, treeBounds(), theme::splitter)) {
@@ -953,6 +966,7 @@ void EditorAreaImpl::fileDrop(const std::vector<fs::path>& files, POINT screen) 
     for (const fs::path& raw : files) {
         std::error_code ec;
         const fs::path path = fs::absolute(raw, ec).lexically_normal();
+        if (openOverride && openOverride(path)) continue;  // 画像などはビューアのタブで開く
         dst = findGroup(dstId);
         if (!dst) {
             // 前のファイルの読み込み失敗で新グループが消えていた場合は作り直す

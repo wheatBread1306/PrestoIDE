@@ -1319,3 +1319,18 @@
 {"ファイルの状態が変わっています。何も捨てていません。一覧を確かめてから、もう一度試してください", "The file's state has changed. Nothing was discarded. Check the list and try again"},
 {"このファイルの変更は破棄できません", "Changes to this file cannot be discarded"},
 {"リポジトリの外のパスは破棄できません", "Paths outside the repository cannot be discarded"},
+
+// ---- app (画像などのビューア) ----
+{"この画像を表示できません。ファイルが壊れているか、対応していない形式です", "This image cannot be displayed. The file is damaged or in an unsupported format"},
+{"全体", "Fit"},
+{"この音声を再生できません。ファイルが壊れているか、対応していない形式です", "This audio cannot be played. The file is damaged or in an unsupported format"},
+{"再生", "Play"},
+{"ミュート", "Mute"},
+{"ミュートを解除", "Unmute"},
+{"再生位置", "Position"},
+{"音量", "Volume"},
+{"この動画を再生できません。ファイルが壊れているか、読み込めませんでした", "This video cannot be played. The file is damaged or could not be loaded"},
+{"この動画の形式には対応していません (mkv や、コーデックが無い mov・H.265 など)", "This video format is not supported (for example mkv, or mov/H.265 without a codec)"},
+{"映像を表示できません。この動画の映像の形式には対応していません (音声のみ再生できます)", "The picture cannot be shown: the video codec is not supported (audio only can play)"},
+{"全画面 (F)", "Full screen (F)"},
+{"再生速度", "Speed"},
