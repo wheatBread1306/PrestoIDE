@@ -1,0 +1,22 @@
+{
+  "name": "csharp",
+  "title": "C#",
+  "languageServers": [
+    {
+      "languages": ["csharp"],
+      "command": ["{plugin}/bin/csharp-launch.exe", "{plugin}/bin/csharp-ls/CSharpLanguageServer.dll"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "coreclr",
+      "languages": ["csharp"],
+      "command": ["{plugin}/bin/netcoredbg/netcoredbg.exe", "--interpreter=vscode"],
+      "launch": { "type": "coreclr", "request": "launch", "name": "{file}", "program": "{file}", "cwd": "{folder}", "console": "internalConsole" }
+    }
+  ],
+  "targets": {
+    "when": ["*.sln", "*.slnx", "*.csproj"],
+    "command": ["{plugin}/bin/csharp-targets.exe", "{folder}"]
+  }
+}

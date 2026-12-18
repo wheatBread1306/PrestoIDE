@@ -47,6 +47,47 @@ void pushError(std::vector<std::string>* errors, std::string msg) {
 
 }  // namespace
 
+namespace {
+bool hasWildcard(std::string_view s) { return s.find_first_of("*?") != std::string_view::npos; }
+
+// * は 0 文字以上、? は 1 文字。大文字小文字は区別しない
+bool wildcardMatch(std::wstring_view pat, std::wstring_view text) {
+    size_t p = 0, t = 0, star = std::wstring_view::npos, mark = 0;
+    while (t < text.size()) {
+        if (p < pat.size() && (pat[p] == L'?' || std::towlower(pat[p]) == std::towlower(text[t]))) {
+            ++p, ++t;
+        } else if (p < pat.size() && pat[p] == L'*') {
+            star = p++, mark = t;
+        } else if (star != std::wstring_view::npos) {
+            p = star + 1, t = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pat.size() && pat[p] == L'*') ++p;
+    return p == pat.size();
+}
+}  // namespace
+
+bool whenExists(const fs::path& folder, std::string_view pattern) {
+    const fs::path rel = core::pathFromUtf8(pattern);
+    std::error_code ec;
+    if (!hasWildcard(pattern)) return fs::exists(folder / rel, ec);
+    const std::wstring name = rel.filename().wstring();
+    for (const auto& entry : fs::directory_iterator(folder / rel.parent_path(), ec)) {
+        if (ec) break;
+        if (entry.is_regular_file(ec) && wildcardMatch(name, entry.path().filename().wstring())) return true;
+    }
+    return false;
+}
+
+bool whenMatches(const fs::path& folder, std::string_view pattern, const fs::path& changed) {
+    const fs::path rel = core::pathFromUtf8(pattern);
+    if (!hasWildcard(pattern)) return core::samePath(changed, folder / rel);
+    return core::samePath(changed.parent_path(), folder / rel.parent_path()) &&
+           wildcardMatch(rel.filename().wstring(), changed.filename().wstring());
+}
+
 std::wstring expandArg(std::string_view arg, const Expand& e) {
     std::wstring out = core::toWide(arg);
     const std::pair<std::wstring_view, std::wstring> replacements[] = {

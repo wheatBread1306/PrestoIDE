@@ -3,6 +3,7 @@
 
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -200,4 +201,29 @@ TEST_CASE("matchProblem: 内容のない場所の行は、プラグインの指�
     d = app::matchProblem(lines[2], {pat}, "C:/p", before);
     REQUIRE(d);
     CHECK(d->message == "エラー");
+}
+
+TEST_CASE("whenExists / whenMatches: 最後の名前に * と ? を使える") {
+    TempDir dir(L"when");
+    const auto touch = [&](const fs::path& rel) {
+        fs::create_directories((dir.path / rel).parent_path());
+        std::ofstream(dir.path / rel).put('x');
+    };
+    touch(L"App.csproj");
+    touch(L"src/pyproject.toml");
+
+    CHECK(app::whenExists(dir.path, "App.csproj"));
+    CHECK(app::whenExists(dir.path, "*.csproj"));
+    CHECK(app::whenExists(dir.path, "*.CSPROJ"));
+    CHECK(app::whenExists(dir.path, "A?p.csproj"));
+    CHECK(app::whenExists(dir.path, "src/*.toml"));
+    CHECK_FALSE(app::whenExists(dir.path, "*.sln"));
+    CHECK_FALSE(app::whenExists(dir.path, "nodir/*.toml"));
+    CHECK_FALSE(app::whenExists(dir.path, "*.toml"));  // フォルダー直下だけ。src の中は見ない
+
+    CHECK(app::whenMatches(dir.path, "*.csproj", dir.path / L"Other.csproj"));
+    CHECK_FALSE(app::whenMatches(dir.path, "*.csproj", dir.path / L"Other.sln"));
+    CHECK_FALSE(app::whenMatches(dir.path, "*.csproj", dir.path / L"src" / L"Other.csproj"));
+    CHECK(app::whenMatches(dir.path, "package.json", dir.path / L"package.json"));
+    CHECK_FALSE(app::whenMatches(dir.path, "package.json", dir.path / L"other.json"));
 }

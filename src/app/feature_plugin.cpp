@@ -483,9 +483,8 @@ public:
             for (const auto& [_, m] : manifests_) {
                 if (!m.targets) continue;
                 for (const auto& w : m.targets->when) {
-                    const fs::path targetPath = shell_.root() / core::pathFromUtf8(w);
                     for (const auto& p : paths) {
-                        if (core::samePath(p, targetPath)) {
+                        if (whenMatches(shell_.root(), w, p)) {
                             refreshTargets();
                             return;
                         }
@@ -708,9 +707,7 @@ private:
 
         for (const auto& [_, m] : manifests_) {
             if (!m.targets) continue;
-            const bool matched = std::ranges::any_of(m.targets->when, [&](const std::string& w) {
-                return fs::exists(root / core::pathFromUtf8(w), ec);
-            });
+            const bool matched = std::ranges::any_of(m.targets->when, [&](const std::string& w) { return whenExists(root, w); });
             if (!matched) continue;
 
             Expand e;

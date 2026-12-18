@@ -1,4 +1,4 @@
-# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
+# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer / csharp-ls / netcoredbg) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
 # PATH やシステム設定は変えない。 pwsh -File scripts/fetch-tools.ps1
 param([string]$Only = '')
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
@@ -17,6 +17,8 @@ $items = @(
   @{ name='debugpy'; file='debugpy-1.8.22-py2.py3-none-any.whl'; sha='a9e9d3550e15ca479c59333e90845029190531f0cacfedab3b815a57bd913947'; url='https://files.pythonhosted.org/packages/56/3d/c7dc9f35bc9e22cdb53679f844bee40fd5cff871862f60595869a433400d/debugpy-1.8.22-py2.py3-none-any.whl' }
   @{ name='glslang'; file='glslang-16.7.0-windows-x86_64-release.zip'; sha='33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1'; url='https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip' }
   @{ name='wgsl-analyzer'; file='wgsl-analyzer-x86_64-pc-windows-msvc-2026-11-02.zip'; sha='95052fcac2b6448780ee6e1543cacfcc56e7e0817bcdb50b79c1a22c317fc2fb'; url='https://github.com/wgsl-analyzer/wgsl-analyzer/releases/download/2026-11-02/wgsl-analyzer-x86_64-pc-windows-msvc.zip' }
+  @{ name='csharp-ls'; file='csharp-ls.0.28.0.nupkg'; sha='8f815e4f22674106a8244beba07e4b4b062e31528e404aa8489312effb8c0e0c'; url='https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg' }
+  @{ name='netcoredbg'; file='netcoredbg-win64-3.2.0-1092.zip'; sha='3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a'; url='https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-win64.zip' }
 )
 foreach ($i in $items) {
   if ($Only -and $i.name -ne $Only) { continue }
