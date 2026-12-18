@@ -26,6 +26,10 @@ std::wstring findDotnet() {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    // 本体はプラグインを隠しコンソール付きで起動する。そのコードページが OEM (日本語の Windows なら 932) のままだと、
+    // .NET の Console が Shift-JIS で書き出す。子はこのコンソールを引き継ぐので、UTF-8 にしておく
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
     static const launcher::Runtime rt{findDotnet, ".NET が見つかりません。https://dotnet.microsoft.com/download から .NET SDK を入れてください"};
     return launcher::run(rt, argc, argv);
 }

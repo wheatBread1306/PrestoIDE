@@ -11,7 +11,7 @@
     {
       "type": "coreclr",
       "languages": ["csharp"],
-      "command": ["{plugin}/bin/netcoredbg/netcoredbg.exe", "--interpreter=vscode"],
+      "command": ["{plugin}/bin/csharp-launch.exe", "--run", "{plugin}/bin/netcoredbg/netcoredbg.exe", "--interpreter=vscode"],
       "launch": { "type": "coreclr", "request": "launch", "name": "{file}", "program": "{file}", "cwd": "{folder}", "console": "internalConsole" }
     }
   ],
