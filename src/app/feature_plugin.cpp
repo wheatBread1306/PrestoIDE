@@ -656,6 +656,11 @@ private:
         return it == manifests_.end() ? pluginName : it->second.title;
     }
 
+    std::filesystem::path pluginDir(const std::string& pluginName) const override {
+        const auto it = manifests_.find(pluginName);
+        return it == manifests_.end() ? fs::path{} : it->second.dir;
+    }
+
     std::vector<PluginLanguageServer> languageServers() const override {
         std::vector<PluginLanguageServer> out;
         for (const auto& [_, m] : manifests_) {

@@ -313,12 +313,11 @@ private:
         if (!glslang_.empty() && fs::exists(glslang_)) return glslang_;
         glslang_.clear();
         if (!shell_.plugins) return {};
-        for (const auto& s : shell_.plugins->languageServers()) {
-            if (s.plugin != "glsl") continue;
-            const fs::path exe = s.dir / L"bin" / L"glslang.exe";
-            std::error_code ec;
-            if (fs::is_regular_file(exe, ec)) return glslang_ = exe;
-        }
+        const fs::path dir = shell_.plugins->pluginDir("glsl");  // 言語サーバーを持たないプラグインなので、フォルダーで探す
+        if (dir.empty()) return {};
+        const fs::path exe = dir / L"bin" / L"glslang.exe";
+        std::error_code ec;
+        if (fs::is_regular_file(exe, ec)) return glslang_ = exe;
         return {};
     }
 

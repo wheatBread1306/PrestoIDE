@@ -124,8 +124,8 @@ All the Python-specific code lives in this plugin, not in PrestoIDE itself. Use 
 Located in `plugins/glsl/`, with the `name` `glsl`. It is declarative (only a `plugin.json`, no program of its own) and covers `.vert`, `.frag`, `.geom`, `.comp`, `.tesc`, `.tese` and `.glsl` files:
 
 - Syntax highlighting: the C++ lexer with a GLSL word list (types, qualifiers, built-in functions and variables).
-- `glsl_analyzer` as the language server (completion, hover, go to definition, formatting). It does not report errors itself.
-- Compile errors from `glslang`: PrestoIDE runs `bin/glslang.exe` on the open shader a moment after you open, edit or save it, and shows the errors as squiggles and in the Problems panel next to the language server's. The stage comes from the extension. For a `.glsl` file it comes from a `.frag.glsl`-style name or `#pragma shader_stage(fragment)`, and defaults to fragment. A `.glsl` file with no `main` is treated as an include and is not checked.
+- No language server: GLSL gets highlighting, compile errors and the preview, but no completion, hover or go to definition.
+- Compile errors from `glslang`: PrestoIDE runs `bin/glslang.exe` on the open shader a moment after you open, edit or save it, and shows the errors as squiggles and in the Problems panel in the same way as a language server's. The stage comes from the extension. For a `.glsl` file it comes from a `.frag.glsl`-style name or `#pragma shader_stage(fragment)`, and defaults to fragment. A `.glsl` file with no `main` is treated as an include and is not checked.
 - **≡ → View → Preview Shader** for fragment shaders (`.frag`, `.glsl`): see [Shader preview](#shader-preview).
 
 #### Shader preview

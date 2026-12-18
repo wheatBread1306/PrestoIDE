@@ -1,6 +1,6 @@
-"""U42: GLSL (同梱プラグイン glsl)。.frag の言語認識、言語サーバー (glsl_analyzer)、glslang の診断、
+"""U42: GLSL (同梱プラグイン glsl)。.frag の言語認識、glslang の診断、
 シェーダーのプレビュー (WebGL2 のタブ: コンパイル成功、エラーの行番号、時間が進む、一時停止、Shadertoy 形式、編集の反映)。
-要るもの: tools/glsl-analyzer と tools/glslang (scripts/fetch-tools.ps1)。なければ飛ばす。
+要るもの: tools/glslang (scripts/fetch-tools.ps1)。なければ飛ばす。
 ビルド先で試すときは、plugins/glsl と tools の exe を data_dir/plugins/glsl に置いて動かす。
 python tests/gui/check_u42.py --dir build
 """
@@ -15,10 +15,9 @@ from guilib import ROOT, App, Checker, line_of, setup
 exe, work = setup("u42")
 c = Checker()
 
-analyzer = ROOT / "tools/glsl-analyzer/glsl_analyzer.exe"
 glslang = ROOT / "tools/glslang/bin/glslang.exe"
-if not analyzer.exists() or not glslang.exists():
-    print("飛ばす: tools/glsl-analyzer か tools/glslang がない (scripts/fetch-tools.ps1)")
+if not glslang.exists():
+    print("飛ばす: tools/glslang がない (scripts/fetch-tools.ps1)")
     sys.exit(0)
 
 proj = work / "shaders"
@@ -98,7 +97,6 @@ data = work / "data"
 glsl = data / "plugins" / "glsl"
 shutil.copytree(ROOT / "plugins/glsl", glsl, ignore=shutil.ignore_patterns("licenses"))
 (glsl / "bin").mkdir()
-shutil.copy2(analyzer, glsl / "bin/glsl_analyzer.exe")
 shutil.copy2(glslang, glsl / "bin/glslang.exe")
 
 
@@ -169,11 +167,11 @@ with App(exe, data, proj, shots=work) as app:
         s = app.wait("glslang が見つかる", lambda st: st["shader"]["glslang"] and st, 15)
         c.ok("glslang の場所", s["shader"]["glslang"].replace("\\", "/").endswith("plugins/glsl/bin/glslang.exe"), s["shader"]["glslang"])
 
-    def server():
+    def no_server():
+        # glsl は言語サーバーを持たない。診断は言語サーバーなしでも出る (次の diagnostics で確かめる)
         app.open(ok, 0, 0)
-        s = app.wait("glsl_analyzer が動く", lambda st: st["code"]["running"] and st, 30)
-        c.ok("言語サーバーが起動した", s["code"]["running"])
-        # glsl_analyzer 1.7.1 は診断を出さない (補完・ホバー・定義・整形だけ)。診断は glslang の役目
+        s = app.wait("ok.frag が前面", lambda st: same(st.get("active"), ok) and st, 10)
+        c.ok("言語サーバーは起動しない", not s["code"]["running"], s["code"]["running"])
 
     def diagnostics():
         n0 = app.state()["shader"]["checks"]
@@ -320,7 +318,7 @@ with App(exe, data, proj, shots=work) as app:
         c.ok("プレビューのタブを閉じられる", not tab_for(s, ok))
 
     c.step("language", language)
-    c.step("server", server)
+    c.step("no_server", no_server)
     c.step("diagnostics", diagnostics)
     c.step("preview_ok", preview_ok)
     c.step("controls", controls)

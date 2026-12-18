@@ -57,10 +57,8 @@ TEST_CASE("同梱プラグイン glsl の定義") {
     // 変数名によく使う語は色を付けない
     for (const char* w : {"location", "binding", "index", "offset", "set", "input", "output"}) CHECK_MESSAGE(set.count(w) == 0, w);
 
-    REQUIRE(m->languageServers.size() == 1);
-    CHECK(m->languageServers[0].languages == std::vector<std::string>{"glsl"});
-    REQUIRE(m->languageServers[0].command.size() == 1);
-    CHECK(m->languageServers[0].command[0] == "{plugin}/bin/glsl_analyzer.exe");
+    // GLSL には言語サーバーを付けない (診断は glslang、ハイライトは字句の解析)
+    CHECK(m->languageServers.empty());
 }
 
 TEST_CASE("同梱プラグイン glsl を重ねると、.frag などが glsl として認識される") {
