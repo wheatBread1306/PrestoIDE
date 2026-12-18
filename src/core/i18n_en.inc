@@ -1319,3 +1319,7 @@
 {"ファイルの状態が変わっています。何も捨てていません。一覧を確かめてから、もう一度試してください", "The file's state has changed. Nothing was discarded. Check the list and try again"},
 {"このファイルの変更は破棄できません", "Changes to this file cannot be discarded"},
 {"リポジトリの外のパスは破棄できません", "Paths outside the repository cannot be discarded"},
+
+// ---- app (画像などのビューア) ----
+{"この画像を表示できません。ファイルが壊れているか、対応していない形式です", "This image cannot be displayed. The file is damaged or in an unsupported format"},
+{"全体", "Fit"},

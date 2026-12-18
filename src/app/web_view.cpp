@@ -1,6 +1,8 @@
 // WebView2 の実装。COM の型はこのファイルだけに閉じ込める
 #include "app/web_view.h"
 
+#include "app/media_view.h"
+
 #include <windows.h>
 
 #include <commctrl.h>
@@ -222,7 +224,7 @@ const char* mimeForPath(const fs::path& p) {
     if (ext == ".webp") return "image/webp";
     if (ext == ".txt") return "text/plain; charset=utf-8";
     if (ext == ".data") return "application/octet-stream";
-    return "application/octet-stream";
+    return mediaMime(p);  // bmp / ico と、音声・動画 (どれでもなければ application/octet-stream)
 }
 
 int hexVal(char c) {

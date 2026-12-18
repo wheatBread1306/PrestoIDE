@@ -60,6 +60,7 @@ public:
     bool sideVisible(Side side) const override;
     void setSideTitle(Side side, const std::string& title) override;
     void addTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose = {}) override;
+    void addDocumentTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose = {}) override;
     void removeTab(const std::string& id) override;
     void showTab(const std::string& id, bool focus) override;
     void setTabTitle(const std::string& id, const std::string& title) override;

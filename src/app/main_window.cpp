@@ -177,6 +177,7 @@ MainWindow::MainWindow(std::optional<OpenTarget> target, json::Value state, HAND
     features_.push_back(makeGitFeature(*this));
     features_.push_back(makeBrowserFeature(*this));
     features_.push_back(makeMarkdownFeature(*this));
+    features_.push_back(makeMediaFeature(*this));
     features_.push_back(makeAiFeature(*this));
     features_.push_back(makePluginFeature(*this));
     features_.push_back(makeAgentsFeature(*this));
@@ -383,6 +384,11 @@ void MainWindow::setSideTitle(Side side, const std::string& title) {
 void MainWindow::addTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose) {
     if (!w || id.empty()) return;
     editor_->addToolTab({std::move(id), std::move(title), icon, w, std::move(onClose)});
+}
+
+void MainWindow::addDocumentTab(std::string id, std::string title, ui::Icon icon, ui::Widget* w, std::function<void()> onClose) {
+    if (!w || id.empty()) return;
+    editor_->addToolTab({std::move(id), std::move(title), icon, w, std::move(onClose), true});
 }
 
 void MainWindow::removeTab(const std::string& id) {
@@ -595,6 +601,7 @@ void MainWindow::onFilesChanged(const std::vector<fs::path>& paths) {
 // ---- 保存と終了 ----
 
 void MainWindow::collectSession() {
+    savingSession();
     auto view = json::Value::makeObject();
     view.set("tree", treeWidth_).set("panel", panelHeight_)
         .set("treeOpen", leftOpen_).set("left", leftOpen_ ? left_->current() : std::string()).set("open", activePanel());

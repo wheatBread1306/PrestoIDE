@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "app/command_menu.h"
+#include "app/media_view.h"
 #include "app/tree_drop.h"
 #include "core/i18n.h"
 #include "core/text.h"
@@ -133,7 +134,8 @@ json::Value TestServer::run(const json::Value& r) {
         return ok;
     }
     if (op == "open") {
-        if (!w_.editor_->open(core::pathFromUtf8(r["path"].str()), r["line"].integer(-1), r["col"].integer(), true)) return problemError("開けない");
+        const std::filesystem::path file = core::pathFromUtf8(r["path"].str());
+        if (!w_.editor_->open(file, r["line"].integer(-1), r["col"].integer(), true) && !hasMediaViewer(mediaKindOf(file))) return problemError("開けない");
         return ok;
     }
     if (op == "text") {

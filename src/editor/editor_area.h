@@ -135,6 +135,9 @@ public:
     // 編集にフォーカスがあるとき、コマンドの割り当てより先に聞く。true なら終わり (補完の上下、Enter、Tab、Esc)
     std::function<bool(const ui::KeyChord&)> keyFilter;
 
+    // open() の最初に聞く。true なら呼び出し側が別の表示 (画像ビューアなど) で開いたので、open() は何もせず nullptr を返す
+    std::function<bool(const std::filesystem::path&)> openOverride;
+
 protected:
     using ui::Widget::Widget;
 };

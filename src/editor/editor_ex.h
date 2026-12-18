@@ -17,6 +17,7 @@ struct ToolTab {
     ui::Icon icon = ui::Icon::None;
     ui::Widget* widget = nullptr;
     std::function<void()> onClose;
+    bool inActiveGroup = false;  // true なら、右隣ではなく今のグループの前面のタブの次に足す (ファイルと同じ扱いの表示用)
 };
 
 class EditorAreaEx : public EditorArea {
