@@ -69,6 +69,8 @@ Copy-Item (Join-Path $root 'plugins/csharp/plugin.json') $csPlugin -Force
 Copy-Item (Join-Path $build 'csharp-launch.exe'), (Join-Path $build 'csharp-targets.exe') (Join-Path $csPlugin 'bin') -Force
 Copy-Item (Join-Path $tools 'csharp-ls/tools/net10.0/any') (Join-Path $csPlugin 'bin/csharp-ls') -Recurse -Force
 Copy-Item (Join-Path $tools 'netcoredbg') (Join-Path $csPlugin 'bin/netcoredbg') -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/csharp/licenses/csharp-ls.txt') (Join-Path $lic 'csharp-ls.txt') -Force
+Copy-Item (Join-Path $root 'plugins/csharp/licenses/netcoredbg.txt') (Join-Path $lic 'netcoredbg.txt') -Force
 $out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
 if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }

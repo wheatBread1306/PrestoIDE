@@ -147,6 +147,8 @@ pwsh -File scripts/package.ps1          # dist/ にインストーラーを作�
 | ty | 1.4.0 | MIT |
 | Ruff | 0.17.7 | MIT |
 | debugpy | 1.8.22 | MIT |
+| csharp-ls | 0.28.0 | MIT（`licenses/csharp-ls.txt` を参照） |
+| netcoredbg | 3.2.0-1092 | MIT（`licenses/netcoredbg.txt` を参照） |
 
 ## ライセンス
 
