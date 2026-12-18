@@ -28,10 +28,10 @@ TEST_CASE("拡張子から種類を決める") {
     CHECK(mediaKindOf(fs::path()) == MediaKind::None);
 }
 
-TEST_CASE("ビューアがあるのは画像と音声") {
+TEST_CASE("ビューアがあるのは画像・音声・動画") {
     CHECK(hasMediaViewer(MediaKind::Image));
     CHECK(hasMediaViewer(MediaKind::Audio));
-    CHECK_FALSE(hasMediaViewer(MediaKind::Video));
+    CHECK(hasMediaViewer(MediaKind::Video));
     CHECK_FALSE(hasMediaViewer(MediaKind::None));
 }
 
@@ -188,6 +188,39 @@ TEST_CASE("音声ページの HTML") {
     CHECK(html.find("%FAILED%") == std::string::npos);
     CHECK(html.find("%PLAY%") == std::string::npos);
     CHECK(html.find("壊れ\\u0027て\\\"います") != std::string::npos);
+}
+
+TEST_CASE("動画ページの HTML") {
+    VideoPage p;
+    p.fileName = "v<i>&\"'\\d.mp4";
+    p.url = "https://media.prestoide.invalid/v.mp4?v=1";
+    p.fileBytes = 3 * 1024 * 1024;
+    p.background = 0x1E1F22;
+    p.accent = 0x3574F0;
+    p.failedText = "壊れ'て\"います";
+    p.unsupportedText = "対応外";
+    p.noVideoText = "映像なし";
+    p.fullscreenLabel = "Full";
+    const std::string html = buildVideoPageHtml(p);
+    CHECK(html.find("<video") != std::string::npos);
+    CHECK(html.find("preload=\"metadata\"") != std::string::npos);
+    CHECK(html.find("autoplay") == std::string::npos);
+    CHECK(html.find("<title>v&lt;i&gt;&amp;&quot;&#39;\\d.mp4</title>") != std::string::npos);
+    CHECK(html.find("v\\u003Ci\\u003E\\u0026\\\"\\u0027\\\\d.mp4") != std::string::npos);
+    CHECK(html.find("<i>") == std::string::npos);
+    CHECK(html.find("3.0 MB") != std::string::npos);
+    CHECK(html.find("#3574F0") != std::string::npos);
+    CHECK(html.find("requestFullscreen") != std::string::npos);
+    CHECK(html.find("videoWidth") != std::string::npos);
+    CHECK(html.find("PrestoMedia") != std::string::npos);
+    for (const char* leftover : {"%URL%", "%FAILED%", "%UNSUPPORTED%", "%NOVIDEO%", "%FULLSCREEN%", "%SPEED%", "%EXTRA%", "%FSIZE%", "%NAME%", "%BG%", "%ACCENT%"})
+        CHECK(html.find(leftover) == std::string::npos);
+    CHECK(html.find("壊れ\\u0027て\\\"います") != std::string::npos);
+    CHECK(html.find("対応外") != std::string::npos);
+    // 音声ページには動画の部品が入らない
+    AudioPage a;
+    a.fileName = "x.mp3";
+    CHECK(buildAudioPageHtml(a).find("requestFullscreen") == std::string::npos);
 }
 
 TEST_CASE("Range の読み取り") {

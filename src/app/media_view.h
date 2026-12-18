@@ -1,5 +1,4 @@
 // 画像・音声・動画ビューアの共通の部品 (純粋関数)。拡張子での種類の判定、画像ページの HTML、拡大縮小の計算。
-// 動画は種類だけ見分け、ビューアは hasMediaViewer() が true になったものだけが使う
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -12,7 +11,7 @@ enum class MediaKind { None, Image, Audio, Video };
 
 // 拡張子 (大文字小文字を区別しない) から種類を決める。メディアでなければ None
 MediaKind mediaKindOf(const std::filesystem::path& path);
-// その種類のビューアがあるか (今は画像と音声)
+// その種類のビューアがあるか (画像・音声・動画)
 bool hasMediaViewer(MediaKind kind);
 // 仮想ホストが返す Content-Type。知らない拡張子は application/octet-stream
 const char* mediaMime(const std::filesystem::path& path);
@@ -76,6 +75,24 @@ struct AudioPage {
 // 音声 1 本のページ。window.PrestoMedia に reload(url, sizeText) / play() / pause() / seek(秒) / setVolume(0..1) / state() を生やす。
 // 開いても自動では再生しない
 std::string buildAudioPageHtml(const AudioPage& page);
+
+// ---- 動画 ----
+
+struct VideoPage {
+    std::string fileName;  // 表示用 (そのまま入れてよい。中でエスケープする)
+    std::string url;       // 動画の URL (仮想ホスト)
+    uint64_t fileBytes = 0;
+    // 色は 0xRRGGBB
+    uint32_t background = 0, panel = 0, text = 0, dim = 0, border = 0, accent = 0;
+    // 見せる文言 (呼び出し側が翻訳して渡す)
+    std::string failedText;       // 壊れている・読めない
+    std::string unsupportedText;  // 形式 (コンテナ・コーデック) が対応外
+    std::string noVideoText;      // 映像の列だけ対応外 (音だけ再生できる)
+    std::string playLabel, pauseLabel, muteLabel, unmuteLabel, seekLabel, volumeLabel, fullscreenLabel, speedLabel;
+};
+// 動画 1 本のページ。音声と同じ window.PrestoMedia (state() の extra に width/height/speed/fullscreen などが入る)。
+// 開いても自動では再生しない。映像をクリックで再生/一時停止、F で全画面、速度ボタンで 0.5x〜2x
+std::string buildVideoPageHtml(const VideoPage& page);
 
 // ---- HTTP の Range (仮想ホストが動画・音声のシークに答える) ----
 struct ByteRange {

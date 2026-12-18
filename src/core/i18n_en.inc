@@ -1329,3 +1329,8 @@
 {"ミュートを解除", "Unmute"},
 {"再生位置", "Position"},
 {"音量", "Volume"},
+{"この動画を再生できません。ファイルが壊れているか、読み込めませんでした", "This video cannot be played. The file is damaged or could not be loaded"},
+{"この動画の形式には対応していません (mkv や、コーデックが無い mov・H.265 など)", "This video format is not supported (for example mkv, or mov/H.265 without a codec)"},
+{"映像を表示できません。この動画の映像の形式には対応していません (音声のみ再生できます)", "The picture cannot be shown: the video codec is not supported (audio only can play)"},
+{"全画面 (F)", "Full screen (F)"},
+{"再生速度", "Speed"},

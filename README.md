@@ -48,6 +48,7 @@ PrestoIDE.exe [folder or file]
 - **Full-Text Search, Markdown Viewer & Embedded Browser**: Search across files, read Markdown in a WebView2 viewer with synchronized scrolling, and run Emscripten `.html` targets in an embedded WebView2 browser
 - **Image Viewer**: Open a PNG, JPEG, GIF, BMP, WebP, SVG or ICO file from the explorer, quick open or search and view it in an editor tab, with fit-to-window, 100%, mouse-wheel zoom, drag to pan, the pixel and file size, and automatic reload when the file changes on disk (read-only)
 - **Audio Player**: Open an MP3, WAV, OGG, FLAC, M4A, AAC or Opus file the same way and play it in an editor tab with play/pause, a seek bar, volume, elapsed and total time, and the file name and size. Space plays or pauses, Left/Right seek, Up/Down change the volume. Playback never starts by itself, and formats the built-in browser cannot play show a clear message
+- **Video Player**: MP4, WebM, MOV, M4V and OGV files open the same way in a player tab with play/pause (also by clicking the picture), a seek bar that works on large files, volume, speed, full screen (`F`), elapsed and total time, and the file size and resolution. Formats the built-in browser cannot play (for example MKV, or H.265 without a codec) show a clear message
 - **Project Templates**: Built-in presets (Console, Win32 GUI, WebAssembly/Emscripten) plus custom `{{name}}` templates
 - **Bilingual UI**: Switch between English and Japanese (`≡` → View → Change Display Language)
 
