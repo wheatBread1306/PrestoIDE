@@ -866,6 +866,16 @@ struct WebView::Impl {
                     const auto parsed = parseHttpUri(uri);
                     if (!parsed || parsed->host != toLowerAscii(virtualHost->host)) return S_OK;
 
+                    if (!virtualHost->indexHtml.empty()) {  // 組み込みの 1 ページだけを返す。フォルダは見ない
+                        const std::string& p = parsed->path;
+                        const bool index = p.empty() || p == "/" || p == "/index.html";
+                        const auto resp = index ? makeResponse(env.Get(), 200, L"OK", virtualHost->indexHtml,
+                                                               "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store")
+                                                : makeResponse(env.Get(), 404, L"Not Found", "Not Found", "Content-Type: text/plain; charset=utf-8");
+                        if (resp) args->put_Response(resp.Get());
+                        return S_OK;
+                    }
+
                     ComPtr<ICoreWebView2Deferral> deferral;
                     if (FAILED(args->GetDeferral(&deferral)) || !deferral) return S_OK;
 

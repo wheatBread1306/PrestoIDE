@@ -26,6 +26,9 @@ public:
     std::vector<FileDiagnostics> diagnostics() const;
     const std::vector<lsp::Diagnostic>& diagnosticsOf(const std::filesystem::path& file) const;
 
+    // 言語サーバー以外 (コンパイラの検査など) の診断。source ごとに置き換え、言語サーバーの診断と並べて出す。空の list で消す
+    void setExternalDiagnostics(const std::filesystem::path& file, const std::string& source, std::vector<lsp::Diagnostic> list);
+
     ui::Signal<> diagnosticsChanged;
 
 private:
@@ -53,6 +56,7 @@ private:
     void stopServer(Server& s);
     void exited(const std::string& serverKey, const std::string& reason);
     void received(const std::string& serverKey, const std::filesystem::path& file, std::vector<lsp::Diagnostic> list);
+    void refresh(editor::Document* d);  // 言語サーバーと検査の診断を合わせて、波線と一覧を更新する
     void send(editor::Document* d, bool open);
     void publishProblems();
     void updateStatus();
@@ -62,7 +66,9 @@ private:
     std::map<std::string, std::unique_ptr<Server>> servers_;
     std::map<std::string, std::string> langToServer_;  // languageId -> server key
     std::map<const editor::Document*, Sync> documents_;
-    std::map<std::wstring, FileDiagnostics> diagnostics_;  // キーは core::pathKey
+    std::map<std::wstring, FileDiagnostics> diagnostics_;  // 合わせたもの。キーは core::pathKey
+    std::map<std::wstring, std::vector<lsp::Diagnostic>> lsp_;
+    std::map<std::wstring, std::map<std::string, std::vector<lsp::Diagnostic>>> external_;  // ファイル → source → 診断
     Timer sendTimer_;
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };

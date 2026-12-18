@@ -29,6 +29,13 @@ public:
     virtual std::vector<FileDiagnostics> clangdDiagnostics() const = 0;
     virtual std::vector<FileDiagnostics> allDiagnostics() const = 0;
     virtual std::vector<project::Diagnostic> buildDiagnostics() const = 0;
+    // 言語サーバー以外 (glslang など) の検査の診断。source ごとに置き換わり、言語サーバーの診断と並んで波線と問題の一覧に出る。
+    // 開いていないファイルは無視する。空の list で消す
+    virtual void setCheckDiagnostics(const std::filesystem::path& file, const std::string& source, std::vector<lsp::Diagnostic> list) {
+        (void)file;
+        (void)source;
+        (void)list;
+    }
 };
 
 }  // namespace app

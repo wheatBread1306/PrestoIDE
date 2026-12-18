@@ -515,6 +515,7 @@ void MainWindow::editorMenu(POINT screen) {
     addGroup({"code.definition", "search.references", "code.rename", "code.fix", "code.switchHeader"});
     addGroup({"debug.toggleBreakpoint", "debug.runToCursor"});
     if (const auto* d = editor_->active(); d && isMarkdownPath(d->path())) addGroup({"markdown.preview"});
+    if (const auto* d = editor_->active(); d && (d->languageId() == "glsl" || d->languageId() == "wgsl")) addGroup({"shader.preview"});
     ui::popupMenu(hwnd_, screen, items);
 }
 

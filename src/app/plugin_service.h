@@ -32,6 +32,7 @@ public:
     virtual void refreshTargets() = 0;                             // 取り直す
     virtual std::string pluginTitle(const std::string& pluginName) const = 0;
     virtual std::vector<PluginLanguageServer> languageServers() const = 0;
+    virtual std::filesystem::path pluginDir(const std::string& pluginName) const = 0;  // 読み込めたプラグインのフォルダー。なければ空
     virtual std::vector<PluginDebugger> debuggers() const = 0;
     ui::Signal<> targetsChanged;
     ui::Signal<> manifestsChanged;

@@ -42,8 +42,14 @@ PluginLspHost::PluginLspHost(Shell& shell) : shell_(shell), sendTimer_([this] { 
         updateStatus();
     });
     e.closing.connect([this](editor::Document* d) {
+        const std::wstring pathKey = core::pathKey(d->path());
+        lsp_.erase(pathKey);
+        const bool hadExternal = external_.erase(pathKey) != 0;
         const auto it = documents_.find(d);
-        if (it == documents_.end()) return;
+        if (it == documents_.end()) {
+            if (hadExternal && diagnostics_.erase(pathKey)) diagnosticsChanged();
+            return;
+        }
         const std::string serverKey = it->second.serverKey;
         documents_.erase(it);
         if (const auto srvIt = servers_.find(serverKey); srvIt != servers_.end() && srvIt->second->client) {
@@ -112,7 +118,10 @@ void PluginLspHost::syncDocuments() {
             if (const auto srvIt = servers_.find(it->second.serverKey); srvIt != servers_.end() && srvIt->second->client) {
                 srvIt->second->client->close(d->path());
             }
-            if (diagnostics_.erase(core::pathKey(d->path()))) diagDirty = true;
+            const std::wstring pathKey = core::pathKey(d->path());
+            lsp_.erase(pathKey);
+            external_.erase(pathKey);
+            if (diagnostics_.erase(pathKey)) diagDirty = true;
             const_cast<editor::Document*>(d)->setSquiggles({});
             it = documents_.erase(it);
         } else {
@@ -215,15 +224,10 @@ void PluginLspHost::exited(const std::string& serverKey, const std::string& reas
         publishProblems();
         shell_.editor().showNotice({"plugin-lsp", core::trf("{} の言語サーバーが何度も終了するため停止しました", s.def.title),
                                     theme::warning, {}, nullptr});
-        bool diagDirty = false;
         for (auto* d : shell_.editor().documents()) {
             const auto it = documents_.find(d);
-            if (it != documents_.end() && it->second.serverKey == s.key) {
-                d->setSquiggles({});
-                if (diagnostics_.erase(core::pathKey(d->path()))) diagDirty = true;
-            }
+            if (it != documents_.end() && it->second.serverKey == s.key && lsp_.erase(core::pathKey(d->path()))) refresh(d);  // 検査の診断は残す
         }
-        if (diagDirty) diagnosticsChanged();
         updateStatus();
         return;
     }
@@ -238,14 +242,38 @@ void PluginLspHost::received(const std::string& serverKey, const fs::path& file,
     const auto it = documents_.find(d);
     if (!d || it == documents_.end() || it->second.serverKey != serverKey) return;
     it->second.analyzed = true;
+    lsp_[core::pathKey(file)] = std::move(list);
+    refresh(d);
+}
+
+void PluginLspHost::setExternalDiagnostics(const fs::path& file, const std::string& source, std::vector<lsp::Diagnostic> list) {
+    editor::Document* d = shell_.editor().find(file);
+    if (!d) return;
+    const std::wstring key = core::pathKey(file);
+    if (list.empty()) {
+        const auto it = external_.find(key);
+        if (it == external_.end() || !it->second.erase(source)) return;  // 変わらない
+        if (it->second.empty()) external_.erase(it);
+    } else {
+        external_[key][source] = std::move(list);
+    }
+    refresh(d);
+}
+
+void PluginLspHost::refresh(editor::Document* d) {
+    const std::wstring key = core::pathKey(d->path());
+    std::vector<lsp::Diagnostic> all;
+    if (const auto it = lsp_.find(key); it != lsp_.end()) all = it->second;
+    if (const auto it = external_.find(key); it != external_.end()) {
+        for (const auto& [_, list] : it->second) all.insert(all.end(), list.begin(), list.end());
+    }
     std::vector<editor::Squiggle> marks;
-    for (const auto& x : list) {
+    for (const auto& x : all) {
         if (x.severity <= lsp::Severity::Warning) marks.push_back({x.range, x.severity});
     }
     d->setSquiggles(std::move(marks));
-    const std::wstring key = core::pathKey(file);
-    if (list.empty()) diagnostics_.erase(key);
-    else diagnostics_[key] = {d->path(), std::move(list)};
+    if (all.empty()) diagnostics_.erase(key);
+    else diagnostics_[key] = {d->path(), std::move(all)};
     diagnosticsChanged();
 }
 
