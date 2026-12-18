@@ -55,6 +55,13 @@ Get-ChildItem (Join-Path $root 'plugins/glsl') | Where-Object Name -ne 'licenses
 Copy-Item (Join-Path $tools 'glsl-analyzer/glsl_analyzer.exe'), (Join-Path $tools 'glslang/bin/glslang.exe') (Join-Path $glslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/glsl/licenses/glsl_analyzer.txt') (Join-Path $lic 'glsl_analyzer.txt') -Force
 Copy-Item (Join-Path $root 'plugins/glsl/licenses/glslang.txt') (Join-Path $lic 'glslang.txt') -Force
+# 同梱プラグイン wgsl: wgsl-analyzer (言語サーバー。診断は naga の検査を含む)
+$wgslPlugin = Join-Path $build 'plugins/wgsl'
+if (Test-Path $wgslPlugin) { Remove-Item -Recurse -Force $wgslPlugin }
+New-Item -ItemType Directory -Force (Join-Path $wgslPlugin 'bin') | Out-Null
+Get-ChildItem (Join-Path $root 'plugins/wgsl') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $wgslPlugin -Recurse -Force
+Copy-Item (Join-Path $tools 'wgsl-analyzer/wgsl-analyzer.exe') (Join-Path $wgslPlugin 'bin') -Force
+Copy-Item (Join-Path $root 'plugins/wgsl/licenses/wgsl-analyzer.txt') (Join-Path $lic 'wgsl-analyzer.txt') -Force
 $out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
 if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }

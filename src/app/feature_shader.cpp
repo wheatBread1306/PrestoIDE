@@ -1,7 +1,7 @@
-// シェーダー (GLSL) のプレビューと検査。
-// プレビュー: 「シェーダーをプレビュー」でエディターのタブに WebView2 (WebGL2) のページを開く。読み取り専用で、
+// シェーダー (GLSL と WGSL) のプレビューと、GLSL の検査。
+// プレビュー: 「シェーダーをプレビュー」でエディターのタブに WebView2 (GLSL は WebGL2、WGSL は WebGPU) のページを開く。読み取り専用で、
 //   ソースは開いている文書 (打つたびに少し待って反映) か、開いていなければディスクのファイルから読む。
-// 検査: 保存と編集の少し後に glslang を stdin で動かし、結果を言語サーバーの診断と並べて波線と「問題」に出す。
+// 検査: 保存と編集の少し後に glslang を stdin で動かし、結果を言語サーバーの診断と並べて波線と「問題」に出す (WGSL の診断は言語サーバーの wgsl-analyzer が naga の検査まで出す)。
 #include <windows.h>
 
 #include <algorithm>
@@ -38,6 +38,8 @@ constexpr UINT_PTR kSourceTimer = 1;
 constexpr UINT kSourceMs = 150;   // ソースの変化を見る周期 (打っている間は、止まってから反映される)
 constexpr UINT kCheckDelay = 700; // 編集から検査までの待ち
 constexpr size_t kMaxCheckBytes = 1024 * 1024;
+// WGSL のページは、https の仮のホストから出す。NavigateToString のページは出所が null で、安全なコンテキストではないため WebGPU が使えない
+constexpr const char* kWgslHost = "shader.prestoide.invalid";
 
 // プレビューが見るソース。stamp が前と同じなら読み直さない
 struct SourceSnapshot {
@@ -48,7 +50,7 @@ struct SourceSnapshot {
 class ShaderPane final : public ui::Widget {
 public:
     ShaderPane(HWND parent, core::Post post, fs::path path, std::function<SourceSnapshot(const fs::path&)> source)
-        : Widget(parent), path_(std::move(path)), source_(std::move(source)),
+        : Widget(parent), path_(std::move(path)), lang_(isWgslPreviewable(path_) ? ShaderLang::Wgsl : ShaderLang::Glsl), source_(std::move(source)),
           web_(hwnd(), std::move(post), WebViewOptions{.devToolsEnabled = false}) {
         startTimer(kSourceTimer, kSourceMs);
     }
@@ -67,7 +69,15 @@ public:
     void ensureLoaded() {
         if (loaded_) return;
         loaded_ = true;
-        web_.html(buildShaderPageHtml(page()));
+        if (lang_ == ShaderLang::Wgsl) {
+            VirtualHost vh;
+            vh.host = kWgslHost;
+            vh.indexHtml = buildShaderPageHtml(page());
+            web_.setVirtualHost(std::move(vh));
+            web_.navigate(std::string("https://") + kWgslHost + "/");
+        } else {
+            web_.html(buildShaderPageHtml(page()));
+        }
     }
 
 protected:
@@ -101,7 +111,8 @@ protected:
         if (pushedOnce_ && snap.stamp == pushedStamp_) return;
         const std::string text = snap.text();
         inflight_ = true;
-        const std::string script = "(window.PrestoShader?(" + shaderSetSourceScript(composeGlslPreview(text)) + ",true):false)";
+        const ShaderSource composed = lang_ == ShaderLang::Wgsl ? composeWgslPreview(text) : composeGlslPreview(text);
+        const std::string script = "(window.PrestoShader?(" + shaderSetSourceScript(composed) + ",true):false)";
         web_.script(script, [this, weak = std::weak_ptr<bool>(alive_), stamp = snap.stamp](bool ok, std::string res) {
             if (weak.expired()) return;
             inflight_ = false;
@@ -117,7 +128,7 @@ private:
     ShaderPage page() const {
         ShaderPage p;
         p.fileName = core::toUtf8(path_.filename().wstring());
-        p.lang = ShaderLang::Glsl;
+        p.lang = lang_;
         p.background = theme::editorBg.rgb;
         p.panel = theme::panelBg.rgb;
         p.text = theme::text.rgb;
@@ -126,21 +137,33 @@ private:
         p.accent = theme::accent.rgb;
         p.error = theme::error.rgb;
         p.warning = theme::warning.rgb;
-        p.noticeText = core::tr(
-            "WebGL2 (GLSL ES 3.00) で動かすプレビューです。デスクトップ GLSL (#version 450 など) とは違うため、"
-            "glslang で通るシェーダーでもここでは動かないことがあります。"
-            "void main() のほか、Shadertoy 形式の mainImage(out vec4, in vec2) も書けます (iResolution iTime iTimeDelta iFrame iMouse)");
-        p.unsupportedText = core::tr("この環境では WebGL2 を使えないため、プレビューできません");
+        if (lang_ == ShaderLang::Wgsl) {
+            p.noticeText = core::tr(
+                "WebGPU で動かすプレビューです (頂点 + フラグメントだけで、@compute は動かせません)。"
+                "@fragment の関数を書くと、全画面の三角形の頂点シェーダーは補われます。@vertex も書けばそれを使います。"
+                "ユニフォーム (iResolution iTime iTimeDelta iFrame iMouse) は group(0) binding(0) です。自分で宣言しなければ presto: PrestoUniforms が補われます。補った分はファイルの末尾に足されます");
+            p.unsupportedText = core::tr("この WebView2 では WebGPU を使えないため、プレビューできません");
+            p.computeText = core::tr("@compute のシェーダーはプレビューできません。プレビューは @vertex と @fragment だけです");
+            p.noFragmentText = core::tr("@fragment の関数がありません。例: @fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f");
+        } else {
+            p.noticeText = core::tr(
+                "WebGL2 (GLSL ES 3.00) で動かすプレビューです。デスクトップ GLSL (#version 450 など) とは違うため、"
+                "glslang で通るシェーダーでもここでは動かないことがあります。"
+                "void main() のほか、Shadertoy 形式の mainImage(out vec4, in vec2) も書けます (iResolution iTime iTimeDelta iFrame iMouse)");
+            p.unsupportedText = core::tr("この環境では WebGL2 を使えないため、プレビューできません");
+        }
         p.errorTitle = core::tr("コンパイルエラー");
         p.wrapperLabel = core::tr("(補った部分)");
         p.playLabel = core::tr("再生");
         p.pauseLabel = core::tr("一時停止");
         p.resetLabel = core::tr("時間を戻す");
-        p.versionHint = core::tr("WebGL2 は #version 300 es か #version 100 だけを受け付けます。#version 450 などは外すか、300 es に直してください");
+        if (lang_ == ShaderLang::Glsl)
+            p.versionHint = core::tr("WebGL2 は #version 300 es か #version 100 だけを受け付けます。#version 450 などは外すか、300 es に直してください");
         return p;
     }
 
     fs::path path_;
+    ShaderLang lang_;
     std::function<SourceSnapshot(const fs::path&)> source_;
     WebView web_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
@@ -160,7 +183,7 @@ public:
         c.run = [this] { previewActive(); };
         c.enabled = [this] {
             const auto* d = shell_.editor().active();
-            return d && d->languageId() == "glsl" && isGlslPreviewable(d->path(), d->text());
+            return d && previewable(*d);
         };
         c.only = Focus::Other;
         c.group = Group::View;
@@ -216,8 +239,24 @@ private:
 
     void previewActive() {
         auto* d = shell_.editor().active();
-        if (!d || !isGlslPreviewable(d->path(), d->text())) return;
+        if (!d || !previewable(*d)) return;
+        if (d->languageId() == "wgsl") {  // 描けないシェーダーは、タブを開かずに理由を言う
+            const ShaderProblem problem = composeWgslPreview(d->text()).problem;
+            if (problem != ShaderProblem::None) {
+                shell_.editor().showNotice({"shader.preview",
+                                            problem == ShaderProblem::ComputeOnly
+                                                ? core::tr("@compute のシェーダーはプレビューできません。プレビューは @vertex と @fragment だけです")
+                                                : core::tr("@fragment の関数がありません。例: @fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f"),
+                                            theme::warning, {}, nullptr});
+                return;
+            }
+        }
         open(d->path());
+    }
+
+    static bool previewable(const editor::Document& d) {
+        if (d.languageId() == "wgsl") return isWgslPreviewable(d.path());
+        return d.languageId() == "glsl" && isGlslPreviewable(d.path(), d.text());
     }
 
     void open(const fs::path& path) {
@@ -227,7 +266,9 @@ private:
         }
         auto pane = std::make_unique<ShaderPane>(shell_.sideParent(), shell_.post(), path, [this](const fs::path& p) { return snapshot(p); });
         pane->web().onKey = [this](const ui::KeyChord& k) { return shell_.handleKey(k); };
-        pane->web().onNavigate = [](const std::string& url, bool) { return url != "about:blank" && !url.starts_with("data:"); };
+        pane->web().onNavigate = [](const std::string& url, bool) {
+            return url != "about:blank" && !url.starts_with("data:") && !url.starts_with(std::string("https://") + kWgslHost + "/");
+        };
         ShaderPane* raw = pane.get();
         panes_.push_back(std::move(pane));
         shell_.addDocumentTab(tabId(path), core::trf("プレビュー {}", core::toUtf8(path.filename().wstring())), ui::Icon::File, raw,

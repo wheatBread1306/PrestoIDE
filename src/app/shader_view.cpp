@@ -224,6 +224,107 @@ ShaderSource composeGlslPreview(std::string_view user) {
     return r;
 }
 
+// ---- WGSL ----
+
+namespace {
+
+// WGSL のコメントを空白にする (改行は残す)。ブロックコメントは入れ子にできる
+std::string stripWgslComments(std::string_view s) {
+    std::string out(s);
+    int depth = 0;
+    for (size_t i = 0; i < out.size();) {
+        const bool two = i + 1 < out.size();
+        if (depth == 0 && out[i] == '/' && two && out[i + 1] == '/') {
+            while (i < out.size() && out[i] != '\n') out[i++] = ' ';
+        } else if (out[i] == '/' && two && out[i + 1] == '*') {
+            ++depth;
+            out[i++] = ' ';
+            out[i++] = ' ';
+        } else if (depth > 0 && out[i] == '*' && two && out[i + 1] == '/') {
+            --depth;
+            out[i++] = ' ';
+            out[i++] = ' ';
+        } else {
+            if (depth > 0 && out[i] != '\n') out[i] = ' ';
+            ++i;
+        }
+    }
+    return out;
+}
+
+// "@vertex" "@fragment" "@compute" に続く関数の名前。間に別の属性 (@diagnostic(...) など) があってもよい。無ければ空
+std::string wgslEntry(const std::string& code, const char* stage) {
+    const std::regex re(std::string(R"(@\s*)") + stage + R"(\b(?:\s*@\s*\w+(?:\s*\([^)]*\))?)*\s*fn\s+([A-Za-z_]\w*))");
+    std::smatch m;
+    return std::regex_search(code, m, re) ? m[1].str() : std::string();
+}
+
+bool hasWgslStage(const std::string& code, const char* stage) {
+    const std::regex re(std::string(R"(@\s*)") + stage + R"(\b)");
+    return std::regex_search(code, re);
+}
+
+// 利用者が @group(0) @binding(0) を自分で宣言しているか (順序はどちらでもよい)
+bool declaresUniformBinding(const std::string& code) {
+    static const std::regex re(R"(@\s*group\s*\(\s*0\s*\)\s*@\s*binding\s*\(\s*0\s*\)|@\s*binding\s*\(\s*0\s*\)\s*@\s*group\s*\(\s*0\s*\))");
+    return std::regex_search(code, re);
+}
+
+// 利用者のコードの後ろに足す部分 (モジュール直下の宣言は順序に依らないので、後ろに置けば行番号が変わらない)。
+// ユニフォームは group(0) binding(0) で、利用者が自分で宣言していないときだけ足す。頂点シェーダーも、利用者が @vertex を書かなかったときだけ足す。
+// 足すユニフォームを利用者のファイルにそのまま書けば、エディターの診断 (wgsl-analyzer) にも見える
+constexpr const char* kWgslUniforms =
+    "struct PrestoUniforms {\n"
+    "    iResolution: vec3f,\n"
+    "    iTime: f32,\n"
+    "    iMouse: vec4f,\n"
+    "    iTimeDelta: f32,\n"
+    "    iFrame: u32,\n"
+    "}\n"
+    "@group(0) @binding(0) var<uniform> presto: PrestoUniforms;\n";
+
+constexpr const char* kWgslVertex =
+    "struct PrestoVertexOut {\n"
+    "    @builtin(position) position: vec4f,\n"
+    "    @location(0) uv: vec2f,\n"
+    "}\n"
+    "@vertex\n"
+    "fn presto_vs(@builtin(vertex_index) index: u32) -> PrestoVertexOut {\n"
+    "    var corners = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));\n"
+    "    let p = corners[index];\n"
+    "    var out: PrestoVertexOut;\n"
+    "    out.position = vec4f(p, 0.0, 1.0);\n"
+    "    out.uv = vec2f((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);\n"
+    "    return out;\n"
+    "}\n";
+
+}  // namespace
+
+bool isWgslPreviewable(const std::filesystem::path& path) { return asciiExtension(path) == ".wgsl"; }
+
+ShaderSource composeWgslPreview(std::string_view user) {
+    ShaderSource r;
+    r.mode = ShaderMode::Fragment;
+    r.esVersion = 0;
+    r.userLines = countLines(user);
+    const std::string code = stripWgslComments(user);
+    r.fragmentEntry = wgslEntry(code, "fragment");
+    r.vertexEntry = wgslEntry(code, "vertex");
+    if (r.fragmentEntry.empty()) {
+        r.problem = hasWgslStage(code, "compute") && !hasWgslStage(code, "fragment") ? ShaderProblem::ComputeOnly : ShaderProblem::NoFragment;
+    }
+    std::string out(user);
+    if (!out.empty() && out.back() != '\n') out += '\n';
+    out += "\n// ---- added by the PrestoIDE preview ----\n";
+    if (!declaresUniformBinding(code)) out += kWgslUniforms;
+    if (r.vertexEntry.empty()) {
+        r.vertexEntry = "presto_vs";
+        out += kWgslVertex;
+    }
+    r.text = std::move(out);
+    return r;
+}
+
 // ---- コンパイラの出力 ----
 
 std::vector<ShaderMessage> parseShaderLog(std::string_view log) {
@@ -301,18 +402,21 @@ constexpr const char* kShaderBody = R"HTML(
 <span class="sp"></span><span class="dim" id="status"></span></div>
 )HTML";
 
-// ユニフォーム、時間、マウス、状態の行、エラーの表示は backend に依らない。描画と、ソースのコンパイルだけが backend ごと。
-// WGSL は Backends.webgpu を足し、setSource の先を切り替える (ページの外側は同じ)
-constexpr const char* kShaderScript = R"JS(
+// ユニフォーム、時間、マウス、状態の行、エラーの表示は backend に依らない。描画と、ソースのコンパイルだけが backend ごと
+// (WebGL2 は同期、WebGPU は Promise)。ページの外側 (PrestoShader の関数) は同じ
+constexpr const char* kScriptHead = R"JS(
 (function(){
-var L={wrapper:'%L_WRAPPER%',play:'%L_PLAY%',pause:'%L_PAUSE%',reset:'%L_RESET%',title:'%L_TITLE%',hint:'%L_HINT%',unsupported:'%L_UNSUPPORTED%'};
+var L={wrapper:'%L_WRAPPER%',play:'%L_PLAY%',pause:'%L_PAUSE%',reset:'%L_RESET%',title:'%L_TITLE%',hint:'%L_HINT%',unsupported:'%L_UNSUPPORTED%',compute:'%L_COMPUTE%',noFragment:'%L_NOFRAGMENT%'};
 var cv=document.getElementById('cv'),stage=document.getElementById('stage');
-var S={backend:'webgl2',ok:false,hasProgram:false,error:'',errors:[],time:0,frame:0,paused:false,fps:0,width:0,height:0,
+var S={backend:'%BACKEND%',ok:false,hasProgram:false,error:'',errors:[],time:0,frame:0,paused:false,fps:0,width:0,height:0,
   mode:'',esVersion:0,userLines:0,compiles:0,failed:false,errorsShown:false,glVersion:'',renderer:''};
 var dirty=true,mouse=[0,0,0,0],down=false,last=performance.now(),fpsStart=last,fpsCount=0,delta=0,statusAt=0;
 var U={iResolution:['iResolution','u_resolution'],iTime:['iTime','u_time'],iTimeDelta:['iTimeDelta'],iFrame:['iFrame'],iMouse:['iMouse','u_mouse']};
 
 var Backends={};
+)JS";
+
+constexpr const char* kBackendWebgl2 = R"JS(
 Backends.webgl2={
   gl:null,prog:null,uni:{},
   VS300:'#version 300 es\nin vec2 a_pos;\nvoid main(){gl_Position=vec4(a_pos,0.0,1.0);}\n',
@@ -382,7 +486,90 @@ Backends.webgl2={
   }
 };
 
-var B=Backends.webgl2;
+)JS";
+
+constexpr const char* kBackendWebgpu = R"JS(
+Backends.webgpu={
+  dev:null,ctx:null,fmt:'',pipe:null,bg:null,ub:null,layout:null,rd:null,ab:new ArrayBuffer(48),
+  init:function(){
+    var self=this;
+    if(!navigator.gpu)return Promise.resolve(false);
+    return navigator.gpu.requestAdapter().then(function(a){
+      if(!a)return false;
+      return a.requestDevice().then(function(d){
+        var ctx=cv.getContext('webgpu');
+        if(!ctx)return false;
+        self.dev=d;self.ctx=ctx;self.fmt=navigator.gpu.getPreferredCanvasFormat();
+        ctx.configure({device:d,format:self.fmt,alphaMode:'opaque'});
+        self.f32=new Float32Array(self.ab);self.u32=new Uint32Array(self.ab);
+        self.ub=d.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+        var bgl=d.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}}]});
+        self.layout=d.createPipelineLayout({bindGroupLayouts:[bgl]});
+        self.bg=d.createBindGroup({layout:bgl,entries:[{binding:0,resource:{buffer:self.ub}}]});
+        var info=a.info||{};
+        S.renderer=[info.vendor,info.architecture,info.description].filter(Boolean).join(' ')||'WebGPU';
+        S.glVersion=self.fmt;
+        d.onuncapturederror=function(e){e.preventDefault();};
+        d.lost.then(function(i){
+          self.pipe=null;S.hasProgram=false;S.ok=false;S.failed=true;S.error=String(i&&i.message||'device lost');
+          var m=document.getElementById('msg');m.textContent=S.error;m.style.display='flex';
+        });
+        return true;
+      });
+    }).catch(function(){return false;});
+  },
+  // returns a Promise of {ok,errors}; the current pipeline is replaced only when everything succeeds
+  compile:function(src,es,opts){
+    var self=this,d=this.dev,mod=d.createShaderModule({code:src});
+    return mod.getCompilationInfo().then(function(info){
+      var errors=[],bad=false;
+      info.messages.forEach(function(m){
+        if(m.type==='info')return;
+        var e=m.type==='error';if(e)bad=true;
+        errors.push({line:Math.max(1,m.lineNum||1),error:e,text:m.message});
+      });
+      if(bad)return {ok:false,errors:errors};
+      d.pushErrorScope('validation');
+      var pipe=d.createRenderPipeline({layout:self.layout,
+        vertex:{module:mod,entryPoint:opts.vs||'presto_vs'},
+        fragment:{module:mod,entryPoint:opts.fs||'fs_main',targets:[{format:self.fmt}]},
+        primitive:{topology:'triangle-list'}});
+      return d.popErrorScope().then(function(err){
+        if(err){errors.push({line:1,error:true,text:String(err.message||err)});return {ok:false,errors:errors};}
+        self.pipe=pipe;
+        return {ok:true,errors:errors};
+      });
+    });
+  },
+  hasProgram:function(){return !!this.pipe;},
+  draw:function(u){
+    var d=this.dev,f=this.f32;if(!this.pipe)return;
+    f[0]=u.iResolution[0];f[1]=u.iResolution[1];f[2]=u.iResolution[2];f[3]=u.iTime[0];
+    // the page keeps iMouse with the origin at the bottom left (Shadertoy); WGSL uses the top left like @builtin(position). The sign of z and w is kept
+    var h=u.iResolution[1],m=u.iMouse;
+    f[4]=m[0];f[5]=h-m[1];f[6]=m[2];f[7]=(m[3]<0?-1:1)*(h-Math.abs(m[3]));
+    f[8]=u.iTimeDelta[0];this.u32[9]=Math.floor(u.iFrame[0])>>>0;
+    d.queue.writeBuffer(this.ub,0,this.ab);
+    var enc=d.createCommandEncoder();
+    var pass=enc.beginRenderPass({colorAttachments:[{view:this.ctx.getCurrentTexture().createView(),
+      clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}]});
+    pass.setPipeline(this.pipe);pass.setBindGroup(0,this.bg);pass.draw(3);pass.end();
+    d.queue.submit([enc.finish()]);
+  },
+  // x, y are device pixels with the origin at the top left (the same as @builtin(position))
+  pixel:function(x,y){
+    if(!this.rd)this.rd=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    // a WebGPU canvas is only readable in the task that rendered it, so render once more right here
+    this.draw(uniforms());
+    var c=this.rd;c.canvas.width=cv.width;c.canvas.height=cv.height;c.drawImage(cv,0,0);
+    var b=c.getImageData(x,y,1,1).data;return [b[0],b[1],b[2],b[3]];
+  }
+};
+
+)JS";
+
+constexpr const char* kScriptTail = R"JS(
+var B=Backends[S.backend];
 function parseLog(log){
   var out=[],seen={};
   String(log).split(/\r?\n/).forEach(function(l){
@@ -452,16 +639,39 @@ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 document.getElementById('bPlay').addEventListener('click',function(){setPaused(!S.paused);});
 document.getElementById('bReset').addEventListener('click',function(){S.time=0;S.frame=0;dirty=true;});
 
+var gen=0,ready=false,queued=null;
+function finish(r){
+  S.compiles++;
+  S.errors=r.errors||parseLog(r.log);
+  S.ok=r.ok;S.hasProgram=B.hasProgram();
+  S.error=r.ok?'':(S.errors.length?S.errors[0].text:String(r.log));
+  showErrors();dirty=true;
+}
+function run(a){
+  var opts=a[4]||{};
+  if(opts.problem){finish({ok:false,errors:[{line:1,error:true,text:opts.problem==='compute'?L.compute:L.noFragment}]});return;}
+  var token=++gen,r=B.compile(a[0],a[3],opts);
+  if(r&&typeof r.then==='function'){r.then(function(x){if(token===gen)finish(x);});}else finish(r);
+}
+function boot(ok){
+  if(!ok){
+    S.failed=true;S.error=L.unsupported;
+    var m=document.getElementById('msg');m.textContent=L.unsupported;m.style.display='flex';
+    return;
+  }
+  ready=true;
+  if(queued){var q=queued;queued=null;run(q);}
+}
+
 var P=window.PrestoShader={
-  // text is the full source (#line 1 puts the user's first line at line 1); mode is 'main' or 'mainImage'
-  setSource:function(text,userLines,mode,es){
-    S.compiles++;S.userLines=userLines;S.mode=mode;S.esVersion=es;
+  // text is the full source; mode is 'main' or 'mainImage' (GLSL) or 'fragment' (WGSL); opts is WGSL only: {vs, fs, problem}.
+  // GLSL: #line 1 puts the user's first line at line 1. WGSL: the wrapper goes after the user's code, so the lines are the user's too
+  setSource:function(text,userLines,mode,es,opts){
+    S.userLines=userLines;S.mode=mode;S.esVersion=es;
     if(S.failed)return;
-    var r=B.compile(text,es);
-    S.errors=parseLog(r.log);
-    S.ok=r.ok;S.hasProgram=B.hasProgram();
-    S.error=r.ok?'':(S.errors.length?S.errors[0].text:String(r.log));
-    showErrors();dirty=true;
+    var a=[text,userLines,mode,es,opts];
+    if(!ready){queued=a;return;}
+    run(a);
   },
   pause:function(){setPaused(true);},
   play:function(){setPaused(false);},
@@ -469,18 +679,17 @@ var P=window.PrestoShader={
   state:function(){return JSON.stringify(S);},
   pixel:function(x,y){return JSON.stringify(B.pixel(x,y));}
 };
-if(!B.init()){
-  S.failed=true;S.error=L.unsupported;
-  var m=document.getElementById('msg');m.textContent=L.unsupported;m.style.display='flex';
-}
+var init=B.init();
+if(init&&typeof init.then==='function'){init.then(boot,function(){boot(false);});}else boot(init);
 updateButtons();resize();updateStatus();requestAnimationFrame(tick);
 })();
 )JS";
 
+
 }  // namespace
 
 std::string buildShaderPageHtml(const ShaderPage& page) {
-    // WGSL: ここに WebGPU のバックエンドを足して lang で切り替える。今はどちらの言語も同じページ (WebGL2) を返す
+    const bool wgsl = page.lang == ShaderLang::Wgsl;
     const PageFill fill = {
         {"%BG%", hexColor(page.background)},
         {"%PANEL%", hexColor(page.panel)},
@@ -499,6 +708,9 @@ std::string buildShaderPageHtml(const ShaderPage& page) {
         {"%L_TITLE%", jsString(page.errorTitle)},
         {"%L_HINT%", jsString(page.versionHint)},
         {"%L_UNSUPPORTED%", jsString(page.unsupportedText)},
+        {"%L_COMPUTE%", jsString(page.computeText)},
+        {"%L_NOFRAGMENT%", jsString(page.noFragmentText)},
+        {"%BACKEND%", wgsl ? "webgpu" : "webgl2"},
     };
     std::string html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>";
     html += htmlEscape(page.fileName);
@@ -507,14 +719,20 @@ std::string buildShaderPageHtml(const ShaderPage& page) {
     html += "</style></head><body>";
     html += substitute(kShaderBody, fill);
     html += "<script>";
-    html += substitute(kShaderScript, fill);
+    html += substitute(std::string(kScriptHead) + (wgsl ? kBackendWebgpu : kBackendWebgl2) + kScriptTail, fill);
     html += "</script></body></html>";
     return html;
 }
 
 std::string shaderSetSourceScript(const ShaderSource& src) {
-    return "PrestoShader.setSource(\"" + jsString(src.text) + "\"," + std::to_string(src.userLines) + ",\"" +
-           (src.mode == ShaderMode::MainImage ? "mainImage" : "main") + "\"," + std::to_string(src.esVersion) + ")";
+    std::string script = "PrestoShader.setSource(\"" + jsString(src.text) + "\"," + std::to_string(src.userLines) + ",\"" +
+                         (src.mode == ShaderMode::Fragment ? "fragment" : src.mode == ShaderMode::MainImage ? "mainImage" : "main") + "\"," +
+                         std::to_string(src.esVersion);
+    if (src.mode == ShaderMode::Fragment) {
+        const char* problem = src.problem == ShaderProblem::ComputeOnly ? "compute" : src.problem == ShaderProblem::NoFragment ? "nofragment" : "";
+        script += ",{vs:\"" + jsString(src.vertexEntry) + "\",fs:\"" + jsString(src.fragmentEntry) + "\",problem:\"" + problem + "\"}";
+    }
+    return script + ")";
 }
 
 }  // namespace app

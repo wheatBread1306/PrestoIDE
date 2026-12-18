@@ -26,6 +26,9 @@ struct VirtualHost {
     std::filesystem::path root;      // 公開するフォルダ (外に出るパスは拒否)
     bool crossOriginIsolated = false;  // COOP / COEP / CORP ヘッダを付けるか
     bool noStore = true;               // Cache-Control: no-store を付けるか
+    // 空でなければ、"/" へのアクセスにこの HTML をそのまま返す (ファイルは読まない。ほかのパスは 404)。
+    // html() の NavigateToString は出所が null で安全なコンテキストにならず WebGPU が使えないため、https の仮のホストに載せる
+    std::string indexHtml;
 };
 
 class WebView : public ui::Widget {

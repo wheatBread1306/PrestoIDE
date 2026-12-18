@@ -198,3 +198,153 @@ TEST_CASE("プレビューのページ: エスケープと必要な部品") {
     CHECK(html.find("</script>") == html.rfind("</script>"));
 }
 
+
+// ---- WGSL ----
+
+namespace {
+
+const char* kFragmentOnly =
+    "@fragment\n"
+    "fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {\n"
+    "    return vec4f(1.0, 0.0, 0.0, 1.0);\n"
+    "}\n";
+
+}  // namespace
+
+TEST_CASE("WGSL: プレビューできるのは .wgsl") {
+    CHECK(isWgslPreviewable(fs::path(L"a.wgsl")));
+    CHECK(isWgslPreviewable(fs::path(L"dir/A.WGSL")));
+    CHECK_FALSE(isWgslPreviewable(fs::path(L"a.frag")));
+    CHECK_FALSE(isWgslPreviewable(fs::path(L"a.wgsl.txt")));
+    CHECK_FALSE(isWgslPreviewable(fs::path(L"wgsl")));
+}
+
+TEST_CASE("WGSL: @fragment だけなら、ユニフォームと全画面の三角形の頂点シェーダーを後ろに足す。利用者の行は変わらない") {
+    const ShaderSource s = composeWgslPreview(kFragmentOnly);
+    CHECK(s.mode == ShaderMode::Fragment);
+    CHECK(s.problem == ShaderProblem::None);
+    CHECK(s.fragmentEntry == "fs_main");
+    CHECK(s.vertexEntry == "presto_vs");
+    CHECK(s.userLines == 4);
+    // 利用者のソースがそのまま先頭にあるので、WebGPU が返す行番号はエディターの行番号になる
+    CHECK(s.text.starts_with(kFragmentOnly));
+    CHECK(contains(s.text, "struct PrestoUniforms {"));
+    CHECK(contains(s.text, "@group(0) @binding(0) var<uniform> presto: PrestoUniforms;"));
+    CHECK(contains(s.text, "@vertex\nfn presto_vs("));
+    CHECK(contains(s.text, "@location(0) uv: vec2f"));
+    CHECK(contains(s.text, "iResolution: vec3f"));
+    CHECK(contains(s.text, "iMouse: vec4f"));
+    CHECK(contains(s.text, "iFrame: u32"));
+}
+
+TEST_CASE("WGSL: 末尾に改行が無くても、足す部分は別の行から始まる") {
+    const ShaderSource s = composeWgslPreview("@fragment fn fs_main() -> @location(0) vec4f { return vec4f(1.0); }");
+    CHECK(s.userLines == 1);
+    CHECK(contains(s.text, "}\n\n// ---- added by the PrestoIDE preview ----\n"));
+    CHECK(composeWgslPreview("").userLines == 0);
+}
+
+TEST_CASE("WGSL: 利用者の @vertex はそのまま使い、頂点シェーダーは足さない") {
+    const std::string user =
+        "struct VsOut { @builtin(position) position: vec4f, @location(0) uv: vec2f }\n"
+        "@vertex\n"
+        "fn vs_main(@builtin(vertex_index) i: u32) -> VsOut { var o: VsOut; return o; }\n"
+        "@fragment\n"
+        "fn fs_main(in: VsOut) -> @location(0) vec4f { return vec4f(in.uv, 0.0, 1.0); }\n";
+    const ShaderSource s = composeWgslPreview(user);
+    CHECK(s.vertexEntry == "vs_main");
+    CHECK(s.fragmentEntry == "fs_main");
+    CHECK_FALSE(contains(s.text, "presto_vs"));
+    CHECK(contains(s.text, "var<uniform> presto: PrestoUniforms;"));  // ユニフォームは、宣言が無ければ足す
+}
+
+TEST_CASE("WGSL: 利用者が group(0) binding(0) を宣言していれば、ユニフォームは足さない (順序はどちらでも)") {
+    const std::string a = "struct U { iResolution: vec3f, iTime: f32 }\n@group(0) @binding(0) var<uniform> u: U;\n" + std::string(kFragmentOnly);
+    const std::string b = "struct U { iResolution: vec3f, iTime: f32 }\n@binding(0)\n@group( 0 ) var<uniform> u: U;\n" + std::string(kFragmentOnly);
+    for (const std::string& user : {a, b}) {
+        const ShaderSource s = composeWgslPreview(user);
+        CHECK_FALSE(contains(s.text, "PrestoUniforms"));
+        CHECK(contains(s.text, "presto_vs"));  // 頂点シェーダーは別
+    }
+    // group(1) や binding(1) は別の資源
+    const ShaderSource other = composeWgslPreview("@group(1) @binding(0) var<uniform> u: f32;\n@group(0) @binding(1) var<uniform> v: f32;\n" + std::string(kFragmentOnly));
+    CHECK(contains(other.text, "PrestoUniforms"));
+    // コメントの中の宣言は数えない
+    CHECK(contains(composeWgslPreview("// @group(0) @binding(0)\n" + std::string(kFragmentOnly)).text, "PrestoUniforms"));
+}
+
+TEST_CASE("WGSL: 関数の名前は、間に別の属性があっても、コメントの中のものは無視して見つける") {
+    CHECK(composeWgslPreview("// @fragment fn old() {}\n@fragment fn real() -> @location(0) vec4f { return vec4f(); }").fragmentEntry == "real");
+    CHECK(composeWgslPreview("/* outer /* @fragment fn nested() {} */ still comment @fragment fn hidden() {} */\n"
+                             "@fragment\n@diagnostic(off, derivative_uniformity)\nfn main_fs() -> @location(0) vec4f { return vec4f(); }")
+              .fragmentEntry == "main_fs");
+    // 複数あれば最初の 1 つ
+    CHECK(composeWgslPreview("@fragment fn first() -> @location(0) vec4f { return vec4f(); }\n@fragment fn second() -> @location(0) vec4f { return vec4f(); }")
+              .fragmentEntry == "first");
+}
+
+TEST_CASE("WGSL: @compute だけのシェーダーと、@fragment が無いシェーダーはプレビューできない") {
+    const ShaderSource compute = composeWgslPreview("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) id: vec3u) {}\n");
+    CHECK(compute.problem == ShaderProblem::ComputeOnly);
+    CHECK(compute.fragmentEntry.empty());
+    const ShaderSource helper = composeWgslPreview("fn helper(x: f32) -> f32 { return x; }\n");
+    CHECK(helper.problem == ShaderProblem::NoFragment);
+    // コメントの中の @compute は数えない
+    CHECK(composeWgslPreview("// @compute\nfn helper() {}").problem == ShaderProblem::NoFragment);
+    // 頂点だけでも @fragment が無ければ描けない
+    CHECK(composeWgslPreview("@vertex fn vs() -> @builtin(position) vec4f { return vec4f(); }").problem == ShaderProblem::NoFragment);
+    // 計算と描画が同じファイルにあれば、描画のほうをプレビューする
+    CHECK(composeWgslPreview(std::string("@compute @workgroup_size(1) fn c() {}\n") + kFragmentOnly).problem == ShaderProblem::None);
+}
+
+TEST_CASE("WGSL: setSource のスクリプトは、関数の名前と理由を最後に渡す") {
+    const ShaderSource s = composeWgslPreview(kFragmentOnly);
+    const std::string js = shaderSetSourceScript(s);
+    CHECK(js.starts_with("PrestoShader.setSource(\""));
+    CHECK(js.ends_with("\",4,\"fragment\",0,{vs:\"presto_vs\",fs:\"fs_main\",problem:\"\"})"));
+    CHECK_FALSE(contains(js, "\n"));
+    const std::string compute = shaderSetSourceScript(composeWgslPreview("@compute @workgroup_size(1) fn c() {}"));
+    CHECK(contains(compute, "problem:\"compute\""));
+    CHECK(contains(shaderSetSourceScript(composeWgslPreview("fn f() {}")), "problem:\"nofragment\""));
+}
+
+TEST_CASE("WGSL のプレビューのページ: WebGPU の部品だけを持ち、WebGL2 のものは持たない") {
+    ShaderPage p;
+    p.fileName = "a.wgsl";
+    p.lang = ShaderLang::Wgsl;
+    p.noticeText = "WebGPU notice";
+    p.unsupportedText = "WebGPU is not available in this WebView2 runtime";
+    p.computeText = "compute 'x' </script>";
+    p.noFragmentText = "no fragment";
+    p.errorTitle = "Compile error";
+    p.wrapperLabel = "(added)";
+    p.playLabel = "Play";
+    p.pauseLabel = "Pause";
+    p.resetLabel = "Reset time";
+    const std::string html = buildShaderPageHtml(p);
+    CHECK(html.starts_with("<!DOCTYPE html>"));
+    CHECK(contains(html, "backend:'webgpu'"));
+    CHECK(contains(html, "navigator.gpu"));
+    CHECK(contains(html, "getContext('webgpu')"));
+    CHECK(contains(html, "getCompilationInfo"));
+    CHECK(contains(html, "Backends.webgpu="));
+    CHECK_FALSE(contains(html, "getContext('webgl2'"));
+    CHECK_FALSE(contains(html, "Backends.webgl2="));
+    // 共通の部分 (GLSL と同じ)
+    CHECK(contains(html, "window.PrestoShader="));
+    CHECK(contains(html, "setSource:function"));
+    CHECK(contains(html, "id=\"errors\""));
+    CHECK(contains(html, "id=\"bPlay\""));
+    CHECK(contains(html, "WebGPU is not available in this WebView2 runtime"));
+    CHECK(contains(html, "compute \\u0027x\\u0027 \\u003C/script\\u003E"));
+    CHECK_FALSE(contains(html, "%L_"));
+    CHECK_FALSE(contains(html, "%BACKEND%"));
+    CHECK(html.find("</script>") == html.rfind("</script>"));
+
+    p.lang = ShaderLang::Glsl;
+    const std::string gl = buildShaderPageHtml(p);
+    CHECK(contains(gl, "backend:'webgl2'"));
+    CHECK(contains(gl, "getContext('webgl2'"));
+    CHECK_FALSE(contains(gl, "getContext('webgpu')"));
+    CHECK_FALSE(contains(gl, "Backends.webgpu="));
+}

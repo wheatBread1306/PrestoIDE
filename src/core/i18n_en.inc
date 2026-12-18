@@ -1341,3 +1341,7 @@
 {"(補った部分)", "(added by the preview)"},
 {"時間を戻す", "Reset time"},
 {"WebGL2 は #version 300 es か #version 100 だけを受け付けます。#version 450 などは外すか、300 es に直してください", "WebGL2 accepts only #version 300 es or #version 100. Remove #version 450 and similar, or change it to 300 es"},
+{"WebGPU で動かすプレビューです (頂点 + フラグメントだけで、@compute は動かせません)。@fragment の関数を書くと、全画面の三角形の頂点シェーダーは補われます。@vertex も書けばそれを使います。ユニフォーム (iResolution iTime iTimeDelta iFrame iMouse) は group(0) binding(0) です。自分で宣言しなければ presto: PrestoUniforms が補われます。補った分はファイルの末尾に足されます", "This preview runs on WebGPU (vertex + fragment only; @compute cannot run). Write an @fragment function and a full-screen triangle vertex stage is added for you; if you also write an @vertex function it is used instead. The uniforms (iResolution iTime iTimeDelta iFrame iMouse) are at group(0) binding(0); if you do not declare that binding yourself, presto: PrestoUniforms is added. Added code goes at the end of the file"},
+{"この WebView2 では WebGPU を使えないため、プレビューできません", "WebGPU is not available in this WebView2 runtime, so the preview cannot run"},
+{"@compute のシェーダーはプレビューできません。プレビューは @vertex と @fragment だけです", "@compute shaders cannot be previewed. The preview runs only @vertex and @fragment"},
+{"@fragment の関数がありません。例: @fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f", "There is no @fragment function. Example: @fragment fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f"},
