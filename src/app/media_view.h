@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace app {
 
@@ -15,6 +17,14 @@ MediaKind mediaKindOf(const std::filesystem::path& path);
 bool hasMediaViewer(MediaKind kind);
 // 仮想ホストが返す Content-Type。知らない拡張子は application/octet-stream
 const char* mediaMime(const std::filesystem::path& path);
+
+// ---- ページ生成の共通部品 (シェーダーのプレビューも使う) ----
+using PageFill = std::vector<std::pair<std::string_view, std::string>>;
+// テンプレートの %名前% を 1 回の走査で置き換える (差し込んだ文字列の中の %...% は置き換えない)
+std::string substitute(std::string_view tpl, const PageFill& fill);
+// JavaScript の文字列リテラルの中身にする (HTML の <script> に入れても閉じない形。' " どちらの引用符でも閉じない)
+std::string jsString(std::string_view text);
+std::string hexColor(uint32_t rgb);  // "#RRGGBB"
 
 // HTML の本文と属性に入れられる形にする (& < > " ')
 std::string htmlEscape(std::string_view text);

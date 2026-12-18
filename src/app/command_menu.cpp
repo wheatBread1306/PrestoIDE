@@ -43,7 +43,7 @@ std::span<const char* const> preferredOrder(Group g) {
         "code.rename", "code.undoRename", "search.references",
     };
     static constexpr const char* kView[] = {
-        "view.tree", "view.toggleTree", "asm.toggle", "markdown.preview", "browser.toggle", "browser.reload", "",
+        "view.tree", "view.toggleTree", "asm.toggle", "markdown.preview", "shader.preview", "browser.toggle", "browser.reload", "",
         "panel.toggle", "panel.problems", "panel.cmake", "panel.build", "panel.run", "panel.debug", "panel.search", "",
         "terminal.focus", "terminal.new", "terminal.close", "",
         "view.typeHints", "view.language", "view.discord", "",

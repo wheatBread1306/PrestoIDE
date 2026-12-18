@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-Two plugins ship with PrestoIDE: Python support (language server, debugger, tests) and DSP Scope (measures audio processing code). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), GLSL support (highlighting, language server, compile errors), and DSP Scope (measures audio processing code). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -118,6 +118,28 @@ Located in `plugins/python/`, with the `name` `python`. It runs these tools for 
 `bin/python-launch.exe` (from `plugins/runtime-launcher/`) finds the Python installation.
 
 All the Python-specific code lives in this plugin, not in PrestoIDE itself. Use it as a model if you write a plugin for another language.
+
+### GLSL
+
+Located in `plugins/glsl/`, with the `name` `glsl`. It is declarative (only a `plugin.json`, no program of its own) and covers `.vert`, `.frag`, `.geom`, `.comp`, `.tesc`, `.tese` and `.glsl` files:
+
+- Syntax highlighting: the C++ lexer with a GLSL word list (types, qualifiers, built-in functions and variables).
+- `glsl_analyzer` as the language server (completion, hover, go to definition, formatting). It does not report errors itself.
+- Compile errors from `glslang`: PrestoIDE runs `bin/glslang.exe` on the open shader a moment after you open, edit or save it, and shows the errors as squiggles and in the Problems panel next to the language server's. The stage comes from the extension. For a `.glsl` file it comes from a `.frag.glsl`-style name or `#pragma shader_stage(fragment)`, and defaults to fragment. A `.glsl` file with no `main` is treated as an include and is not checked.
+- **≡ → View → Preview Shader** for fragment shaders (`.frag`, `.glsl`): see [Shader preview](#shader-preview).
+
+#### Shader preview
+
+The preview is part of PrestoIDE, not of the plugin, so a future WGSL plugin can reuse it. It opens a read-only tab that runs the shader in WebGL2. It follows the open document while you type, or the file on disk when it is not open. If your shader stops compiling, the last working picture stays and the compile errors are listed with your own line numbers.
+
+Two forms are supported:
+
+- `void main()`: you write the whole shader. Without a `#version` line PrestoIDE adds `#version 300 es` and default precision. Declare the uniforms you use yourself, for example `uniform vec3 iResolution;`.
+- `void mainImage(out vec4 fragColor, in vec2 fragCoord)` (Shadertoy style, used when there is no `void main`): PrestoIDE declares the uniforms and the output and calls `mainImage` for you.
+
+Uniforms (any you declare are filled in): `iResolution` (pixels), `iTime` (seconds), `iTimeDelta`, `iFrame`, `iMouse` (Shadertoy rules; the origin is the bottom left), plus `u_resolution`, `u_time` and `u_mouse`.
+
+The preview is WebGL2 GLSL ES (`#version 300 es` or `#version 100`), which is not desktop GLSL (`#version 450` and so on). A shader can compile with `glslang` and still fail in the preview. Compute shaders and other stages cannot be previewed.
 
 ### DSP Scope
 

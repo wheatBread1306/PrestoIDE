@@ -112,6 +112,9 @@ public:
     std::vector<FileDiagnostics> clangdDiagnostics() const override { return clangd_.diagnostics(); }
     std::vector<FileDiagnostics> allDiagnostics() const override { return hosts_.diagnostics(); }
     std::vector<project::Diagnostic> buildDiagnostics() const override { return problems_.buildDiagnostics(); }
+    void setCheckDiagnostics(const fs::path& file, const std::string& source, std::vector<lsp::Diagnostic> list) override {
+        pluginLsp_.setExternalDiagnostics(file, source, std::move(list));
+    }
 
 private:
     void addCommands();

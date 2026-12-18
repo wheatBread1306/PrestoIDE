@@ -36,11 +36,15 @@ std::string extensionOf(const std::filesystem::path& p) {
     return lowerAscii(std::move(out));
 }
 
+}  // namespace
+
 std::string hexColor(uint32_t rgb) {
     char buf[16];
     std::snprintf(buf, sizeof buf, "#%06X", rgb & 0xFFFFFFu);
     return buf;
 }
+
+namespace {
 
 std::string numberText(double v) {
     char buf[40];
@@ -48,10 +52,12 @@ std::string numberText(double v) {
     return buf;
 }
 
-using Fill = std::vector<std::pair<std::string_view, std::string>>;
+using Fill = PageFill;
+
+}  // namespace
 
 // %名前% を 1 回の走査で置き換える (差し込んだ文字列の中の %...% は置き換えない)
-std::string substitute(std::string_view tpl, const Fill& fill) {
+std::string substitute(std::string_view tpl, const PageFill& fill) {
     std::string out;
     out.reserve(tpl.size() + 256);
     for (size_t i = 0; i < tpl.size();) {
@@ -89,6 +95,8 @@ std::string jsString(std::string_view text) {
     }
     return out;
 }
+
+namespace {
 
 constexpr const char* kStyle = R"CSS(
 html,body{margin:0;height:100%;overflow:hidden;background:%BG%;color:%TEXT%;

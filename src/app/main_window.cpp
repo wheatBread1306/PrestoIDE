@@ -178,6 +178,7 @@ MainWindow::MainWindow(std::optional<OpenTarget> target, json::Value state, HAND
     features_.push_back(makeBrowserFeature(*this));
     features_.push_back(makeMarkdownFeature(*this));
     features_.push_back(makeMediaFeature(*this));
+    features_.push_back(makeShaderFeature(*this));
     features_.push_back(makeAiFeature(*this));
     features_.push_back(makePluginFeature(*this));
     features_.push_back(makeAgentsFeature(*this));
