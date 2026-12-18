@@ -147,6 +147,8 @@ pwsh -File scripts/package.ps1          # dist/ にインストーラーを作�
 | ty | 1.4.0 | MIT |
 | Ruff | 0.17.7 | MIT |
 | debugpy | 1.8.22 | MIT |
+| glslang | 16.7.0 | BSD-3-Clause ほか（`licenses/glslang.txt` を参照） |
+| wgsl-analyzer | 2026-11-02 | MIT または Apache-2.0（`licenses/wgsl-analyzer.txt` を参照） |
 | csharp-ls | 0.28.0 | MIT（`licenses/csharp-ls.txt` を参照） |
 | netcoredbg | 3.2.0-1092 | MIT（`licenses/netcoredbg.txt` を参照） |
 
