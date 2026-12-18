@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), and DSP Scope (measures audio processing code). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), and DSP Scope (measures audio processing code). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -176,6 +176,18 @@ Paste this into your file to use it, with any names you like. If you do not decl
 The code PrestoIDE adds goes after your code, so line numbers in errors are the same as in the editor. The errors come from WebGPU. An error with no line (for example, a mismatch between the vertex and fragment stages) is shown at line 1, and a line past the end of your file belongs to the added code.
 
 Compute shaders cannot be previewed. A file with only `@compute` functions still gets highlighting and errors, and **Preview Shader** says that it cannot be previewed.
+
+### C#
+
+Located in `plugins/csharp/`, with the `name` `csharp`. It lets you write, build, run, and debug C# in the folder you open:
+
+- `csharp-ls` as the language server: completion and diagnostics as you type. It finds the `.sln` or `.csproj` in the folder by itself.
+- `netcoredbg` as the debugger: breakpoints, the call stack, and variables in the Debug panel.
+- Targets: if the folder has a `.sln`, `.slnx`, or `.csproj`, the plugin lists **dotnet build** and **dotnet run**. Compiler errors from a build show in the Problems panel. Debugging starts the newest `bin\...\<project name>.dll`, so build first.
+
+You need the .NET SDK. `bin/csharp-launch.exe` finds `dotnet.exe` (on `PATH`, in `DOTNET_ROOT`, or in `%ProgramFiles%\dotnet`) and says so when it cannot. It also sets the console code page to UTF-8, so program output with Japanese text is not garbled in the debug output.
+
+The language server and the debugger are `csharp-ls` and `netcoredbg`, both MIT-licensed.
 
 ### DSP Scope
 
