@@ -39,6 +39,12 @@ struct Expand {
     int port = 0;
 };
 
+// targets.when の 1 要素 (フォルダーからの相対パス)。最後の名前に * と ? を使える (大文字小文字は区別しない)。例 "*.csproj"、"src/*.toml"
+// フォルダーの中に当てはまるものがあるか
+bool whenExists(const std::filesystem::path& folder, std::string_view pattern);
+// 変わったファイル changed が、この要素に当てはまるか
+bool whenMatches(const std::filesystem::path& folder, std::string_view pattern, const std::filesystem::path& changed);
+
 // "{plugin}" "{folder}" "{file}" "{port}" を置き換える。パスは \ 区切りの UTF-16
 std::wstring expandArg(std::string_view arg, const Expand& e);
 

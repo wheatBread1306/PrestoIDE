@@ -199,6 +199,14 @@ add_executable(python_launch plugins/runtime-launcher/python_launch.cpp plugins/
 set_target_properties(python_launch PROPERTIES OUTPUT_NAME "python-launch")
 target_compile_options(python_launch PRIVATE /utf-8 /W4 /WX /permissive-)
 
+# csharp プラグインが plugins/csharp/bin/csharp-launch.exe として同梱する .NET の起動役と、実行の対象を返す csharp-targets.exe
+add_executable(csharp_launch plugins/runtime-launcher/csharp_launch.cpp plugins/runtime-launcher/launcher.cpp)
+set_target_properties(csharp_launch PROPERTIES OUTPUT_NAME "csharp-launch")
+target_compile_options(csharp_launch PRIVATE /utf-8 /W4 /WX /permissive-)
+add_executable(csharp_targets plugins/csharp/targets.cpp)
+set_target_properties(csharp_targets PROPERTIES OUTPUT_NAME "csharp-targets")
+target_compile_options(csharp_targets PRIVATE /utf-8 /W4 /WX /permissive-)
+
 # ターミナル部品だけを手で触るためのウィンドウ
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/manual/terminal_window.cpp)
   add_executable(terminal_window WIN32 tests/manual/terminal_window.cpp)

@@ -155,6 +155,8 @@ External tools fetched by `scripts/fetch-tools.ps1` and bundled in the installer
 | debugpy | 1.8.22 | MIT |
 | glslang | 16.7.0 | BSD-3-Clause and others (see `licenses/glslang.txt`) |
 | wgsl-analyzer | 2026-11-02 | MIT or Apache-2.0 (see `licenses/wgsl-analyzer.txt`) |
+| csharp-ls | 0.28.0 | MIT (see `licenses/csharp-ls.txt`) |
+| netcoredbg | 3.2.0-1092 | MIT (see `licenses/netcoredbg.txt`) |
 
 ## License
 

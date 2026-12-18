@@ -61,6 +61,16 @@ New-Item -ItemType Directory -Force (Join-Path $wgslPlugin 'bin') | Out-Null
 Get-ChildItem (Join-Path $root 'plugins/wgsl') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $wgslPlugin -Recurse -Force
 Copy-Item (Join-Path $tools 'wgsl-analyzer/wgsl-analyzer.exe') (Join-Path $wgslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/wgsl/licenses/wgsl-analyzer.txt') (Join-Path $lic 'wgsl-analyzer.txt') -Force
+# 同梱プラグイン csharp: csharp-ls (言語サーバー)、netcoredbg (デバッガー)、csharp-launch.exe (.NET を探して起動)、csharp-targets.exe (実行の対象)
+$csPlugin = Join-Path $build 'plugins/csharp'
+if (Test-Path $csPlugin) { Remove-Item -Recurse -Force $csPlugin }
+New-Item -ItemType Directory -Force (Join-Path $csPlugin 'bin') | Out-Null
+Copy-Item (Join-Path $root 'plugins/csharp/plugin.json') $csPlugin -Force
+Copy-Item (Join-Path $build 'csharp-launch.exe'), (Join-Path $build 'csharp-targets.exe') (Join-Path $csPlugin 'bin') -Force
+Copy-Item (Join-Path $tools 'csharp-ls/tools/net10.0/any') (Join-Path $csPlugin 'bin/csharp-ls') -Recurse -Force
+Copy-Item (Join-Path $tools 'netcoredbg') (Join-Path $csPlugin 'bin/netcoredbg') -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/csharp/licenses/csharp-ls.txt') (Join-Path $lic 'csharp-ls.txt') -Force
+Copy-Item (Join-Path $root 'plugins/csharp/licenses/netcoredbg.txt') (Join-Path $lic 'netcoredbg.txt') -Force
 $out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
 if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }
