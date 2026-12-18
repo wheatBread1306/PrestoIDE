@@ -28,9 +28,9 @@ TEST_CASE("拡張子から種類を決める") {
     CHECK(mediaKindOf(fs::path()) == MediaKind::None);
 }
 
-TEST_CASE("ビューアがあるのは今は画像だけ") {
+TEST_CASE("ビューアがあるのは画像と音声") {
     CHECK(hasMediaViewer(MediaKind::Image));
-    CHECK_FALSE(hasMediaViewer(MediaKind::Audio));
+    CHECK(hasMediaViewer(MediaKind::Audio));
     CHECK_FALSE(hasMediaViewer(MediaKind::Video));
     CHECK_FALSE(hasMediaViewer(MediaKind::None));
 }
@@ -150,4 +150,76 @@ TEST_CASE("ファイル名の ' で JavaScript の文字列が閉じない") {
     p.url = "https://h/it%27s.png";
     const std::string html = buildImagePageHtml(p);
     CHECK(html.find("textContent='it\\u0027s \\\\ \\\"q\\\".png'") != std::string::npos);
+}
+
+TEST_CASE("経過時間の書き方") {
+    CHECK(formatMediaTime(0) == "0:00");
+    CHECK(formatMediaTime(7.9) == "0:07");
+    CHECK(formatMediaTime(65) == "1:05");
+    CHECK(formatMediaTime(3599) == "59:59");
+    CHECK(formatMediaTime(3600) == "1:00:00");
+    CHECK(formatMediaTime(3723) == "1:02:03");
+    CHECK(formatMediaTime(-5) == "0:00");
+    CHECK(formatMediaTime(std::nan("")) == "0:00");
+    CHECK(formatMediaTime(HUGE_VAL) == "0:00");
+}
+
+TEST_CASE("音声ページの HTML") {
+    AudioPage p;
+    p.fileName = "a<b>&\"'\\x.mp3";
+    p.url = "https://media.prestoide.invalid/a.mp3?v=1";
+    p.fileBytes = 2048;
+    p.background = 0x1E1F22;
+    p.accent = 0x3574F0;
+    p.failedText = "壊れ'て\"います";
+    p.playLabel = "Play";
+    const std::string html = buildAudioPageHtml(p);
+    CHECK(html.find("<audio") != std::string::npos);
+    CHECK(html.find("preload=\"metadata\"") != std::string::npos);
+    CHECK(html.find("autoplay") == std::string::npos);
+    CHECK(html.find("<title>a&lt;b&gt;&amp;&quot;&#39;\\x.mp3</title>") != std::string::npos);
+    CHECK(html.find("a\\u003Cb\\u003E\\u0026\\\"\\u0027\\\\x.mp3") != std::string::npos);  // JS の文字列としてエスケープ済み
+    CHECK(html.find("<b>") == std::string::npos);
+    CHECK(html.find("#1E1F22") != std::string::npos);
+    CHECK(html.find("#3574F0") != std::string::npos);
+    CHECK(html.find("2.0 KB") != std::string::npos);
+    CHECK(html.find("PrestoMedia") != std::string::npos);
+    CHECK(html.find("%URL%") == std::string::npos);
+    CHECK(html.find("%FAILED%") == std::string::npos);
+    CHECK(html.find("%PLAY%") == std::string::npos);
+    CHECK(html.find("壊れ\\u0027て\\\"います") != std::string::npos);
+}
+
+TEST_CASE("Range の読み取り") {
+    ByteRange r;
+    CHECK(parseByteRange("", 100, r) == RangeKind::None);
+    CHECK(parseByteRange("items=0-5", 100, r) == RangeKind::None);
+    CHECK(parseByteRange("bytes=0-1,5-6", 100, r) == RangeKind::None);
+    CHECK(parseByteRange("bytes=abc", 100, r) == RangeKind::None);
+    CHECK(parseByteRange("bytes=x-5", 100, r) == RangeKind::None);
+    CHECK(parseByteRange("bytes=9-3", 100, r) == RangeKind::None);
+
+    REQUIRE(parseByteRange("bytes=0-99", 100, r) == RangeKind::Satisfiable);
+    CHECK(r.first == 0);
+    CHECK(r.last == 99);
+    REQUIRE(parseByteRange("bytes=10-", 100, r) == RangeKind::Satisfiable);
+    CHECK(r.first == 10);
+    CHECK(r.last == 99);
+    REQUIRE(parseByteRange("bytes=50-5000", 100, r) == RangeKind::Satisfiable);  // 末尾に丸める
+    CHECK(r.last == 99);
+    REQUIRE(parseByteRange("bytes=-30", 100, r) == RangeKind::Satisfiable);
+    CHECK(r.first == 70);
+    CHECK(r.last == 99);
+    REQUIRE(parseByteRange("bytes=-500", 100, r) == RangeKind::Satisfiable);
+    CHECK(r.first == 0);
+    CHECK(r.last == 99);
+    REQUIRE(parseByteRange("  bytes=5-5 ", 100, r) == RangeKind::Satisfiable);
+    CHECK(r.first == 5);
+    CHECK(r.last == 5);
+
+    CHECK(parseByteRange("bytes=100-", 100, r) == RangeKind::Unsatisfiable);
+    CHECK(parseByteRange("bytes=500-600", 100, r) == RangeKind::Unsatisfiable);
+    CHECK(parseByteRange("bytes=-0", 100, r) == RangeKind::Unsatisfiable);
+    CHECK(parseByteRange("bytes=0-", 0, r) == RangeKind::Unsatisfiable);
+    CHECK(parseByteRange("bytes=99999999999999999999-", 100, r) == RangeKind::None);  // 桁あふれは無視
 }

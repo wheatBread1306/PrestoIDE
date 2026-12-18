@@ -201,6 +201,114 @@ load('%URL%');
 })();
 )JS";
 
+
+constexpr const char* kAudioStyle = R"CSS(
+html,body{margin:0;height:100%;overflow:hidden;background:%BG%;color:%TEXT%;
+font-family:'Segoe UI','Yu Gothic UI',sans-serif;font-size:12px;user-select:none;}
+#stage{position:absolute;left:0;right:0;top:0;bottom:44px;display:flex;align-items:center;justify-content:center;padding:24px;}
+#card{text-align:center;max-width:90%;}
+#title{font-size:20px;overflow-wrap:anywhere;}
+#meta{margin-top:8px;color:%DIM%;font-size:13px;}
+#msg{position:absolute;left:0;right:0;top:0;bottom:44px;display:none;align-items:center;justify-content:center;
+padding:24px;text-align:center;font-size:14px;color:%DIM%;}
+#bar{position:absolute;left:0;right:0;bottom:0;height:43px;border-top:1px solid %BORDER%;background:%PANEL%;
+display:flex;align-items:center;gap:10px;padding:0 12px;white-space:nowrap;}
+#bar.off{opacity:.45;pointer-events:none;}
+#bar button{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;color:%TEXT%;
+background:transparent;border:1px solid %BORDER%;border-radius:15px;cursor:pointer;}
+#bar button:hover{border-color:%ACCENT%;}
+#bar .t{min-width:44px;text-align:center;color:%DIM%;font-variant-numeric:tabular-nums;}
+#bar input[type=range]{accent-color:%ACCENT%;margin:0;cursor:pointer;}
+#seek{flex:1;min-width:60px;}
+#vol{width:90px;}
+)CSS";
+
+constexpr const char* kAudioBody = R"HTML(
+<div id="stage"><div id="card"><div id="title"></div><div id="meta"></div></div></div>
+<div id="msg"></div>
+<div id="bar" class="off"><button id="bPlay" type="button" tabindex="-1"></button>
+<span class="t" id="cur">0:00</span><input id="seek" type="range" min="0" max="1000" step="1" value="0" tabindex="-1">
+<span class="t" id="dur">0:00</span><button id="bMute" type="button" tabindex="-1"></button>
+<input id="vol" type="range" min="0" max="100" step="1" value="100" tabindex="-1"></div>
+<audio id="a" preload="metadata"></audio>
+)HTML";
+
+// 時間の書き方は formatMediaTime と同じ
+constexpr const char* kAudioScript = R"JS(
+(function(){
+var a=document.getElementById('a'),bar=document.getElementById('bar'),msg=document.getElementById('msg');
+var seek=document.getElementById('seek'),vol=document.getElementById('vol');
+var bPlay=document.getElementById('bPlay'),bMute=document.getElementById('bMute');
+var st={ok:false,error:'',loads:0,drag:false,resume:0};
+var ICON_PLAY='<svg viewBox="0 0 24 24" width="16" height="16"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+var ICON_PAUSE='<svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
+var ICON_VOL='<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 9v6h4l5 4V5L8 9z M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+var ICON_MUTE='<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+function pad(n){return n<10?'0'+n:''+n;}
+function fmt(t){
+  if(!isFinite(t)||t<0)t=0;t=Math.floor(t);
+  var h=Math.floor(t/3600),m=Math.floor((t-h*3600)/60),s=t-h*3600-m*60;
+  return h>0?h+':'+pad(m)+':'+pad(s):m+':'+pad(s);
+}
+function dur(){return isFinite(a.duration)?a.duration:0;}
+function refresh(){
+  document.getElementById('cur').textContent=fmt(a.currentTime);
+  document.getElementById('dur').textContent=fmt(dur());
+  if(!st.drag)seek.value=dur()>0?Math.round(a.currentTime/dur()*1000):0;
+  bPlay.innerHTML=a.paused?ICON_PLAY:ICON_PAUSE;
+  bPlay.title=a.paused?'%PLAY%':'%PAUSE%';
+  bMute.innerHTML=(a.muted||a.volume===0)?ICON_MUTE:ICON_VOL;
+  bMute.title=(a.muted||a.volume===0)?'%UNMUTE%':'%MUTE%';
+  vol.value=a.muted?0:Math.round(a.volume*100);
+}
+function showError(){
+  st.ok=false;st.error='decode';bar.classList.add('off');
+  document.getElementById('stage').style.display='none';msg.textContent='%FAILED%';msg.style.display='flex';
+}
+function load(url){
+  st.loads++;st.error='';st.ok=false;
+  document.getElementById('stage').style.display='flex';msg.style.display='none';
+  a.src=url;a.load();
+}
+a.addEventListener('loadedmetadata',function(){
+  st.ok=true;st.error='';bar.classList.remove('off');
+  if(st.resume>0&&st.resume<dur()){a.currentTime=st.resume;}
+  st.resume=0;refresh();
+});
+['durationchange','timeupdate','play','pause','ended','volumechange','seeked'].forEach(function(n){a.addEventListener(n,refresh);});
+a.addEventListener('error',showError);
+function toggle(){if(!st.ok)return;if(a.paused){var p=a.play();if(p&&p.catch)p.catch(function(){});}else a.pause();}
+function seekBy(d){if(!st.ok)return;a.currentTime=Math.max(0,Math.min(dur(),a.currentTime+d));}
+function volBy(d){a.muted=false;a.volume=Math.max(0,Math.min(1,a.volume+d));}
+bPlay.onclick=function(){toggle();bPlay.blur();};
+bMute.onclick=function(){a.muted=!a.muted;bMute.blur();};
+seek.addEventListener('input',function(){st.drag=true;if(st.ok)a.currentTime=seek.value/1000*dur();});
+seek.addEventListener('change',function(){st.drag=false;seek.blur();});
+vol.addEventListener('input',function(){a.muted=false;a.volume=vol.value/100;});
+vol.addEventListener('change',function(){vol.blur();});
+document.addEventListener('keydown',function(e){
+  if(e.altKey||e.ctrlKey||e.metaKey||!st.ok)return;var k=e.key,used=true;
+  if(k===' ')toggle();else if(k==='ArrowLeft')seekBy(-5);else if(k==='ArrowRight')seekBy(5);
+  else if(k==='ArrowUp')volBy(0.1);else if(k==='ArrowDown')volBy(-0.1);else if(k==='m'||k==='M')a.muted=!a.muted;
+  else used=false;
+  if(used){e.preventDefault();e.stopPropagation();}
+},true);
+document.getElementById('title').textContent='%NAME%';
+document.getElementById('meta').textContent='%FSIZE%';
+seek.title='%SEEK%';vol.title='%VOLUME%';
+window.PrestoMedia={
+  reload:function(url,sizeText){document.getElementById('meta').textContent=sizeText;st.resume=a.currentTime;a.pause();load(url);},
+  play:function(){toggle();},pause:function(){a.pause();},
+  seek:function(t){if(st.ok)a.currentTime=t;},setVolume:function(v){a.muted=false;a.volume=Math.max(0,Math.min(1,v));},
+  state:function(){return JSON.stringify({ok:st.ok,error:st.error,duration:dur(),readyState:a.readyState,paused:a.paused,
+    ended:a.ended,currentTime:a.currentTime,volume:a.volume,muted:a.muted,loads:st.loads,
+    seekableEnd:a.seekable.length?a.seekable.end(a.seekable.length-1):0,curText:document.getElementById('cur').textContent,
+    durText:document.getElementById('dur').textContent,src:a.getAttribute('src')});}
+};
+refresh();load('%URL%');
+})();
+)JS";
+
 }  // namespace
 
 MediaKind mediaKindOf(const std::filesystem::path& path) {
@@ -212,7 +320,7 @@ MediaKind mediaKindOf(const std::filesystem::path& path) {
     return MediaKind::None;
 }
 
-bool hasMediaViewer(MediaKind kind) { return kind == MediaKind::Image; }
+bool hasMediaViewer(MediaKind kind) { return kind == MediaKind::Image || kind == MediaKind::Audio; }
 
 const char* mediaMime(const std::filesystem::path& path) {
     const std::string ext = extensionOf(path);
@@ -334,6 +442,76 @@ std::string buildImagePageHtml(const ImagePage& page) {
     out += kBody;
     out += "<script>" + script + "</script></body></html>";
     return out;
+}
+
+std::string formatMediaTime(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
+    const uint64_t t = static_cast<uint64_t>(std::floor(seconds));
+    const uint64_t h = t / 3600, m = (t - h * 3600) / 60, s = t - h * 3600 - m * 60;
+    char buf[40];
+    if (h > 0) std::snprintf(buf, sizeof buf, "%llu:%02llu:%02llu", static_cast<unsigned long long>(h), static_cast<unsigned long long>(m), static_cast<unsigned long long>(s));
+    else std::snprintf(buf, sizeof buf, "%llu:%02llu", static_cast<unsigned long long>(m), static_cast<unsigned long long>(s));
+    return buf;
+}
+
+std::string buildAudioPageHtml(const AudioPage& page) {
+    const std::string style = substitute(kAudioStyle, {{"%BG%", hexColor(page.background)},
+                                                        {"%PANEL%", hexColor(page.panel)},
+                                                        {"%TEXT%", hexColor(page.text)},
+                                                        {"%DIM%", hexColor(page.dim)},
+                                                        {"%BORDER%", hexColor(page.border)},
+                                                        {"%ACCENT%", hexColor(page.accent)}});
+    const std::string script = substitute(kAudioScript, {{"%FAILED%", jsString(page.failedText)},
+                                                          {"%PLAY%", jsString(page.playLabel)},
+                                                          {"%PAUSE%", jsString(page.pauseLabel)},
+                                                          {"%UNMUTE%", jsString(page.unmuteLabel)},
+                                                          {"%MUTE%", jsString(page.muteLabel)},
+                                                          {"%SEEK%", jsString(page.seekLabel)},
+                                                          {"%VOLUME%", jsString(page.volumeLabel)},
+                                                          {"%NAME%", jsString(page.fileName)},
+                                                          {"%FSIZE%", jsString(formatFileSize(page.fileBytes))},
+                                                          {"%URL%", jsString(page.url)}});
+    std::string out = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"dark\">";
+    out += "<title>" + htmlEscape(page.fileName) + "</title><style>" + style + "</style></head><body>";
+    out += kAudioBody;
+    out += "<script>" + script + "</script></body></html>";
+    return out;
+}
+
+RangeKind parseByteRange(std::string_view header, uint64_t fileSize, ByteRange& out) {
+    while (!header.empty() && (header.front() == ' ' || header.front() == '\t')) header.remove_prefix(1);
+    while (!header.empty() && (header.back() == ' ' || header.back() == '\t')) header.remove_suffix(1);
+    if (!header.starts_with("bytes=")) return RangeKind::None;
+    header.remove_prefix(6);
+    if (header.empty() || header.find(',') != std::string_view::npos) return RangeKind::None;
+    const size_t dash = header.find('-');
+    if (dash == std::string_view::npos) return RangeKind::None;
+    auto number = [](std::string_view s, uint64_t& v) {
+        if (s.empty() || s.size() > 18) return false;  // 18 桁までなら溢れない
+        v = 0;
+        for (const char ch : s) {
+            if (ch < '0' || ch > '9') return false;
+            v = v * 10 + static_cast<uint64_t>(ch - '0');
+        }
+        return true;
+    };
+    const std::string_view a = header.substr(0, dash), b = header.substr(dash + 1);
+    uint64_t first = 0, last = 0;
+    if (a.empty()) {  // 末尾から n バイト
+        uint64_t n = 0;
+        if (!number(b, n)) return RangeKind::None;
+        if (n == 0 || fileSize == 0) return RangeKind::Unsatisfiable;
+        first = n >= fileSize ? 0 : fileSize - n;
+        last = fileSize - 1;
+    } else {
+        if (!number(a, first)) return RangeKind::None;
+        if (b.empty()) last = fileSize ? fileSize - 1 : 0;
+        else if (!number(b, last) || last < first) return RangeKind::None;  // 逆順は無効 = 無視
+        if (first >= fileSize) return RangeKind::Unsatisfiable;
+        last = std::min(last, fileSize - 1);
+    }
+    out = {first, last};
+    return RangeKind::Satisfiable;
 }
 
 }  // namespace app

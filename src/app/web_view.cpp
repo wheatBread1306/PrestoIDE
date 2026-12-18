@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -318,6 +319,64 @@ ComPtr<ICoreWebView2WebResourceResponse> makeResponse(ICoreWebView2Environment* 
     ComPtr<ICoreWebView2WebResourceResponse> resp;
     env->CreateWebResourceResponse(stream.Get(), status, reason, core::toWide(headers).c_str(), &resp);
     return resp;
+}
+
+// 仮想ホストのファイル 1 本の読み込み結果。Range が付いていれば、その範囲だけ読む (動画・音声のシーク用)
+struct LoadedFile {
+    bool found = false;
+    int status = 200;  // 200 全体 / 206 一部 / 416 範囲が外
+    std::string body;
+    std::string contentRange;  // 206 / 416 のときの Content-Range の値
+};
+
+// 1 回の応答で返す最大のバイト数 (大きな動画を丸ごとメモリに載せない。続きは次の Range 要求で来る)
+constexpr uint64_t kMaxRangeChunk = 16ull * 1024 * 1024;
+
+LoadedFile loadVirtualFile(const fs::path& path, const std::string& rangeHeader) {
+    LoadedFile out;
+    if (rangeHeader.empty()) {
+        if (auto all = core::readFile(path)) {
+            out.found = true;
+            out.body = std::move(*all);
+        }
+        return out;
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) return out;
+    const uint64_t size = static_cast<uint64_t>(fs::file_size(path, ec));
+    if (ec) return out;
+    ByteRange range;
+    const RangeKind kind = parseByteRange(rangeHeader, size, range);
+    if (kind == RangeKind::None) {
+        if (auto all = core::readFile(path)) {
+            out.found = true;
+            out.body = std::move(*all);
+        }
+        return out;
+    }
+    out.found = true;
+    if (kind == RangeKind::Unsatisfiable) {
+        out.status = 416;
+        out.contentRange = "bytes */" + std::to_string(size);
+        return out;
+    }
+    range.last = std::min(range.last, range.first + kMaxRangeChunk - 1);
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        out.found = false;
+        return out;
+    }
+    in.seekg(static_cast<std::streamoff>(range.first));
+    out.body.resize(static_cast<size_t>(range.last - range.first + 1));
+    in.read(out.body.data(), static_cast<std::streamsize>(out.body.size()));
+    if (in.gcount() <= 0) {
+        out.found = false;
+        return out;
+    }
+    out.body.resize(static_cast<size_t>(in.gcount()));
+    out.status = 206;
+    out.contentRange = "bytes " + std::to_string(range.first) + "-" + std::to_string(range.first + out.body.size() - 1) + "/" + std::to_string(size);
+    return out;
 }
 
 std::string describeCreateError(HRESULT hr) {
@@ -815,12 +874,20 @@ struct WebView::Impl {
                     VirtualHost vh = *virtualHost;
                     std::string reqPath = parsed->path;
                     core::Post postFn = post;
+                    std::string rangeHeader;  // シークする音声・動画の Range 要求
+                    {
+                        ComPtr<ICoreWebView2HttpRequestHeaders> hdrs;
+                        LPWSTR rawRange = nullptr;
+                        if (SUCCEEDED(req->get_Headers(&hdrs)) && hdrs && SUCCEEDED(hdrs->GetHeader(L"Range", &rawRange)) && rawRange)
+                            rangeHeader = takeCoString(rawRange);
+                    }
 
-                    std::thread([this, weak, postFn = std::move(postFn), id, vh = std::move(vh), reqPath = std::move(reqPath)]() mutable {
+                    std::thread([this, weak, postFn = std::move(postFn), id, vh = std::move(vh), reqPath = std::move(reqPath),
+                                 rangeHeader = std::move(rangeHeader)]() mutable {
                         const auto filePath = resolveVirtualPath(vh.root, reqPath);
-                        std::optional<std::string> bytes;
-                        if (filePath) bytes = core::readFile(*filePath);
-                        postFn([this, weak, id, vh = std::move(vh), filePath, bytes = std::move(bytes)]() mutable {
+                        LoadedFile file;
+                        if (filePath) file = loadVirtualFile(*filePath, rangeHeader);
+                        postFn([this, weak, id, vh = std::move(vh), filePath, file = std::move(file)]() mutable {
                             if (weak.expired()) return;
                             const auto it = pendingResources.find(id);
                             if (it == pendingResources.end()) return;
@@ -830,17 +897,20 @@ struct WebView::Impl {
                                 ComPtr<ICoreWebView2WebResourceResponse> resp;
                                 if (!filePath) {
                                     resp = makeResponse(env.Get(), 403, L"Forbidden", "Forbidden", "Content-Type: text/plain; charset=utf-8");
-                                } else if (!bytes) {
+                                } else if (!file.found) {
                                     resp = makeResponse(env.Get(), 404, L"Not Found", "Not Found", "Content-Type: text/plain; charset=utf-8");
                                 } else {
-                                    std::string headers = std::string("Content-Type: ") + mimeForPath(*filePath);
+                                    std::string headers = std::string("Content-Type: ") + mimeForPath(*filePath) + "\r\nAccept-Ranges: bytes";
+                                    if (!file.contentRange.empty()) headers += "\r\nContent-Range: " + file.contentRange;
                                     if (vh.crossOriginIsolated) {
                                         headers += "\r\nCross-Origin-Opener-Policy: same-origin";
                                         headers += "\r\nCross-Origin-Embedder-Policy: require-corp";
                                         headers += "\r\nCross-Origin-Resource-Policy: same-origin";
                                     }
                                     if (vh.noStore) headers += "\r\nCache-Control: no-store";
-                                    resp = makeResponse(env.Get(), 200, L"OK", *bytes, headers);
+                                    resp = makeResponse(env.Get(), file.status,
+                                                        file.status == 206 ? L"Partial Content" : file.status == 416 ? L"Range Not Satisfiable" : L"OK",
+                                                        file.body, headers);
                                 }
                                 if (resp) res.args->put_Response(resp.Get());
                             }

@@ -1,6 +1,7 @@
 // 画像などのビューア (エディターのタブに WebView2 で表示)。読み取り専用で、保存の確認も「変更あり」の印もない。
 // どの open() も EditorArea::openOverride を通るので、エクスプローラー、クイックオープン、検索結果のどこから開いても同じ。
-// 今は画像だけ (media_view.h の hasMediaViewer)。音声・動画は、ここにページと MediaKind の分岐を足す
+// 今は画像と音声 (media_view.h の hasMediaViewer)。動画は、ここにページと MediaKind の分岐を足す。
+// 音声は開いても再生せず、タブを閉じると WebView ごと破棄されて止まる
 #include <windows.h>
 
 #include <algorithm>
@@ -28,7 +29,7 @@ constexpr const char* kVirtualHost = "media.prestoide.invalid";
 constexpr UINT_PTR kWatchTimer = 1;
 constexpr UINT kWatchMs = 700;
 
-// タブ 1 枚 = 1 ファイル。ファイルが外で変わったら、拡大率と位置を保ったまま読み直す
+// タブ 1 枚 = 1 ファイル。ファイルが外で変わったら、拡大率と位置 (音声は再生位置) を保ったまま読み直す
 class MediaPane final : public ui::Widget {
 public:
     MediaPane(HWND parent, core::Post post, fs::path path, MediaKind kind)
@@ -51,7 +52,7 @@ public:
         loaded_ = true;
         stamp_ = stampOf();
         web_.setVirtualHost(virtualHost());
-        web_.html(buildImagePageHtml(page()));
+        web_.html(kind_ == MediaKind::Audio ? buildAudioPageHtml(audioPage()) : buildImagePageHtml(page()));
     }
 
 protected:
@@ -120,6 +121,27 @@ private:
         vh.root = path_.parent_path();
         vh.noStore = true;
         return vh;
+    }
+
+    AudioPage audioPage() const {
+        AudioPage p;
+        p.fileName = core::toUtf8(path_.filename().wstring());
+        p.url = urlFor(stampVersion(stamp_));
+        p.fileBytes = stamp_.size;
+        p.background = theme::editorBg.rgb;
+        p.panel = theme::panelBg.rgb;
+        p.text = theme::text.rgb;
+        p.dim = theme::textDim.rgb;
+        p.border = theme::border.rgb;
+        p.accent = theme::accent.rgb;
+        p.failedText = core::tr("この音声を再生できません。ファイルが壊れているか、対応していない形式です");
+        p.playLabel = core::tr("再生");
+        p.pauseLabel = core::tr("一時停止");
+        p.muteLabel = core::tr("ミュート");
+        p.unmuteLabel = core::tr("ミュートを解除");
+        p.seekLabel = core::tr("再生位置");
+        p.volumeLabel = core::tr("音量");
+        return p;
     }
 
     ImagePage page() const {

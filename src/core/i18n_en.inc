@@ -1323,3 +1323,9 @@
 // ---- app (画像などのビューア) ----
 {"この画像を表示できません。ファイルが壊れているか、対応していない形式です", "This image cannot be displayed. The file is damaged or in an unsupported format"},
 {"全体", "Fit"},
+{"この音声を再生できません。ファイルが壊れているか、対応していない形式です", "This audio cannot be played. The file is damaged or in an unsupported format"},
+{"再生", "Play"},
+{"ミュート", "Mute"},
+{"ミュートを解除", "Unmute"},
+{"再生位置", "Position"},
+{"音量", "Volume"},
