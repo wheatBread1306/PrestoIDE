@@ -106,6 +106,7 @@ TreeView::TreeView(HWND parent, fs::path root, Host host) : host_(std::move(host
         else host_.open(fs::path(n.path));
     });
     list_.contextMenu.connect([this](int i, POINT p) { menu(i, p); });
+    list_.blankContextMenu.connect([this](POINT p) { menu(-1, p); });
     list_.dragStarted.connect([this](int i) { startDrag(i); });
     if (!root_.path.empty()) apply(root_.path, read(root_.path));  // 最初の描画に間に合わせるため、根の直下だけはここで読む
 }
@@ -313,12 +314,12 @@ fs::path TreeView::selectedDir() const {
     return n.dir ? n.path : n.path.parent_path();
 }
 
-void TreeView::newItem(bool folder) {
-    const fs::path dir = selectedDir();
+void TreeView::newItem(bool folder, const fs::path& where) {
+    const fs::path dir = where.empty() ? selectedDir() : where;
     if (dir.empty()) return;
-    const std::string where = core::toUtf8(dir.filename().wstring());
+    const std::string label = core::toUtf8(dir.filename().wstring());
     const auto name = ui::prompt(rootWindow(list_.hwnd()),
-                                 folder ? core::trf("{} に新しいフォルダー", where) : core::trf("{} に新しいファイル", where), "");
+                                 folder ? core::trf("{} に新しいフォルダー", label) : core::trf("{} に新しいファイル", label), "");
     if (!name || name->empty()) return;
     if (!validName(*name)) return host_.fail(core::trf("「{}」は名前に使えません", *name));
     const fs::path path = dir / core::pathFromUtf8(*name);
@@ -499,8 +500,9 @@ void TreeView::menu(int index, POINT screen) {
     if (path.empty()) return;
     const HWND owner = rootWindow(list_.hwnd());
     std::vector<ui::MenuItem> items{
-        {core::tr("新しいファイル..."), [this] { newItem(false); }},
-        {core::tr("新しいフォルダー..."), [this] { newItem(true); }},
+        // 何もない場所では、選択中の行に関係なくルートに作る
+        {core::tr("新しいファイル..."), [this, blank = !on] { newItem(false, blank ? root_.path : fs::path{}); }},
+        {core::tr("新しいフォルダー..."), [this, blank = !on] { newItem(true, blank ? root_.path : fs::path{}); }},
         {"", {}},
         {core::tr("名前の変更..."), [this, path] { rename(path); }, on},
         {core::tr("削除"), [this, path, dir] { remove(path, dir); }, on},

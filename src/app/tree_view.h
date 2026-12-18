@@ -36,7 +36,7 @@ public:
     void filesChanged(const std::vector<std::filesystem::path>& paths);
     // Git の変更を色と印で出す。フォルダーには中の変更をまとめて出す
     void setGitMarks(const std::filesystem::path& repoRoot, const std::vector<GitEntry>& entries);
-    void newItem(bool folder);  // 選んでいる場所に作る
+    void newItem(bool folder, const std::filesystem::path& dir = {});  // dir を省くと、選んでいる場所に作る
     std::optional<std::filesystem::path> dropDirAt(POINT client) const;
     std::optional<std::filesystem::path> dropDirForRow(int row) const;
     void updateDropHighlight(POINT client, bool accept);

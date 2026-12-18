@@ -47,6 +47,7 @@ public:
     Signal<int, bool> toggled;       // 開閉。bool は開きたいか (左右キー、三角のクリック)
     Signal<int, bool> checked;       // チェック (Space、クリック)
     Signal<int, POINT> contextMenu;  // 右クリック、アプリケーションキー。画面座標
+    Signal<POINT> blankContextMenu;  // 行のない場所の右クリック。画面座標
     Signal<int> dragStarted;         // 左ボタンで閾値を越えて動かした行の番号
 
 protected:
