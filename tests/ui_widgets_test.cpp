@@ -346,6 +346,16 @@ TEST_CASE("ListView: キー、マウス、通知") {
 
     list.setRows(3, [&](int i) { return rows[static_cast<size_t>(i)]; });
     CHECK(list.selected() == 2);
+
+    // 行のない場所の右クリックは blankContextMenu だけに届き、選択も変えない
+    int blanks = 0;
+    list.blankContextMenu.connect([&](POINT) { ++blanks; });
+    const size_t menusBefore = menus.size();
+    mouse(WM_RBUTTONDOWN, MK_RBUTTON, 200, 150);
+    mouse(WM_RBUTTONUP, 0, 200, 150);
+    CHECK(blanks == 1);
+    CHECK(menus.size() == menusBefore);
+    CHECK(list.selected() == 2);
     list.setRows(0, nullptr);
     CHECK(list.selected() == -1);
     CHECK(list.rowAt(0).text.empty());

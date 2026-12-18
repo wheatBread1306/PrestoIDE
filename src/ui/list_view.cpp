@@ -215,7 +215,14 @@ void ListView::mouse(const MouseEvent& e) {
         impl_->pressIndex = -1;
         return;
     }
-    if (index < 0) return;
+    if (index < 0) {
+        if (e.kind == Kind::Up && e.button == MouseEvent::Button::Right) {
+            POINT p{px(e.x), px(e.y)};
+            ClientToScreen(hwnd(), &p);
+            blankContextMenu(p);
+        }
+        return;
+    }
 
     if (e.kind == Kind::Up && e.button == MouseEvent::Button::Right) {
         POINT p{px(e.x), px(e.y)};
