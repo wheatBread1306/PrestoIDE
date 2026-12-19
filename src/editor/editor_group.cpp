@@ -184,6 +184,7 @@ void EditorGroup::attachFileTab(GroupTab* t, bool showSci, bool hintsVisible) {
     DocumentImpl* d = t->doc;
     switching_ = true;
     sci(sci_, SCI_SETDOCPOINTER, 0, reinterpret_cast<LPARAM>(d->sciDoc()));
+    d->defineBackgroundMarkers(sci_);
     fileTab_ = t;
     applyStyles(sci_, d->language());
     applyHints(hintsVisible);
@@ -320,6 +321,7 @@ void EditorGroup::updateOverview() {
     overview_->setChanges(d.changes);
     overview_->setDiagnostics(d.diagnosticLines(lsp::Severity::Error), d.diagnosticLines(lsp::Severity::Warning));
     overview_->setOccurrences(occurrenceLines_);
+    overview_->setBackgrounds(d.backgrounds());
 }
 
 void EditorGroup::applyHints(bool visible) {

@@ -59,6 +59,9 @@ public:
     virtual void setSquiggles(std::vector<Squiggle> list) = 0;
     virtual void setTextColors(std::vector<TextColor> list) = 0;
     virtual void setTints(std::vector<LineTint> list) = 0;
+    // 行の背景色。どの色でも渡せるが、1 つの文書で同時に出せるのは 10 色まで (超えたら近い色にまとめる)。編集で行が動けば一緒に動く
+    virtual void setBackgrounds(std::vector<LineTint> list) = 0;
+    virtual std::vector<LineTint> backgrounds() const = 0;  // いま付いている背景 (編集で動いた後の行。まとめた後の色)
     virtual void setHints(std::vector<InlayHint> list) = 0;
     virtual const std::vector<InlayHint>& hints() const = 0;
     virtual void setMarks(Mark kind, const std::vector<int>& lines) = 0;

@@ -516,6 +516,25 @@ public:
 
     void detachWindow(ToolCallback cb = {}) { callTool("presto_detachWindow", Json::makeObject(), std::move(cb)); }
 
+    // ファイルの行の背景に色を付ける。line は 1 始まり、rgb は 0xRRGGBB。このプラグインがそのファイルに付けた分を置き換える (空で消す)。
+    // 1 つのファイルで同時に出せるのは 10 色まで。超えたら近い色にまとめられる
+    void setDecorations(std::string file, const std::vector<std::pair<int, uint32_t>>& lines, ToolCallback cb = {}) {
+        Json list = Json::makeArray();
+        for (const auto& [line, rgb] : lines) {
+            char color[8];
+            std::snprintf(color, sizeof(color), "#%06X", static_cast<unsigned>(rgb & 0xFFFFFF));
+            list.push(Json::makeObject().set("line", line).set("color", std::string(color)));
+        }
+        callTool("presto_setDecorations", Json::makeObject().set("file", std::move(file)).set("lines", std::move(list)), std::move(cb));
+    }
+
+    // このプラグインが付けた背景色を消す。file を空にすると、すべてのファイルの分
+    void clearDecorations(std::string file = {}, ToolCallback cb = {}) {
+        Json args = Json::makeObject();
+        if (!file.empty()) args.set("file", std::move(file));
+        callTool("presto_clearDecorations", std::move(args), std::move(cb));
+    }
+
     void notify(std::string text, std::string level = "info", ToolCallback cb = {}) {
         Json args = Json::makeObject().set("text", std::move(text)).set("level", std::move(level));
         callTool("presto_notify", std::move(args), std::move(cb));

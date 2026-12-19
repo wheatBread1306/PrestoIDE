@@ -94,6 +94,18 @@ These tools are only for plugins:
 - `presto_detachWindow {}`: Removes the window you attached and closes its tab.
 - `presto_notify { "text": "<message>", "level"?: "info"|"warning"|"error" }`: Shows a message in the bar at the top of the editor.
 - `presto_buildTargets {}`: Returns the current project's build configurations, targets, and the paths of the files each build makes.
+- `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the hot lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
+- `presto_clearDecorations { "file"?: "<path>" }`: Removes the line colors your plugin set, on one file or (without `file`) on all files.
+
+### Line colors
+
+`presto_setDecorations` is for anything that marks lines: profiler results, coverage, and so on. It is not tied to debugging.
+
+- `file` is an absolute path or a path from the project folder. It does not have to be open: the colors show when the file is opened.
+- Lines past the end of the file are ignored.
+- One file shows at most 10 different colors at a time. If you send more, close colors are merged into one, so a gradient of about 10 steps is enough.
+- If several plugins color the same line, the one that set its colors last wins. When your plugin stops, its colors are removed.
+- With the SDK: `plugin.setDecorations("src/main.cpp", {{12, 0xC04040}, {13, 0x803030}});` and `plugin.clearDecorations();`.
 
 ### Plugin output
 

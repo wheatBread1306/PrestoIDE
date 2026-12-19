@@ -16,11 +16,13 @@ inline constexpr int textColor = 12;
 inline constexpr int find = 13;
 inline constexpr int occurrence = 14;
 inline constexpr int breakpoint = 0;  // Mark の順に 3 つ
-inline constexpr int tint = 3;        // 16 色まで
-inline constexpr int tintCount = 16;
-inline constexpr int frameLine = 19, execLine = 20;  // 番号の大きい方が上に塗られる
-inline constexpr int execArrow = 21;
-inline constexpr int gitAdded = 22, gitModified = 23, gitDeleted = 24;  // 行番号の隣の変更マーカー
+inline constexpr int tint = 3;        // setTints の色。10 色まで (アセンブリとの対応づけが使う)
+inline constexpr int tintCount = 10;
+inline constexpr int background = 13;  // setBackgrounds の色。文書ごとに 10 色まで (プラグインなどが付ける行の背景)
+inline constexpr int backgroundCount = 10;
+inline constexpr int frameLine = 23, execLine = 24;  // 番号の大きい方が上に塗られる
+inline constexpr int execArrow = 25;
+inline constexpr int gitAdded = 26, gitModified = 27, gitDeleted = 28;  // 行番号の隣の変更マーカー
 inline constexpr unsigned marginMask = 0b111u | 1u << execArrow;
 inline constexpr unsigned gitMask = 1u << gitAdded | 1u << gitModified | 1u << gitDeleted;
 }  // namespace ids
@@ -53,6 +55,9 @@ public:
     void setSquiggles(std::vector<Squiggle> list) override;
     void setTextColors(std::vector<TextColor> list) override;
     void setTints(std::vector<LineTint> list) override;
+    void setBackgrounds(std::vector<LineTint> list) override;
+    std::vector<LineTint> backgrounds() const override;
+    void defineBackgroundMarkers(HWND v) const;  // 行の背景の色を、このウィンドウの印に結びつける。文書を映すときにも呼ぶ
     void setHints(std::vector<InlayHint> list) override;
     const std::vector<InlayHint>& hints() const override { return hints_; }
     void setMarks(Mark kind, const std::vector<int>& lines) override;
@@ -97,6 +102,7 @@ private:
     bool batchChanged_ = false;
     std::vector<Span> squiggles_;
     std::vector<InlayHint> hints_;
+    std::vector<uint32_t> backgroundPalette_;  // background + i の印の色 (0xRRGGBB)
 };
 
 // 位置の変換。範囲外は近い所に丸める

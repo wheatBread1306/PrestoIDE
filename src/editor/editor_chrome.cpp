@@ -1285,6 +1285,7 @@ void EditorAreaImpl::fillTestState(json::Value& s) const {
     s.set("squiggles", d ? decorations["squiggles"] : json::Value::makeArray());
     s.set("marks", d ? decorations["marks"] : json::Value::makeObject());
     s.set("tints", std::move(tints));
+    s.set("backgrounds", d ? decorations["backgrounds"] : json::Value::makeArray());
 
     auto hints = json::Value::makeArray();
     if (d && cg && hintsVisible_) {
