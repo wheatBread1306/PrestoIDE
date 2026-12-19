@@ -345,6 +345,15 @@ def run_checks(app):
         )
         c.ok("パイプ: selection_changed 通知が届く", notif is not None, pipe.notifications)
 
+        # openFile の line (1 始まり): 指定した行にカーソルが来る。範囲外でも失敗しない
+        for want, given in ((3, 3), (1, 1)):
+            r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(target_file), "line": given, "makeFrontmost": True}})
+            sel = json.loads(pipe.request("tools/call", {"name": "getCurrentSelection", "arguments": {}})["result"]["content"][0]["text"])
+            c.ok(f"パイプ: openFile の line={given} でカーソルがその行に来る",
+                 not r["result"].get("isError") and sel.get("selection", {}).get("start", {}).get("line") == want - 1, (r, sel))
+        r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(target_file), "line": 99999}})
+        c.ok("パイプ: openFile の line が範囲外でも失敗しない", not r["result"].get("isError"), r)
+
         diag_res = pipe.request("tools/call", {"name": "getDiagnostics", "arguments": {}})
         diag_json = json.loads(diag_res["result"]["content"][0]["text"])
         c.ok("パイプ: getDiagnostics が JSON 配列を返す", isinstance(diag_json, list), diag_json)
