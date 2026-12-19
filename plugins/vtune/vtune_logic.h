@@ -22,7 +22,6 @@ struct Analysis {
 inline constexpr Analysis kAnalyses[] = {
     {"hotspots", "hotspots", "Hotspots", false},
     {"threading", "threading", "Threading", false},
-    {"memory-consumption", "memory-consumption", "Memory Consumption", true},
     {"uarch-exploration", "uarch-exploration", "Microarchitecture Exploration", true},
     {"memory-access", "memory-access", "Memory Access", true},
 };

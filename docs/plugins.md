@@ -196,7 +196,7 @@ Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program yo
 Run one of these from **≡ → Plugins**:
 
 - **VTune: Hotspots** and **VTune: Threading** run as you.
-- **VTune: Memory Consumption**, **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only `vtune.exe` is started with those rights. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled.
+- **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only `vtune.exe` is started with those rights. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled.
 - **VTune: Open Last Result** opens the newest result again.
 
 What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.

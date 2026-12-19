@@ -50,7 +50,7 @@ TEST_CASE("同梱プラグイン vtune の定義") {
 TEST_CASE("解析の表") {
     CHECK_FALSE(vtune::findAnalysis("hotspots")->elevate);
     CHECK_FALSE(vtune::findAnalysis("threading")->elevate);
-    CHECK(vtune::findAnalysis("memory-consumption")->elevate);
+    CHECK(vtune::findAnalysis("memory-consumption") == nullptr);  // Windows のネイティブでは使えない解析
     CHECK(vtune::findAnalysis("uarch-exploration")->elevate);
     CHECK(vtune::findAnalysis("nothing") == nullptr);
 }

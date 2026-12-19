@@ -5,7 +5,6 @@
   "commands": [
     { "id": "hotspots", "title": "VTune: Hotspots" },
     { "id": "threading", "title": "VTune: Threading" },
-    { "id": "memory-consumption", "title": "VTune: Memory Consumption (管理者権限)" },
     { "id": "uarch-exploration", "title": "VTune: Microarchitecture Exploration (管理者権限)" },
     { "id": "memory-access", "title": "VTune: Memory Access (管理者権限)" },
     { "id": "open-last", "title": "VTune: 前回の結果を開く" }
