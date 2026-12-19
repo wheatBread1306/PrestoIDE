@@ -22,20 +22,39 @@ struct Analysis {
     std::string_view collect;    // vtune -collect の引数
     std::string_view label;
     bool elevate;
-    bool heat;  // 結果の行別の CPU 時間を、エディタの行の背景に出せる (vtune -report hotspots が使える解析)
 };
 
+// Windows で使える解析すべて。入れていないのは、Linux 専用 (io, memory-consumption, system-overview, graphics-rendering) と、
+// VTune が廃止した解析 (gpu-offload, npu)。どれも結果は自前の結果画面に出す (概要は全解析、関数の表は取れる解析だけ)
 inline constexpr Analysis kAnalyses[] = {
-    {"hotspots", "hotspots", "Hotspots", false, true},
-    {"threading", "threading", "Threading", false, false},
-    {"uarch-exploration", "uarch-exploration", "Microarchitecture Exploration", true, false},
-    {"memory-access", "memory-access", "Memory Access", true, false},
+    {"performance-snapshot", "performance-snapshot", "Performance Snapshot", false},
+    {"hotspots", "hotspots", "Hotspots", false},
+    {"anomaly-detection", "anomaly-detection", "Anomaly Detection", true},
+    {"threading", "threading", "Threading", false},
+    {"uarch-exploration", "uarch-exploration", "Microarchitecture Exploration", true},
+    {"memory-access", "memory-access", "Memory Access", true},
+    {"hpc-performance", "hpc-performance", "HPC Performance Characterization", true},
+    {"xpu-offload", "xpu-offload", "XPU Offload", false},
+    {"gpu-hotspots", "gpu-hotspots", "GPU Hotspots", false},
+    {"tsx-exploration", "tsx-exploration", "TSX Exploration", true},
+    {"tsx-hotspots", "tsx-hotspots", "TSX Hotspots", true},
+    {"sgx-hotspots", "sgx-hotspots", "SGX Hotspots", true},
 };
 
 inline const Analysis* findAnalysis(std::string_view commandId) {
     for (const auto& a : kAnalyses)
         if (a.commandId == commandId) return &a;
     return nullptr;
+}
+
+// 結果のフォルダーの名前 (<解析の id>-<日時>) から、その解析の名前を返す。分からなければ空
+inline std::string analysisLabelOfResult(const std::wstring& folderName) {
+    std::string name;
+    for (const wchar_t c : folderName) name.push_back(c < 128 ? static_cast<char>(c) : '?');
+    const Analysis* best = nullptr;
+    for (const auto& a : kAnalyses)
+        if (name.starts_with(std::string(a.commandId) + "-") && (!best || a.commandId.size() > best->commandId.size())) best = &a;
+    return best ? std::string(best->label) : std::string();
 }
 
 struct Target {
@@ -99,6 +118,55 @@ inline std::wstring cmdParameters(const Analysis& a, const CollectPaths& p) {
            L" || (echo. & echo VTune failed. Press any key to close. & pause >nul & exit /b 1)\"";
 }
 
+// ---- 結果の読み取り ----
+
+inline std::vector<std::wstring_view> tabCells(std::wstring_view line) {
+    std::vector<std::wstring_view> v;
+    for (size_t start = 0;;) {
+        const size_t tab = line.find(L'\t', start);
+        v.push_back(line.substr(start, tab == std::wstring_view::npos ? std::wstring_view::npos : tab - start));
+        if (tab == std::wstring_view::npos) break;
+        start = tab + 1;
+    }
+    return v;
+}
+
+// 概要 (vtune -report summary) の CSV を出すコマンドの引数 (vtune.exe の名前の後ろ)。どの解析でも取れる
+inline std::wstring summaryArgs(const std::wstring& resultDir, const std::wstring& csvPath) {
+    return L"-report summary -result-dir " + quoted(resultDir) + L" -format csv -report-output " + quoted(csvPath);
+}
+
+struct SummaryRow {
+    int level = 0;  // 0 が見出し、1, 2, ... が入れ子
+    std::vector<std::wstring> cells;  // 名前、値、説明 ... (後ろの空は取る)
+};
+
+// 概要の CSV (タブ区切り。1 列目が階層の深さ) を読む。最初の見出しの行は飛ばす。深さが読めない行は飛ばす
+inline std::vector<SummaryRow> parseSummaryCsv(std::wstring_view text, size_t maxRows = 400) {
+    std::vector<SummaryRow> out;
+    if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
+    for (size_t pos = 0; pos < text.size() && out.size() < maxRows;) {
+        size_t end = text.find(L'\n', pos);
+        if (end == std::wstring_view::npos) end = text.size();
+        std::wstring_view row = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (!row.empty() && row.back() == L'\r') row.remove_suffix(1);
+        if (row.empty()) continue;
+        const auto c = tabCells(row);
+        int level = 0;
+        bool digits = !c[0].empty() && c[0].size() <= 2;
+        for (const wchar_t ch : c[0]) digits = digits && ch >= L'0' && ch <= L'9';
+        if (!digits) continue;
+        for (const wchar_t ch : c[0]) level = level * 10 + (ch - L'0');
+        SummaryRow r{level, {}};
+        for (size_t i = 1; i < c.size(); ++i) r.cells.emplace_back(c[i]);
+        while (!r.cells.empty() && r.cells.back().find_first_not_of(L" \t") == std::wstring::npos) r.cells.pop_back();
+        if (r.cells.empty()) continue;
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 // ---- 行の熱量 (エディタの行の背景) ----
 
 // 結果の行別の CPU 時間を CSV にするコマンドの引数 (vtune.exe の名前の後ろ)。
@@ -115,25 +183,16 @@ struct HotLine {
     double seconds = 0.0;
     std::wstring function;  // 関数名。名前が分からなければ func@アドレス (VTune の出力のまま)
     std::wstring module;    // exe や DLL の名前
+    double wait = 0.0;      // 待ち時間 (Threading の結果にある列。なければ 0)
 };
 
 // vtune -report のタブ区切りの出力を読む。列は見出しの名前で探す (Source File Path / Source Line / CPU Time)。
-// 時間が読めない行と、時間が 0 の行は飛ばす。ファイルや行が読めない行は、行 0 (ソースの行が分からない) として残す。
+// CPU 時間も待ち時間も読めない (0 の) 行は飛ばす。ファイルや行が読めない行は、行 0 (ソースの行が分からない) として残す。
 // 全体の CPU 時間に数えるため。必要な列がなければ空
 inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
     std::vector<HotLine> out;
     if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
-    const auto cells = [](std::wstring_view line) {
-        std::vector<std::wstring_view> v;
-        for (size_t start = 0;;) {
-            const size_t tab = line.find(L'\t', start);
-            v.push_back(line.substr(start, tab == std::wstring_view::npos ? std::wstring_view::npos : tab - start));
-            if (tab == std::wstring_view::npos) break;
-            start = tab + 1;
-        }
-        return v;
-    };
-    int colFile = -1, colLine = -1, colTime = -1, colFunc = -1, colModule = -1;
+    int colFile = -1, colLine = -1, colTime = -1, colFunc = -1, colModule = -1, colWait = -1;
     bool header = true;
     for (size_t pos = 0; pos < text.size();) {
         size_t end = text.find(L'\n', pos);
@@ -142,20 +201,21 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
         pos = end + 1;
         if (!row.empty() && row.back() == L'\r') row.remove_suffix(1);
         if (row.empty()) continue;
-        const auto c = cells(row);
+        const auto c = tabCells(row);
         if (header) {
             header = false;
             for (size_t i = 0; i < c.size(); ++i) {
                 if (c[i] == L"Source File Path") colFile = static_cast<int>(i);
                 else if (c[i] == L"Source Line") colLine = static_cast<int>(i);
                 else if (c[i] == L"CPU Time") colTime = static_cast<int>(i);
+                else if (c[i] == L"Wait Time") colWait = static_cast<int>(i);
                 else if (c[i] == L"Function" && colFunc < 0) colFunc = static_cast<int>(i);
                 else if (c[i] == L"Module" && colModule < 0) colModule = static_cast<int>(i);
             }
-            if (colFile < 0 || colLine < 0 || colTime < 0) return {};
+            if (colFile < 0 || colLine < 0 || (colTime < 0 && colWait < 0)) return {};
             continue;
         }
-        const size_t need = static_cast<size_t>(std::max({colFile, colLine, colTime})) + 1;
+        const size_t need = static_cast<size_t>(std::max({colFile, colLine, colTime, colWait})) + 1;
         if (c.size() < need) continue;
         const auto number = [](std::wstring_view w) -> std::optional<double> {
             std::string s;
@@ -166,11 +226,13 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
             return v;
         };
         const auto line = number(c[static_cast<size_t>(colLine)]);
-        const auto secs = number(c[static_cast<size_t>(colTime)]);
-        if (!secs || *secs <= 0.0) continue;
+        const auto secs = colTime >= 0 ? number(c[static_cast<size_t>(colTime)]) : std::optional<double>(0.0);
+        const auto waited = colWait >= 0 ? number(c[static_cast<size_t>(colWait)]) : std::optional<double>(0.0);
+        const double cpu = secs ? std::max(*secs, 0.0) : 0.0, wait = waited ? std::max(*waited, 0.0) : 0.0;
+        if (cpu <= 0.0 && wait <= 0.0) continue;
         const bool known = line && *line >= 1 && !c[static_cast<size_t>(colFile)].empty();
         const auto optional = [&](int col) { return col >= 0 && static_cast<size_t>(col) < c.size() ? std::wstring(c[static_cast<size_t>(col)]) : std::wstring(); };
-        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, *secs, optional(colFunc), optional(colModule)});
+        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, cpu, optional(colFunc), optional(colModule), wait});
     }
     return out;
 }
@@ -246,6 +308,7 @@ struct HotFunction {
     std::wstring name;
     std::wstring module;
     double seconds = 0.0;
+    double wait = 0.0;            // 待ち時間 (Threading)
     double fraction = 0.0;
     bool inProject = false;       // プロジェクトのファイルの行がある
     std::vector<HotRow> rows;     // その関数の中の、ソースの分かる行。長い順
@@ -278,20 +341,22 @@ inline TimeSplit splitSeconds(const std::vector<HotLine>& lines, const std::wstr
 // maxFunctions 個まで、各関数の行は maxRows 行まで (多すぎると探せない)
 inline std::vector<HotFunction> buildFunctions(const std::vector<HotLine>& lines, const std::wstring& root, size_t maxFunctions = 300,
                                                size_t maxRows = 30) {
-    const double all = totalSeconds(lines);
+    double all = totalSeconds(lines);
     std::vector<HotFunction> out;
-    if (all <= 0.0) return out;
+    if (all <= 0.0 && std::ranges::none_of(lines, [](const HotLine& l) { return l.wait > 0.0; })) return out;
+    if (all <= 0.0) all = 1.0;  // 待ち時間だけの結果。割合は 0
     std::map<std::wstring, size_t> index;                              // モジュール|関数 → out の番号
     std::vector<std::map<std::wstring, HotRow>> perLine;              // out と同じ順。ファイル|行 → 行
     for (const auto& l : lines) {
         const std::wstring key = slashed(l.module) + L"|" + l.function;
         auto [it, added] = index.try_emplace(key, out.size());
         if (added) {
-            out.push_back({l.function.empty() ? L"(名前不明)" : l.function, l.module, 0.0, 0.0, false, {}});
+            out.push_back({l.function.empty() ? L"(名前不明)" : l.function, l.module, 0.0, 0.0, 0.0, false, {}});
             perLine.emplace_back();
         }
         HotFunction& f = out[it->second];
         f.seconds += l.seconds;
+        f.wait += l.wait;
         if (l.line < 1) continue;
         if (root.empty() || isUnder(l.file, root)) f.inProject = true;
         HotRow& row = perLine[it->second][slashed(l.file) + L"|" + std::to_wstring(l.line)];
@@ -310,7 +375,7 @@ inline std::vector<HotFunction> buildFunctions(const std::vector<HotLine>& lines
         std::stable_sort(out[i].rows.begin(), out[i].rows.end(), [](const HotRow& a, const HotRow& b) { return a.seconds > b.seconds; });
         if (out[i].rows.size() > maxRows) out[i].rows.resize(maxRows);
     }
-    std::stable_sort(out.begin(), out.end(), [](const HotFunction& a, const HotFunction& b) { return a.seconds > b.seconds; });
+    std::stable_sort(out.begin(), out.end(), [](const HotFunction& a, const HotFunction& b) { return a.seconds != b.seconds ? a.seconds > b.seconds : a.wait > b.wait; });
     if (out.size() > maxFunctions) out.resize(maxFunctions);
     return out;
 }

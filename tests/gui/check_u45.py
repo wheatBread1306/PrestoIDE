@@ -162,7 +162,10 @@ try:
 
         def menu():
             ids = [i["id"] for sub in app.ask("menu")["items"] for i in sub.get("children", []) if i.get("id", "").startswith("plugin.vtune.")]
-            c.ok("メニューに並ぶ", {"plugin.vtune.hotspots", "plugin.vtune.heat-last", "plugin.vtune.heat-clear", "plugin.vtune.open-last"} <= set(ids), ids)
+            want = {"plugin.vtune." + n for n in ["performance-snapshot", "hotspots", "anomaly-detection", "threading", "uarch-exploration", "memory-access",
+                                                    "hpc-performance", "xpu-offload", "gpu-hotspots", "tsx-exploration", "tsx-hotspots", "sgx-hotspots",
+                                                    "heat-last", "heat-clear", "open-last"]}
+            c.ok("メニューに、VTune の解析がすべて並ぶ", want <= set(ids), sorted(want - set(ids)))
 
         def heat():
             app.command("plugin.vtune.hotspots")
@@ -234,11 +237,55 @@ try:
             s = app.wait("前回の結果から付け直す", lambda s: s["backgrounds"] and s, 120)
             c.ok("「前回の結果を行の色で表示」で付く", bg(s).get(HOT) is not None, bg(s))
 
+        def wait_page(analysis, timeout=240):
+            """analysis の結果がページに出るまで待ち、そのページを返す。"""
+            page = Page()
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if analysis in (page.eval("(document.querySelector('.title .sub') || {}).textContent") or ""):
+                    return page
+                time.sleep(1)
+            page.close()
+            raise AssertionError(f"{analysis} の結果が出ない")
+
+        def threading_screen():
+            app.command("plugin.vtune.threading")
+            page = wait_page("Threading")
+            try:
+                time.sleep(1)
+                c.ok("Threading: 関数の表に待ち時間の列が出る", "待ち時間" in (page.eval("[...document.querySelectorAll('thead th')].map(t => t.textContent).join(',')") or ""))
+                c.ok("Threading: 関数が並ぶ", (page.eval("document.querySelectorAll('tr.fn').length") or 0) > 0)
+                page.eval("[...document.querySelectorAll('.tab')].find(b => b.textContent === '概要').click()")
+                time.sleep(0.5)
+                text = page.eval("(document.querySelector('.summary') || {}).textContent") or ""
+                c.ok("Threading: 概要タブに VTune の概要が出る", "Elapsed Time" in text and "Effective CPU Utilization" in text, text[:120])
+                c.ok("Threading: 概要タブでは関数の表を隠す", page.eval("document.querySelectorAll('tr.fn').length") == 0)
+                app.shot("vtune-threading-summary")
+            finally:
+                page.close()
+
+        def snapshot_screen():
+            app.command("plugin.vtune.performance-snapshot")
+            page = wait_page("Performance Snapshot")
+            try:
+                time.sleep(1)
+                text = page.eval("(document.querySelector('.summary') || {}).textContent") or ""
+                c.ok("Performance Snapshot: 概要が出る", "Elapsed Time" in text and "Total Thread Count" in text, text[:120])
+                c.ok("Performance Snapshot: 関数の表もタブもない (取れないものは出さない)",
+                     page.eval("document.querySelectorAll('table, .tabs').length") == 0)
+                c.ok("Performance Snapshot: 実行環境の情報は畳んである", page.eval("(document.querySelector('details.sec') || {}).open") is False)
+                c.ok("Performance Snapshot: 「VTune で開く」がある", bool(page.eval("[...document.querySelectorAll('.tools .btn')].some(b => b.textContent.includes('VTune'))")))
+                app.shot("vtune-snapshot")
+            finally:
+                page.close()
+
         c.step("build", build)
         c.step("menu", menu)
         c.step("heat", heat)
         c.step("result_screen", result_screen)
         c.step("clear_and_again", clear_and_again)
+        c.step("threading_screen", threading_screen)
+        c.step("snapshot_screen", snapshot_screen)
         c.step("閉じる", lambda: app.close(10))
 finally:
     close_vtune_started_after_test()

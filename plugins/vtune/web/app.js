@@ -1,5 +1,5 @@
 // VTune の結果ビューアー (関数ごと、CPU 時間の長い順)。行をクリックすると、PrestoIDE のエディタでその行を開く。
-// C++ からは {type:"result", ...} が届く。こちらからは {type:"ready"|"open"|"openVtune"} を送る
+// C++ からは {type:"result", title, analysis, summary, functions, ...} が届く (関数の表が取れない解析では functions が空)。こちらからは {type:"ready"|"open"|"openVtune"} を送る
 import { html, render, useState, useMemo, useEffect } from './vendor/htm-preact.mjs';
 
 const host = window.chrome && window.chrome.webview;
@@ -21,6 +21,7 @@ const COLUMNS = [
   { key: 'name', label: '関数', width: 'auto' },
   { key: 'module', label: 'モジュール', width: '120px' },
   { key: 'seconds', label: 'CPU 時間', width: '92px', num: true },
+  { key: 'wait', label: '待ち時間', width: '92px', num: true, optional: true },  // Threading など、待ち時間がある結果だけ
   { key: 'fraction', label: '割合', width: '96px', num: true },
   { key: 'where', label: '重い行', width: '190px' },  // 狭いときは隠す (関数を開けば行が出る)
 ];
@@ -55,13 +56,37 @@ function Split({ data }) {
   </div>`;
 }
 
-function Row({ f, open, toggle, topLine }) {
+// 概要: VTune の summary をそのまま、見出し (深さ 0) ごとの節にする。1 列目が名前、2 列目が値、残りは説明
+function Summary({ rows }) {
+  const sections = [];
+  for (const r of rows) {
+    if (r.level === 0 || !sections.length) sections.push({ head: r, rows: [] });
+    else sections[sections.length - 1].rows.push(r);
+  }
+  const Line = ({ r, level }) => html`<div class=${'srow lv' + level} style=${{ '--depth': Math.max(0, level - 1) }}>
+    <span class="sname" title=${r.cells[0]}>${r.cells[0]}</span>
+    ${r.cells.length > 1 && html`<span class="sval num">${r.cells[1]}</span>`}
+    ${r.cells.slice(2).map((c) => html`<span class="snote" title=${c}>${c}</span>`)}
+  </div>`;
+  return html`<div class="summary">
+    ${sections.map((s) => {
+      const body = s.rows.map((r) => html`<${Line} r=${r} level=${r.level} />`);
+      const quiet = /Collection and Platform Info/i.test(s.head.cells[0]);  // 実行環境の情報。最初は畳む
+      return quiet
+        ? html`<details class="sec"><summary><${Line} r=${s.head} level=${0} /></summary>${body}</details>`
+        : html`<section class="sec"><${Line} r=${s.head} level=${0} />${body}</section>`;
+    })}
+  </div>`;
+}
+
+function Row({ f, open, toggle, topLine, showWait }) {
   const hot = hotRow(f);
   return html`<tr class=${'fn' + (open ? ' open' : '') + (f.inProject ? ' mine' : '') + (f.rows.length ? '' : ' leaf')} tabindex="0" aria-expanded=${f.rows.length ? String(open) : undefined}
         onClick=${toggle} onKeyDown=${onActivate(toggle)}>
       <td class="name" title=${f.name}><span class="caret"></span>${f.name}</td>
       <td class="module" title=${f.module}>${f.module}</td>
-      <td class="num">${seconds(f.seconds)}</td>
+      <td class="num">${f.seconds > 0 ? seconds(f.seconds) : '—'}</td>
+      ${showWait && html`<td class="num">${f.wait > 0 ? seconds(f.wait) : '—'}</td>`}
       <td class="num share"><span>${percent(f.fraction)}</span><span class="bar"><i style=${{ width: Math.max(f.fraction > 0 ? 2 : 0, Math.min(100, f.fraction * 100)) + '%' }}></i></span></td>
       <td class=${'where col-where' + (hot ? '' : ' none')}>${hot
         ? html`<a title=${hot.file + ':' + hot.line} onClick=${(e) => { e.stopPropagation(); send({ type: 'open', file: hot.file, line: hot.line }); }}>${baseName(hot.file)}:${hot.line}</a>`
@@ -73,6 +98,7 @@ function Row({ f, open, toggle, topLine }) {
       <td class="name"><span class="no">${r.line}</span>${r.text}</td>
       <td></td>
       <td class="num">${seconds(r.seconds)}</td>
+      ${showWait && html`<td></td>`}
       <td class="num share"><span>${percent(r.fraction)}</span><span class="bar"><i style=${{ width: Math.max(2, Math.min(100, (r.seconds / topLine) * 100)) + '%', background: heatColor(r.seconds / topLine) }}></i></span></td>
       <td class="where col-where">${baseName(r.file)}:${r.line}</td>
     </tr>`;
@@ -81,6 +107,7 @@ function Row({ f, open, toggle, topLine }) {
 
 function App() {
   const [data, setData] = useState(null);
+  const [tab, setTab] = useState('functions');
   const [filter, setFilter] = useState('');
   const [module, setModule] = useState('');
   const [mineOnly, setMineOnly] = useState(false);
@@ -92,6 +119,7 @@ function App() {
       const m = e.data;
       if (m && m.type === 'result') {
         setData(m);
+        setTab(m.functions.length ? 'functions' : 'summary');
         setOpened({});
       }
     };
@@ -102,6 +130,8 @@ function App() {
 
   const modules = useMemo(() => (data ? [...new Set(data.functions.map((f) => f.module))].filter(Boolean).sort() : []), [data]);
   const topLine = useMemo(() => (data ? Math.max(1e-9, ...data.functions.flatMap((f) => f.rows.map((r) => r.seconds))) : 1), [data]);
+  const showWait = useMemo(() => !!data && data.functions.some((f) => f.wait > 0), [data]);
+  const columns = COLUMNS.filter((c) => !c.optional || showWait);
 
   const list = useMemo(() => {
     if (!data) return [];
@@ -122,34 +152,42 @@ function App() {
   if (!data) return html`<div class="empty"><b>読み込み中…</b></div>`;
 
   const clickSort = (key) => setSort(sort.key === key ? { key, dir: -sort.dir } : { key, dir: key === 'name' || key === 'module' || key === 'where' ? 1 : -1 });
+  const hasFunctions = data.functions.length > 0;
+  const hasSummary = data.summary.length > 0;
+  const sub = [data.analysis, hasFunctions && data.total > 0 ? 'CPU 時間 ' + seconds(data.total) : '', hasFunctions ? '関数 ' + data.functions.length + ' 個' : ''].filter(Boolean).join(' · ');
+  const TabButton = ({ id, label }) => html`<button class="tab" role="tab" aria-selected=${String(tab === id)} onClick=${() => setTab(id)}>${label}</button>`;
 
   return html`<header>
       <div class="title">
         <h1>${data.title}</h1>
-        <span class="sub">${data.analysis} · CPU 時間 ${seconds(data.total)} · 関数 ${data.functions.length} 個</span>
+        <span class="sub">${sub}</span>
       </div>
-      <${Split} data=${data} />
+      ${hasFunctions && hasSummary && html`<div class="tabs" role="tablist"><${TabButton} id="functions" label="関数" /><${TabButton} id="summary" label="概要" /></div>`}
+      ${tab === 'functions' && hasFunctions && html`<${Split} data=${data} />`}
       <div class="tools">
-        <input type="search" aria-label="絞り込み" placeholder="絞り込み (関数・モジュール・ファイル)" value=${filter} onInput=${(e) => setFilter(e.target.value)} />
-        <select aria-label="モジュール" value=${module} onChange=${(e) => setModule(e.target.value)}>
-          <option value="">すべてのモジュール</option>
-          ${modules.map((m) => html`<option value=${m}>${m}</option>`)}
-        </select>
-        <label><input type="checkbox" checked=${mineOnly} onChange=${(e) => setMineOnly(e.target.checked)} />プロジェクト内の関数だけ</label>
+        ${tab === 'functions' && hasFunctions && html`
+          <input type="search" aria-label="絞り込み" placeholder="絞り込み (関数・モジュール・ファイル)" value=${filter} onInput=${(e) => setFilter(e.target.value)} />
+          <select aria-label="モジュール" value=${module} onChange=${(e) => setModule(e.target.value)}>
+            <option value="">すべてのモジュール</option>
+            ${modules.map((m) => html`<option value=${m}>${m}</option>`)}
+          </select>
+          <label><input type="checkbox" checked=${mineOnly} onChange=${(e) => setMineOnly(e.target.checked)} />プロジェクト内の関数だけ</label>`}
         <span class="spacer"></span>
         <button class="btn" onClick=${() => send({ type: 'openVtune' })} title="この結果を VTune で開きます">VTune で開く<${IconExternal} /></button>
       </div>
     </header>
     <main>
-      <table>
-        <colgroup>${COLUMNS.map((c) => html`<col class=${'col-' + c.key} style=${{ width: c.width }} />`)}</colgroup>
-        <thead><tr>${COLUMNS.map((c) => html`<th class=${(c.num ? 'num ' : '') + 'col-' + c.key} tabindex="0" aria-sort=${sort.key === c.key ? (sort.dir < 0 ? 'descending' : 'ascending') : undefined}
+      ${tab === 'summary' && hasSummary && html`<${Summary} rows=${data.summary} />`}
+      ${tab === 'summary' && !hasSummary && html`<div class="empty"><b>概要を取り出せませんでした</b>「VTune で開く」で、VTune の画面で見てください。</div>`}
+      ${tab === 'functions' && html`<table>
+        <colgroup>${columns.map((c) => html`<col class=${'col-' + c.key} style=${{ width: c.width }} />`)}</colgroup>
+        <thead><tr>${columns.map((c) => html`<th class=${(c.num ? 'num ' : '') + 'col-' + c.key} tabindex="0" aria-sort=${sort.key === c.key ? (sort.dir < 0 ? 'descending' : 'ascending') : undefined}
             onClick=${() => clickSort(c.key)} onKeyDown=${onActivate(() => clickSort(c.key))}>${c.label}${sort.key === c.key && html`<span class="sort"></span>`}</th>`)}</tr></thead>
         <tbody>
-          ${list.map((f) => { const k = f.module + '|' + f.name; return html`<${Row} key=${k} f=${f} topLine=${topLine} open=${!!opened[k]} toggle=${() => setOpened({ ...opened, [k]: !opened[k] })} />`; })}
+          ${list.map((f) => { const k = f.module + '|' + f.name; return html`<${Row} key=${k} f=${f} topLine=${topLine} showWait=${showWait} open=${!!opened[k]} toggle=${() => setOpened({ ...opened, [k]: !opened[k] })} />`; })}
         </tbody>
-      </table>
-      ${list.length === 0 && html`<div class="empty"><b>該当する関数がありません</b>絞り込みを変えてください。</div>`}
+      </table>`}
+      ${tab === 'functions' && list.length === 0 && html`<div class="empty"><b>該当する関数がありません</b>絞り込みを変えてください。</div>`}
     </main>`;
 }
 

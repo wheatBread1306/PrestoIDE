@@ -51,7 +51,11 @@ TEST_CASE("同梱プラグイン vtune の定義") {
 TEST_CASE("解析の表") {
     CHECK_FALSE(vtune::findAnalysis("hotspots")->elevate);
     CHECK_FALSE(vtune::findAnalysis("threading")->elevate);
-    CHECK(vtune::findAnalysis("memory-consumption") == nullptr);  // Windows のネイティブでは使えない解析
+    for (const char* id : {"memory-consumption", "io", "system-overview", "graphics-rendering", "gpu-offload", "npu"})
+        CHECK_MESSAGE(vtune::findAnalysis(id) == nullptr, id);  // Linux 専用か、VTune が廃止した解析
+    for (const char* id : {"performance-snapshot", "xpu-offload", "gpu-hotspots"}) CHECK_FALSE(vtune::findAnalysis(id)->elevate);
+    for (const char* id : {"uarch-exploration", "memory-access", "hpc-performance", "anomaly-detection", "tsx-exploration", "tsx-hotspots", "sgx-hotspots"})
+        CHECK_MESSAGE(vtune::findAnalysis(id)->elevate, id);
     CHECK(vtune::findAnalysis("uarch-exploration")->elevate);
     CHECK(vtune::findAnalysis("nothing") == nullptr);
 }
@@ -124,9 +128,63 @@ TEST_CASE("昇格して動かす呼び出しが受け付けるパス") {
     CHECK_FALSE(vtune::isVtuneExe(L"vtune.exe"));  // 相対パスは受けない
 }
 
-TEST_CASE("行の色を出せる解析") {
-    CHECK(vtune::findAnalysis("hotspots")->heat);
-    for (const char* id : {"threading", "uarch-exploration", "memory-access"}) CHECK_FALSE(vtune::findAnalysis(id)->heat);
+TEST_CASE("結果のフォルダーから解析の名前") {
+    CHECK(vtune::analysisLabelOfResult(L"hotspots-20261220-021624") == "Hotspots");
+    CHECK(vtune::analysisLabelOfResult(L"uarch-exploration-20261220-021624") == "Microarchitecture Exploration");
+    CHECK(vtune::analysisLabelOfResult(L"tsx-hotspots-1") == "TSX Hotspots");
+    CHECK(vtune::analysisLabelOfResult(L"hotspots").empty());
+    CHECK(vtune::analysisLabelOfResult(L"r000hs").empty());
+}
+
+TEST_CASE("概要の CSV") {
+    const std::wstring csv =
+        L"Hierarchy Level\tMetric Name\tMetric Value\n"
+        L"0\tElapsed Time\t0.539249\n"
+        L"1\tTotal Thread Count\t5\n"
+        L"0\tCollection and Platform Info\t\n"
+        L"1\tOperating System\tMicrosoft Windows 11\n"
+        L"x\tnot a row\t1\n"
+        L"1\tCPU\t\t\n"
+        L"2\tName\tRaptorlake-P\tfast\n"
+        L"\n"
+        L"1\tCannot perform\t \tYou can only run Hotspots\n";
+    const auto rows = vtune::parseSummaryCsv(csv);
+    REQUIRE(rows.size() == 7);
+    CHECK(rows[0].level == 0);
+    CHECK(rows[0].cells == std::vector<std::wstring>{L"Elapsed Time", L"0.539249"});
+    CHECK(rows[2].cells == std::vector<std::wstring>{L"Collection and Platform Info"});  // 後ろの空は取る
+    CHECK(rows[4].cells == std::vector<std::wstring>{L"CPU"});
+    CHECK(rows[5].level == 2);
+    CHECK(rows[5].cells.size() == 3);
+    CHECK(rows[6].cells.size() == 3);  // 値が空白でも、説明は残る
+    CHECK(vtune::parseSummaryCsv(L"").empty());
+    CHECK(vtune::parseSummaryCsv(csv, 2).size() == 2);  // 行数の上限
+    CHECK(vtune::summaryArgs(L"C:\\r\\hs", L"C:\\r\\hs.summary.csv") ==
+          L"-report summary -result-dir \"C:\\r\\hs\" -format csv -report-output \"C:\\r\\hs.summary.csv\"");
+}
+
+TEST_CASE("Threading の待ち時間") {
+    const std::wstring csv =
+        L"Function\tSource File Path\tSource File\tSource Line\tCPU Time\tWait Time\tModule\n"
+        L"work\tC:\\p\\w.cpp\tw.cpp\t7\t1.5\t\tw.exe\n"
+        L"Thrd_join\tC:\\crt\\c.cpp\tc.cpp\t55\t\t0.5\tw.exe\n"
+        L"idle\t\t\t\t\t0\tw.exe\n";
+    const auto rows = vtune::parseHotspotsCsv(csv);
+    REQUIRE(rows.size() == 2);  // CPU 時間も待ち時間もない行は飛ばす
+    CHECK(rows[0].seconds == doctest::Approx(1.5));
+    CHECK(rows[0].wait == 0.0);
+    CHECK(rows[1].seconds == 0.0);
+    CHECK(rows[1].wait == doctest::Approx(0.5));
+    const auto fns = vtune::buildFunctions(rows, L"C:\\p");
+    REQUIRE(fns.size() == 2);
+    CHECK(fns[0].name == L"work");  // CPU 時間の長い順。待ち時間だけの関数はその後ろ
+    CHECK(fns[1].name == L"Thrd_join");
+    CHECK(fns[1].wait == doctest::Approx(0.5));
+    CHECK(fns[1].fraction == 0.0);
+    // 待ち時間だけの結果でも、関数の一覧は作れる
+    const auto waitOnly = vtune::buildFunctions({rows[1]}, L"");
+    CHECK(waitOnly.size() == 1);
+    CHECK(vtune::parseHotspotsCsv(L"Function\tSource File Path\tSource Line\tModule\n").empty());  // 時間の列がなければ空
 }
 
 TEST_CASE("レポートの引数") {

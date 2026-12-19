@@ -40,12 +40,12 @@ struct Finished {
     std::string label;
     DWORD exitCode = 0;
     fs::path logPath;  // 昇格して動かしたときの VTune の出力。失敗の理由を取り出す
-    bool heat = false;  // 終わったら行の色も出す
 };
 
 struct HeatResult {  // 行の色を作る仕事の結果 (別スレッドから UI スレッドへ渡す)
     std::vector<vtune::FileHeat> files;    // エディタの行の色
-    std::vector<vtune::HotFunction> functions;  // 結果画面に出すもの
+    std::vector<vtune::HotFunction> functions;  // 結果画面に出すもの (取れない解析では空)
+    std::vector<vtune::SummaryRow> summary;     // 概要 (どの解析でも取れる)
     std::wstring root;
     double total = 0.0;                    // 計測全体の CPU 時間
     vtune::TimeSplit split;                // その内訳
@@ -325,9 +325,9 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
     app.running = true;
     app.plugin.notify(std::string(a.label) + " の計測を始めます: " + target->name, "info");
     // 終わるまで待つのは別スレッド。終わったら UI スレッドへ知らせる
-    std::thread([hwnd = app.hwnd, h = l.process, dir, label = std::string(a.label), logPath, heat = a.heat] {
+    std::thread([hwnd = app.hwnd, h = l.process, dir, label = std::string(a.label), logPath] {
         WaitForSingleObject(h, INFINITE);
-        auto* done = new Finished{dir, label, 1, logPath, heat};
+        auto* done = new Finished{dir, label, 1, logPath};
         GetExitCodeProcess(h, &done->exitCode);
         CloseHandle(h);
         if (!PostMessageW(hwnd, kMsgDone, 0, reinterpret_cast<LPARAM>(done))) delete done;
@@ -383,21 +383,25 @@ void startHeat(App& app, const fs::path& resultDir) {
     }
     const std::wstring vtuneExe = (bin / L"vtune.exe").wstring();
     const std::wstring csv = resultDir.wstring() + L".heat.csv", logFile = resultDir.wstring() + L".heat.log";
+    const std::wstring summaryCsv = resultDir.wstring() + L".summary.csv";
     const std::wstring root = env(L"PRESTOIDE_PROJECT_ROOT");
-    if (vtune::unsafeForCmd(vtuneExe) || vtune::unsafeForCmd(csv) || vtune::unsafeForCmd(resultDir.wstring())) {
+    if (vtune::unsafeForCmd(vtuneExe) || vtune::unsafeForCmd(csv) || vtune::unsafeForCmd(summaryCsv) || vtune::unsafeForCmd(resultDir.wstring())) {
         heatFailed(app, "パスに \" または % が含まれます");
         return;
     }
     app.heatBusy = true;
-    std::thread([hwnd = app.hwnd, vtuneExe, resultDir, csv, logFile, root] {
+    std::thread([hwnd = app.hwnd, vtuneExe, resultDir, csv, summaryCsv, logFile, root] {
         auto* result = new HeatResult;
         std::error_code ec;
         fs::remove(csv, ec);
-        const DWORD code = runHidden(vtune::quoted(vtuneExe) + L" " + vtune::reportArgs(resultDir.wstring(), csv), resultDir.parent_path().wstring(), logFile);
-        if (code != 0 || !pathExists(csv)) {
-            const std::string why = vtune::failureReason(readFile(logFile));
-            result->error = (why.empty() ? std::string("vtune -report が失敗しました") : why) + " (終了コード " + std::to_string(code) + ")";
-        } else {
+        fs::remove(summaryCsv, ec);
+        const std::wstring workDir = resultDir.parent_path().wstring();
+        // 概要はどの解析でも取れる。関数の表 (hotspots のレポート) は、取れない解析もある (その解析では出さない)
+        const DWORD summaryCode = runHidden(vtune::quoted(vtuneExe) + L" " + vtune::summaryArgs(resultDir.wstring(), summaryCsv), workDir, logFile);
+        const std::string summaryLog = readFile(logFile);
+        if (summaryCode == 0 && pathExists(summaryCsv)) result->summary = vtune::parseSummaryCsv(toWideAuto(readFile(summaryCsv)));
+        const DWORD code = runHidden(vtune::quoted(vtuneExe) + L" " + vtune::reportArgs(resultDir.wstring(), csv), workDir, logFile);
+        if (code == 0 && pathExists(csv)) {
             const auto rows = vtune::parseHotspotsCsv(toWideAuto(readFile(csv)));
             result->files = vtune::buildHeat(rows, root);
             result->functions = vtune::buildFunctions(rows, root);
@@ -405,6 +409,10 @@ void startHeat(App& app, const fs::path& resultDir) {
             result->split = vtune::splitSeconds(rows, root);
             result->root = root;
             fillSourceText(result->functions);
+        }
+        if (result->summary.empty() && result->functions.empty()) {
+            const std::string why = vtune::failureReason(summaryCode != 0 ? summaryLog : readFile(logFile));
+            result->error = (why.empty() ? std::string("vtune -report が失敗しました") : why) + " (終了コード " + std::to_string(summaryCode) + ")";
         }
         if (!PostMessageW(hwnd, kMsgHeat, 0, reinterpret_cast<LPARAM>(result))) delete result;
     }).detach();
@@ -443,15 +451,24 @@ std::wstring pageDataJson(const App& app, const HeatResult& r) {
                            .set("name", toUtf8(f.name))
                            .set("module", toUtf8(f.module))
                            .set("seconds", f.seconds)
+                           .set("wait", f.wait)
                            .set("fraction", f.fraction)
                            .set("inProject", f.inProject)
                            .set("rows", std::move(rows)));
     }
+    presto::Json summary = presto::Json::makeArray();
+    for (const auto& s : r.summary) {
+        presto::Json cells = presto::Json::makeArray();
+        for (const auto& c : s.cells) cells.push(toUtf8(c));
+        summary.push(presto::Json::makeObject().set("level", s.level).set("cells", std::move(cells)));
+    }
+    const std::string analysis = vtune::analysisLabelOfResult(app.lastResult.filename().wstring());
     const std::wstring program = app.lastResult.parent_path().filename().wstring();
     return toWide(presto::dumpJson(presto::Json::makeObject()
                                        .set("type", "result")
                                        .set("title", toUtf8(program.empty() ? app.lastResult.filename().wstring() : program))
-                                       .set("analysis", "Hotspots")
+                                       .set("analysis", analysis.empty() ? std::string("VTune") : analysis)
+                                       .set("summary", std::move(summary))
                                        .set("total", r.total)
                                        .set("project", r.split.project)
                                        .set("outside", r.split.outside)
@@ -601,13 +618,13 @@ void onHeat(App& app, const HeatResult& r) {
         heatFailed(app, r.error);
         return;
     }
-    if (r.functions.empty()) {
-        heatFailed(app, "計測の結果に CPU 時間がありません (計測が短すぎるかもしれません)");
-        return;
-    }
     app.lastHeat = r.files;
     applyColors(app, !r.files.empty());
     showResult(app, r);
+    if (r.functions.empty()) {
+        app.plugin.notify("結果を、タブ「VTune: 結果」に出しました", "info");
+        return;
+    }
     const auto& top = r.functions.front();
     app.plugin.notify(toUtf8(top.name) + (top.module.empty() ? "" : " (" + toUtf8(top.module) + ")") + " が全体の " + percentText(top.fraction) +
                           " を使っています。" + std::to_string(r.functions.size()) + " 個の関数を、タブ「VTune: 結果」に出しました",
@@ -628,13 +645,9 @@ void onFinished(App& app, const Finished& f) {
         return;
     }
     saveLast(f.resultDir);
-    if (f.heat) {  // 自前の結果画面を出す (VTune の画面は勝手には開かない)
-        app.plugin.notify(f.label + " の計測が終わりました。結果画面を作っています", "info");
-        startHeat(app, f.resultDir);
-        return;
-    }
-    app.plugin.notify(f.label + " の計測が終わりました。VTune で結果を開きます", "info");
-    openInGui(app, f.resultDir);
+    // 自前の結果画面を出す (VTune の画面は勝手には開かない)
+    app.plugin.notify(f.label + " の計測が終わりました。結果画面を作っています", "info");
+    startHeat(app, f.resultDir);
 }
 
 void onCommand(App& app, const std::string& id) {
@@ -646,7 +659,7 @@ void onCommand(App& app, const std::string& id) {
     if (id == "heat-last") {
         const fs::path last = loadLast();
         if (last.empty()) {
-            app.plugin.notify("色にできる結果がまだありません", "warning");
+            app.plugin.notify("表示できる結果がまだありません", "warning");
             return;
         }
         startHeat(app, last);

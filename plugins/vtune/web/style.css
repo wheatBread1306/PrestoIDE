@@ -126,6 +126,28 @@ tr.ln td.where { color: var(--muted); }
 .empty { max-width: 46ch; padding: 40px 24px; color: var(--muted); }
 .empty b { display: block; margin-bottom: 4px; color: var(--text); font-weight: 600; }
 
+/* ---- タブ ---- */
+.tabs { display: flex; gap: 2px; margin-top: 10px; }
+.tab { height: 28px; padding: 0 12px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); }
+.tab:hover { color: var(--text); }
+.tab[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* ---- 概要 (VTune の summary の木) ---- */
+.summary { padding: 6px 20px 24px; max-width: 980px; }
+.sec { margin-top: 14px; }
+.sec > summary { list-style: none; cursor: pointer; }
+.sec > summary::-webkit-details-marker { display: none; }
+.sec > summary .sname::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 10px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); vertical-align: 1px; }
+.sec[open] > summary .sname::before { transform: rotate(45deg); }
+.srow { display: grid; grid-template-columns: minmax(150px, 280px) minmax(0, max-content) minmax(0, 1fr); gap: 0 18px; align-items: baseline; padding: 4px 0 4px calc(var(--depth, 0) * 18px); border-bottom: 1px solid var(--line-soft); }
+.srow > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow.lv0 { padding: 7px 0 5px; border-bottom: 1px solid var(--line); font-weight: 650; font-size: 14px; }
+.srow .sname { color: var(--text); }
+.srow.lv0 .sname { color: var(--text); }
+.srow .sval { font-weight: 600; }
+.srow .snote { color: var(--muted); }
+.srow.lv0 .sval { font-weight: 650; }
+
 /* ---- 狭いタブ ---- */
 @media (max-width: 720px) { .col-where { display: none; } }
 @media (max-width: 520px) {
@@ -133,6 +155,9 @@ tr.ln td.where { color: var(--muted); }
   .tools input[type=search] { width: 100%; }
   col.col-module { width: 84px !important; }
   col.col-seconds { width: 74px !important; }
+  col.col-wait { width: 74px !important; }
+  .srow { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); }
+  .srow .snote { display: none; }
   col.col-fraction { width: 62px !important; }
   td, thead th { padding-left: 6px; padding-right: 6px; }
 }
