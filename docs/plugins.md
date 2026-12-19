@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), and DSP Scope (measures audio processing code). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -188,6 +188,25 @@ Located in `plugins/csharp/`, with the `name` `csharp`. It lets you write, build
 You need the .NET SDK. `bin/csharp-launch.exe` finds `dotnet.exe` (on `PATH`, in `DOTNET_ROOT`, or in `%ProgramFiles%\dotnet`) and says so when it cannot. It also sets the console code page to UTF-8, so program output with Japanese text is not garbled in the debug output.
 
 The language server and the debugger are `csharp-ls` and `netcoredbg`, both MIT-licensed.
+
+### VTune
+
+Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program you build with Intel VTune Profiler (C and C++) and opens the result in the VTune GUI. PrestoIDE does not include VTune: install Intel VTune Profiler (oneAPI) yourself.
+
+Run one of these from **≡ → Plugins**:
+
+- **VTune: Hotspots** and **VTune: Threading** run as you.
+- **VTune: Memory Consumption**, **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only `vtune.exe` is started with those rights. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled.
+- **VTune: Open Last Result** opens the newest result again.
+
+What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.
+
+Where things are:
+
+- VTune: found from `VTUNE_PROFILER_DIR` (set by `setvars.bat`), `ONEAPI_ROOT`, the default oneAPI folders under `Program Files`, then `PATH`.
+- Results: `%LOCALAPPDATA%\wheatBread1306\PrestoIDE\vtune\<program name>\<analysis>-<date and time>`. They are kept outside your project.
+
+One run at a time. A path that contains `"` or `%` cannot be profiled.
 
 ### DSP Scope
 

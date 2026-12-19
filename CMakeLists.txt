@@ -103,6 +103,9 @@ foreach(src ${TEST_SRC})
   if(t STREQUAL "ui_widgets_test")  # 描画の時間を測るので、ほかと並べて動かさない
     set_tests_properties(${t} PROPERTIES RUN_SERIAL TRUE)
   endif()
+  if(t STREQUAL "vtune_plugin_test")
+    target_include_directories(${t} PRIVATE sdk plugins/vtune)
+  endif()
   if(t STREQUAL "ui_diff_view_test")
     target_link_libraries(${t} PRIVATE scintilla lexilla)
   endif()
@@ -206,6 +209,13 @@ target_compile_options(csharp_launch PRIVATE /utf-8 /W4 /WX /permissive-)
 add_executable(csharp_targets plugins/csharp/targets.cpp)
 set_target_properties(csharp_targets PROPERTIES OUTPUT_NAME "csharp-targets")
 target_compile_options(csharp_targets PRIVATE /utf-8 /W4 /WX /permissive-)
+
+# vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
+add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
+set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")
+target_include_directories(presto_vtune PRIVATE sdk plugins/vtune)
+target_compile_options(presto_vtune PRIVATE /utf-8 /W4 /WX /permissive-)
+target_link_libraries(presto_vtune PRIVATE user32 shell32)
 
 # ターミナル部品だけを手で触るためのウィンドウ
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/manual/terminal_window.cpp)
