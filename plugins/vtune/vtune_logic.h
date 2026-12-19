@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "presto_plugin.h"
 
@@ -92,5 +94,68 @@ inline std::wstring cmdParameters(const Analysis& a, const CollectPaths& p) {
     return L"/d /s /c \"" + quoted(p.vtuneExe) + L" " + collectArgs(a, p) +
            L" || (echo. & echo VTune failed. Press any key to close. & pause >nul & exit /b 1)\"";
 }
+
+// ---- 失敗の理由 ----
+
+// VTune の出力 (ログ) から、利用者に見せる失敗の理由を取り出す。"Error" を含む行を最大 3 行、なければ最後の空でない行。
+// 通知は UTF-8 の JSON で送るので、ASCII 以外と制御文字は ? や空白に置き換える
+inline std::string failureReason(const std::string& log) {
+    std::vector<std::string> lines, errors;
+    std::string cur;
+    for (size_t i = 0; i <= log.size(); ++i) {
+        const char c = i < log.size() ? log[i] : '\n';
+        if (c == '\n' || c == '\r') {
+            if (!cur.empty()) lines.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(static_cast<unsigned char>(c) >= 0x80 ? '?' : (static_cast<unsigned char>(c) < 0x20 && c != '\t' ? ' ' : c));
+        }
+    }
+    for (auto& l : lines) {
+        const size_t a = l.find_first_not_of(" \t"), b = l.find_last_not_of(" \t");
+        l = a == std::string::npos ? std::string() : l.substr(a, b - a + 1);
+    }
+    std::erase_if(lines, [](const std::string& l) { return l.empty(); });
+    for (const auto& l : lines) {
+        std::string lower = l;
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower.find("error") == std::string::npos) continue;
+        constexpr std::string_view kPrefix = "vtune: Error:";
+        if (l.starts_with(kPrefix)) {
+            const size_t k = l.find_first_not_of(' ', kPrefix.size());
+            errors.push_back(k == std::string::npos ? l : l.substr(k));
+        } else {
+            errors.push_back(l);
+        }
+        if (errors.size() == 3) break;
+    }
+    if (errors.empty() && !lines.empty()) errors.push_back(lines.back());
+    std::string out;
+    for (const auto& e : errors) out += (out.empty() ? "" : " / ") + e;
+    if (out.size() > 300) out.resize(300);
+    return out;
+}
+
+// ---- 昇格して動かす呼び出し (presto-vtune.exe --elevated-run) ----
+// 昇格するのは、UAC の確認を受けた 1 回の vtune.exe の実行だけ。任意の命令を昇格実行する入口にならないように、
+// 受け付けるのは「vtune.exe」と、表にある解析と、ログと結果の置き場所の形をしたパスだけにする
+
+inline constexpr std::wstring_view kHelperSwitch = L"--elevated-run";
+
+inline std::wstring lowered(std::wstring s) {
+    std::ranges::transform(s, s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+    return s;
+}
+
+// パスの中に wheatBread1306 / PrestoIDE / vtune が続けて現れるか (結果とログの置き場所の形)
+inline bool looksLikeResultsPath(const std::filesystem::path& p) {
+    std::vector<std::wstring> parts;
+    for (const auto& c : p.lexically_normal()) parts.push_back(lowered(c.wstring()));
+    for (size_t i = 0; i + 2 < parts.size(); ++i)
+        if (parts[i] == L"wheatbread1306" && parts[i + 1] == L"prestoide" && parts[i + 2] == L"vtune") return true;
+    return false;
+}
+
+inline bool isVtuneExe(const std::filesystem::path& p) { return p.is_absolute() && lowered(p.filename().wstring()) == L"vtune.exe"; }
 
 }  // namespace vtune
