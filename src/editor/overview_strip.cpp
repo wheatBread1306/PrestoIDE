@@ -46,6 +46,12 @@ void OverviewStrip::setOccurrences(std::vector<int> lines) {
     invalidate();
 }
 
+void OverviewStrip::setBackgrounds(std::vector<LineTint> list) {
+    if (std::ranges::equal(backgrounds_, list, [](const LineTint& a, const LineTint& b) { return a.line == b.line && a.color == b.color; })) return;
+    backgrounds_ = std::move(list);
+    invalidate();
+}
+
 void OverviewStrip::clear() {
     totalLines_ = 1;
     firstLine_ = 0;
@@ -54,6 +60,7 @@ void OverviewStrip::clear() {
     errors_.clear();
     warnings_.clear();
     occurrences_.clear();
+    backgrounds_.clear();
     hovered_ = false;
     dragging_ = false;
     invalidate();
@@ -102,7 +109,10 @@ void OverviewStrip::paint(ui::Canvas& c) {
         c.fill({1.0f, thumb->top, std::max(area.w - 1.0f, 0.0f), thumb->height}, color);
     }
 
-    // 優先度: エラー > 警告 > Git > 一致 (下から順に描き、つまみの上に重ねる)
+    // 優先度: エラー > 警告 > Git > 一致 > 行の背景 (下から順に描き、つまみの上に重ねる)
+    // 0. 行の背景色 (プラグインなどが付けたもの。帯の幅いっぱいに、その色で)
+    for (const auto& b : backgrounds_) c.fill({1.0f, lineY(b.line, area.h), std::max(area.w - 1.0f, 0.0f), std::max(lineH, 2.0f)}, b.color);
+
     // 1. 同じ文字列の一致 (帯の中央寄りに薄く)
     const float occX = 2.0f, occW = std::max(area.w - 4.0f, 2.0f);
     for (const int line : occurrences_) {
@@ -215,6 +225,7 @@ json::Value OverviewStrip::testState() const {
     r.set("added", added).set("modified", modified).set("deleted", deleted);
     r.set("errors", static_cast<int>(errors_.size())).set("warnings", static_cast<int>(warnings_.size()));
     r.set("occurrences", static_cast<int>(occurrences_.size()));
+    r.set("backgrounds", static_cast<int>(backgrounds_.size()));
     return r;
 }
 

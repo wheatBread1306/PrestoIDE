@@ -21,6 +21,7 @@
 #include "app/build_service.h"
 #include "app/features.h"
 #include "app/new_project.h"
+#include "app/plugin_decorations.h"
 #include "app/plugin_manifest.h"
 #include "app/plugin_service.h"
 #include "app/plugin_tab.h"
@@ -500,6 +501,10 @@ public:
                     rt->server->notifyAll("presto/buildFinished", json::Value::makeObject().set("ok", r.ok));
                 }
             }
+        });
+
+        shell_.editor().opened.connect([this](editor::Document* d) {
+            if (d) applyDecorations(d->path());
         });
 
         shell_.addTestState("plugin", [this] { return testState(); });
@@ -999,6 +1004,7 @@ private:
         if (it == runtimes_.end() || !it->second || it->second->generation != gen) return;
         PluginRuntime& rt = *it->second;
         rt.running = false;
+        dropDecorations(pluginName, true);
         if (rt.server) {
             rt.server->detach(rt.connId);
             rt.server.reset();
@@ -1025,6 +1031,7 @@ private:
         ++rt.generation;
         rt.running = false;
         rt.pid = 0;
+        dropDecorations(pluginName, !immediate);
 
         std::shared_ptr<mcp::Server> server = std::move(rt.server);
         const mcp::ConnectionId connId = std::exchange(rt.connId, 0);
@@ -1116,6 +1123,112 @@ private:
             .inputSchema = emptyObjectSchema(),
             .call = [this](const json::Value&, mcp::Respond respond) { handleBuildTargets(std::move(respond)); },
         });
+
+        // 5. presto_setDecorations
+        server.registerTool({
+            .name = "presto_setDecorations",
+            .description =
+                "Color the background of lines in a file (for example a profiler's hot lines). Replaces what this plugin set "
+                "on that file before; an empty lines array removes it. At most 10 distinct colors show at once per file "
+                "(close colors are merged). Lines follow the text when the user edits.",
+            .inputSchema = json::Value::makeObject()
+                               .set("type", "object")
+                               .set("properties",
+                                    json::Value::makeObject()
+                                        .set("file", propString("Absolute or workspace-relative path"))
+                                        .set("lines", json::Value::makeObject()
+                                                          .set("type", "array")
+                                                          .set("description", "[{ \"line\": 1-based line number, \"color\": \"#RRGGBB\" }, ...]")))
+                               .set("required", makeArray({"file", "lines"})),
+            .call = [this, pluginName, gen](const json::Value& args, mcp::Respond respond) {
+                handleSetDecorations(pluginName, gen, args, std::move(respond));
+            },
+        });
+
+        // 6. presto_clearDecorations
+        server.registerTool({
+            .name = "presto_clearDecorations",
+            .description = "Remove the line colors this plugin set: on one file, or on all files when file is omitted.",
+            .inputSchema = json::Value::makeObject()
+                               .set("type", "object")
+                               .set("properties", json::Value::makeObject().set("file", propString("Optional path; omit to clear everything")))
+                               .set("required", json::Value::makeArray()),
+            .call = [this, pluginName, gen](const json::Value& args, mcp::Respond respond) {
+                handleClearDecorations(pluginName, gen, args, std::move(respond));
+            },
+        });
+    }
+
+    // ---- 行の背景色 (presto_setDecorations) ----
+
+    fs::path resolveDecorationFile(const std::string& raw) const {
+        if (raw.empty()) return {};
+        fs::path p = core::pathFromUtf8(raw);
+        if (p.is_relative() && !shell_.root().empty()) p = shell_.root() / p;
+        return p.lexically_normal();
+    }
+
+    bool decorationCallerAlive(const std::string& pluginName, uint64_t gen) const {
+        const auto it = runtimes_.find(pluginName);
+        return it != runtimes_.end() && it->second && it->second->generation == gen && it->second->running;
+    }
+
+    // 開いている文書に、いま付いている装飾を反映する
+    void applyDecorations(const fs::path& file) {
+        editor::Document* d = shell_.editor().find(file);
+        if (!d) return;
+        std::vector<editor::LineTint> tints;
+        for (const auto& l : decorations_.merged(file)) tints.push_back({l.line, ui::Color{l.rgb}});
+        d->setBackgrounds(std::move(tints));
+    }
+
+    void dropDecorations(const std::string& pluginName, bool refresh) {
+        const auto files = decorations_.clearOwner(pluginName);
+        if (!refresh) return;
+        for (const auto& f : files) applyDecorations(f);
+    }
+
+    void handleSetDecorations(const std::string& pluginName, uint64_t gen, const json::Value& args, mcp::Respond respond) {
+        if (!decorationCallerAlive(pluginName, gen)) {
+            respond(mcp::ToolResult::errorText("Plugin is not running"));
+            return;
+        }
+        std::string error;
+        int count = 0;
+        if (!setDecorations(pluginName, args["file"].str(), args["lines"], &error, &count)) {
+            respond(mcp::ToolResult::errorText(error));
+            return;
+        }
+        respond(mcp::ToolResult::okText(json::dump(json::Value::makeObject().set("ok", true).set("lines", count))));
+    }
+
+    // presto_setDecorations の本体 (テスト用の操作からも使う)。失敗は理由を error に入れて false
+    bool setDecorations(const std::string& owner, const std::string& rawFile, const json::Value& linesJson, std::string* error, int* count) {
+        const fs::path file = resolveDecorationFile(rawFile);
+        if (file.empty()) {
+            *error = "file is required";
+            return false;
+        }
+        auto lines = parseDecorationLines(linesJson, error);
+        if (!lines) return false;
+        *count = static_cast<int>(lines->size());
+        decorations_.set(owner, file, std::move(*lines));
+        applyDecorations(file);
+        return true;
+    }
+
+    void handleClearDecorations(const std::string& pluginName, uint64_t gen, const json::Value& args, mcp::Respond respond) {
+        if (!decorationCallerAlive(pluginName, gen)) {
+            respond(mcp::ToolResult::errorText("Plugin is not running"));
+            return;
+        }
+        if (const fs::path file = resolveDecorationFile(args["file"].str()); !file.empty()) {
+            decorations_.set(pluginName, file, {});
+            applyDecorations(file);
+        } else {
+            dropDecorations(pluginName, true);
+        }
+        respond(mcp::ToolResult::okText(json::dump(json::Value::makeObject().set("ok", true))));
     }
 
     void handleAttachWindow(const std::string& pluginName, uint64_t gen, const json::Value& args, mcp::Respond respond) {
@@ -1397,6 +1510,17 @@ private:
             const bool pressed = panel_.pressButton(id);
             return json::Value::makeObject().set("ok", pressed);
         }
+        if (action == "decorate") {  // presto_setDecorations と同じ道を通す。プラグインの代わりに所有者を名乗る
+            std::string error;
+            int count = 0;
+            if (!setDecorations(v["owner"].str("test"), v["file"].str(), v["lines"], &error, &count))
+                return json::Value::makeObject().set("error", error);
+            return json::Value::makeObject().set("ok", true).set("lines", count);
+        }
+        if (action == "undecorate") {
+            dropDecorations(v["owner"].str("test"), true);
+            return json::Value::makeObject().set("ok", true);
+        }
         return json::Value::makeObject().set("error", "unknown action: " + action);
     }
 
@@ -1415,6 +1539,7 @@ private:
     PluginsPanel panel_;
     std::shared_ptr<bool> alive_;
     std::map<std::string, PluginManifest> manifests_;
+    PluginDecorations decorations_;  // プラグインがつけた行の背景色
     std::set<std::string> registeredDynamicIds_;
     std::map<std::string, std::unique_ptr<PluginRuntime>> runtimes_;
     std::vector<PluginTarget> targets_;

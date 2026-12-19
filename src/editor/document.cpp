@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 
+#include "editor/color_quantize.h"
 #include "editor/sci_impl.h"
 
 namespace editor {
@@ -284,6 +285,38 @@ void DocumentImpl::setTints(std::vector<LineTint> list) {
     host_.decorated(this);
 }
 
+void DocumentImpl::setBackgrounds(std::vector<LineTint> list) {
+    const HWND v = view();
+    for (int i = 0; i < ids::backgroundCount; ++i) sci(v, SCI_MARKERDELETEALL, static_cast<WPARAM>(ids::background + i));
+    const LRESULT lines = sci(v, SCI_GETLINECOUNT);
+    std::erase_if(list, [lines](const LineTint& t) { return t.line < 0 || t.line >= lines; });
+    std::vector<uint32_t> rgbs;
+    rgbs.reserve(list.size());
+    for (const auto& t : list) rgbs.push_back(t.color.rgb);
+    const Quantized q = quantizeColors(rgbs, ids::backgroundCount);
+    backgroundPalette_ = q.palette;
+    defineBackgroundMarkers(v);
+    for (size_t i = 0; i < list.size(); ++i)
+        sci(v, SCI_MARKERADD, static_cast<WPARAM>(list[i].line), static_cast<LPARAM>(ids::background + q.index[i]));
+    host_.decorated(this);
+}
+
+void DocumentImpl::defineBackgroundMarkers(HWND v) const {
+    for (size_t i = 0; i < backgroundPalette_.size(); ++i) {
+        const WPARAM n = static_cast<WPARAM>(ids::background) + i;
+        sci(v, SCI_MARKERDEFINE, n, SC_MARK_BACKGROUND);
+        sci(v, SCI_MARKERSETBACK, n, static_cast<LPARAM>(ui::Color{backgroundPalette_[i]}.ref()));
+    }
+}
+
+std::vector<LineTint> DocumentImpl::backgrounds() const {
+    std::vector<LineTint> out;
+    for (size_t i = 0; i < backgroundPalette_.size(); ++i)
+        for (const int line : markerLines(1u << (ids::background + static_cast<int>(i)))) out.push_back({line, ui::Color{backgroundPalette_[i]}});
+    std::ranges::sort(out, {}, &LineTint::line);
+    return out;
+}
+
 void DocumentImpl::setHints(std::vector<InlayHint> list) {
     const bool same = hints_.size() == list.size() &&
                       std::equal(hints_.begin(), hints_.end(), list.begin(), [](const InlayHint& a, const InlayHint& b) {
@@ -360,7 +393,9 @@ json::Value DocumentImpl::decorations() const {
         for (const int l : marks(kind)) lines.push(l);
         marksObject.set(name, std::move(lines));
     }
-    r.set("squiggles", std::move(squiggles)).set("marks", std::move(marksObject));
+    auto backgroundList = json::Value::makeArray();
+    for (const auto& b : backgrounds()) backgroundList.push(json::Value::makeObject().set("line", b.line).set("rgb", b.color.rgb));
+    r.set("squiggles", std::move(squiggles)).set("marks", std::move(marksObject)).set("backgrounds", std::move(backgroundList));
     return r;
 }
 

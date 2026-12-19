@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/json.h"
+#include "editor/editor_area.h"
 #include "editor/line_diff.h"
 #include "ui/widget.h"
 
@@ -19,6 +20,7 @@ public:
     void setChanges(std::vector<LineChange> changes);
     void setDiagnostics(std::vector<int> errors, std::vector<int> warnings);
     void setOccurrences(std::vector<int> lines);
+    void setBackgrounds(std::vector<LineTint> list);  // 行の背景色 (プラグインなどが付けたもの)
     void clear();
 
     json::Value testState() const;
@@ -44,6 +46,7 @@ private:
     int totalLines_ = 1, firstLine_ = 0, visibleLines_ = 1;
     std::vector<LineChange> changes_;
     std::vector<int> errors_, warnings_, occurrences_;
+    std::vector<LineTint> backgrounds_;
     bool hovered_ = false;
     bool dragging_ = false;
     float dragOffset_ = 0.0f;
