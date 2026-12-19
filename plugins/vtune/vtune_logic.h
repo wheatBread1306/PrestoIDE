@@ -102,9 +102,10 @@ inline std::wstring cmdParameters(const Analysis& a, const CollectPaths& p) {
 // ---- 行の熱量 (エディタの行の背景) ----
 
 // 結果の行別の CPU 時間を CSV にするコマンドの引数 (vtune.exe の名前の後ろ)。
-// 区切りはタブ。Source File Path はフルパス (Source File は名前だけで、同名のファイルを区別できない)
+// 関数・ファイル・行ごとの CPU 時間。区切りはタブ。Source File Path はフルパス (Source File は名前だけで、同名のファイルを区別できない)。
+// ソースの分からない関数 (pdb のない DLL など) も、関数名 (DLL が公開していれば) とモジュール名つきで出る
 inline std::wstring reportArgs(const std::wstring& resultDir, const std::wstring& csvPath) {
-    return L"-report hotspots -result-dir " + quoted(resultDir) + L" -group-by source-file-path,source-line -format csv -report-output " +
+    return L"-report hotspots -result-dir " + quoted(resultDir) + L" -group-by function,source-file-path,source-line -format csv -report-output " +
            quoted(csvPath);
 }
 
@@ -112,6 +113,8 @@ struct HotLine {
     std::wstring file;
     int line = 0;  // 1 始まり。0 は、ソースの行が分からない (デバッグ情報のない DLL や OS の中など。VTune は [Unknown] と出す)
     double seconds = 0.0;
+    std::wstring function;  // 関数名。名前が分からなければ func@アドレス (VTune の出力のまま)
+    std::wstring module;    // exe や DLL の名前
 };
 
 // vtune -report のタブ区切りの出力を読む。列は見出しの名前で探す (Source File Path / Source Line / CPU Time)。
@@ -130,7 +133,7 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
         }
         return v;
     };
-    int colFile = -1, colLine = -1, colTime = -1;
+    int colFile = -1, colLine = -1, colTime = -1, colFunc = -1, colModule = -1;
     bool header = true;
     for (size_t pos = 0; pos < text.size();) {
         size_t end = text.find(L'\n', pos);
@@ -146,6 +149,8 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
                 if (c[i] == L"Source File Path") colFile = static_cast<int>(i);
                 else if (c[i] == L"Source Line") colLine = static_cast<int>(i);
                 else if (c[i] == L"CPU Time") colTime = static_cast<int>(i);
+                else if (c[i] == L"Function" && colFunc < 0) colFunc = static_cast<int>(i);
+                else if (c[i] == L"Module" && colModule < 0) colModule = static_cast<int>(i);
             }
             if (colFile < 0 || colLine < 0 || colTime < 0) return {};
             continue;
@@ -164,7 +169,8 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
         const auto secs = number(c[static_cast<size_t>(colTime)]);
         if (!secs || *secs <= 0.0) continue;
         const bool known = line && *line >= 1 && !c[static_cast<size_t>(colFile)].empty();
-        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, *secs});
+        const auto optional = [&](int col) { return col >= 0 && static_cast<size_t>(col) < c.size() ? std::wstring(c[static_cast<size_t>(col)]) : std::wstring(); };
+        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, *secs, optional(colFunc), optional(colModule)});
     }
     return out;
 }
@@ -226,20 +232,23 @@ inline std::vector<FileHeat> buildHeat(const std::vector<HotLine>& lines, const 
     return out;
 }
 
-// ---- 一覧 (ファイルごと、CPU 時間の長い順) ----
+// ---- 結果画面の一覧 (関数ごと、CPU 時間の長い順) ----
 
 struct HotRow {
+    std::wstring file;
     int line = 0;  // 1 始まり
     double seconds = 0.0;
-    double fraction = 0.0;  // 計測全体 (プロジェクトの外も含む) の CPU 時間に対する割合
+    double fraction = 0.0;  // 計測全体 (プロジェクトの外も、ソースの行が分からない処理も含む) の CPU 時間に対する割合
     std::wstring text;      // その行のソース (呼び出す側が埋める)
 };
 
-struct HotFile {
-    std::wstring file;
-    double seconds = 0.0;   // そのファイルの全部の行の合計
+struct HotFunction {
+    std::wstring name;
+    std::wstring module;
+    double seconds = 0.0;
     double fraction = 0.0;
-    std::vector<HotRow> rows;  // 長い順。行の色が付く行と同じ (buildHeat と同じ条件)
+    bool inProject = false;       // プロジェクトのファイルの行がある
+    std::vector<HotRow> rows;     // その関数の中の、ソースの分かる行。長い順
 };
 
 // 計測全体 (プロジェクトの外も、行が分からない処理も含む) の CPU 時間
@@ -264,36 +273,45 @@ inline TimeSplit splitSeconds(const std::vector<HotLine>& lines, const std::wstr
     return s;
 }
 
-// 色を付けた行を、ファイルごとに、CPU 時間の長いファイル・長い行の順に並べる。
-// 色を見ただけでは「どのファイルのどこか」が分からないので、一覧にして見せるためのもの。
-// 一覧の行の数は 1 ファイルあたり maxRows まで (多すぎると探せない)
-inline std::vector<HotFile> buildSummary(const std::vector<HotLine>& lines, const std::wstring& root, double minFraction = 0.02,
-                                         size_t maxRows = 30) {
-    std::map<std::wstring, std::pair<std::wstring, std::map<int, double>>> byFile;
-    double top = 0.0, all = 0.0;
+// 関数ごとの CPU 時間を、長い順に並べる (プロジェクトの外や、pdb のない DLL の関数も含む)。
+// 同じ名前でもモジュールが違えば別の関数。関数の時間は、その関数の全部の行の合計。
+// maxFunctions 個まで、各関数の行は maxRows 行まで (多すぎると探せない)
+inline std::vector<HotFunction> buildFunctions(const std::vector<HotLine>& lines, const std::wstring& root, size_t maxFunctions = 300,
+                                               size_t maxRows = 30) {
+    const double all = totalSeconds(lines);
+    std::vector<HotFunction> out;
+    if (all <= 0.0) return out;
+    std::map<std::wstring, size_t> index;                              // モジュール|関数 → out の番号
+    std::vector<std::map<std::wstring, HotRow>> perLine;              // out と同じ順。ファイル|行 → 行
     for (const auto& l : lines) {
-        all += l.seconds;
-        if (l.line < 1 || (!root.empty() && !isUnder(l.file, root))) continue;
-        auto& entry = byFile[slashed(l.file)];
-        if (entry.first.empty()) entry.first = l.file;
-        top = std::max(top, entry.second[l.line] += l.seconds);
-    }
-    std::vector<HotFile> out;
-    if (top <= 0.0 || all <= 0.0) return out;
-    for (const auto& [key, entry] : byFile) {
-        HotFile hf;
-        hf.file = entry.first;
-        for (const auto& [line, secs] : entry.second) {
-            hf.seconds += secs;
-            if (secs / top >= minFraction) hf.rows.push_back({line, secs, secs / all, {}});
+        const std::wstring key = slashed(l.module) + L"|" + l.function;
+        auto [it, added] = index.try_emplace(key, out.size());
+        if (added) {
+            out.push_back({l.function.empty() ? L"(名前不明)" : l.function, l.module, 0.0, 0.0, false, {}});
+            perLine.emplace_back();
         }
-        if (hf.rows.empty()) continue;
-        hf.fraction = hf.seconds / all;
-        std::stable_sort(hf.rows.begin(), hf.rows.end(), [](const HotRow& a, const HotRow& b) { return a.seconds > b.seconds; });
-        if (hf.rows.size() > maxRows) hf.rows.resize(maxRows);
-        out.push_back(std::move(hf));
+        HotFunction& f = out[it->second];
+        f.seconds += l.seconds;
+        if (l.line < 1) continue;
+        if (root.empty() || isUnder(l.file, root)) f.inProject = true;
+        HotRow& row = perLine[it->second][slashed(l.file) + L"|" + std::to_wstring(l.line)];
+        if (row.file.empty()) {
+            row.file = l.file;
+            row.line = l.line;
+        }
+        row.seconds += l.seconds;
     }
-    std::stable_sort(out.begin(), out.end(), [](const HotFile& a, const HotFile& b) { return a.seconds > b.seconds; });
+    for (size_t i = 0; i < out.size(); ++i) {
+        out[i].fraction = out[i].seconds / all;
+        for (auto& [k, row] : perLine[i]) {
+            row.fraction = row.seconds / all;
+            out[i].rows.push_back(std::move(row));
+        }
+        std::stable_sort(out[i].rows.begin(), out[i].rows.end(), [](const HotRow& a, const HotRow& b) { return a.seconds > b.seconds; });
+        if (out[i].rows.size() > maxRows) out[i].rows.resize(maxRows);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const HotFunction& a, const HotFunction& b) { return a.seconds > b.seconds; });
+    if (out.size() > maxFunctions) out.resize(maxFunctions);
     return out;
 }
 

@@ -1,6 +1,7 @@
 // VTune プラグイン: ビルドした exe を Intel VTune Profiler で計測し、結果を VTune GUI で開く。
-// Hotspots は、結果を自前の画面 (WebView2。ファイルごと、CPU 時間の長い順) で見せ、行別の CPU 時間をエディタの行の背景色にも出す。
-// 画面の行をクリックするとエディタでその行を開く。VTune の画面は「VTune で開く」から。画面のタブを閉じるとプラグインが止まり、色も消える。
+// Hotspots は、結果を自前の画面 (WebView2。関数ごと、CPU 時間の長い順) で見せ、行別の CPU 時間をエディタの行の背景色にも出す。
+// 画面の行をクリックするとエディタでその行を開く。VTune の画面は、「VTune で開く」を押したときだけ開く (勝手には開かない)。
+// 画面のタブを閉じるとプラグインが止まり、色も消える。
 // ほかの解析は、これまでどおり VTune の画面で開く。PrestoIDE 本体は通常権限のまま動く。
 // 管理者権限が要る解析は、このプラグイン自身を --elevated-run で runas 起動し、昇格した側が vtune.exe を動かす (UAC の確認が出る)。
 // 昇格するのはその実行だけで、PrestoIDE とこのプラグイン本体は通常権限のまま。
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -43,7 +45,7 @@ struct Finished {
 
 struct HeatResult {  // 行の色を作る仕事の結果 (別スレッドから UI スレッドへ渡す)
     std::vector<vtune::FileHeat> files;    // エディタの行の色
-    std::vector<vtune::HotFile> summary;   // 結果画面に出すもの
+    std::vector<vtune::HotFunction> functions;  // 結果画面に出すもの
     std::wstring root;
     double total = 0.0;                    // 計測全体の CPU 時間
     vtune::TimeSplit split;                // その内訳
@@ -65,7 +67,6 @@ struct App {
     presto::Plugin plugin;
     bool running = false;  // 計測中。同時には 1 つだけ
     bool heatBusy = false;  // 行の色を作っている最中
-    bool heatFallback = false;  // 結果画面を作れなかったら VTune の画面で開く (計測の直後だけ)
     bool colorsOn = false;
     fs::path guiExe;
     fs::path lastResult;
@@ -333,20 +334,25 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
     }).detach();
 }
 
-// 結果画面の各行に、その行のソースを入れる (字下げは落とす)
-void fillSourceText(std::vector<vtune::HotFile>& files) {
-    for (auto& f : files) {
-        const std::wstring all = toWideAuto(readFile(f.file));
-        std::vector<std::wstring_view> lines;
-        for (size_t pos = 0; pos <= all.size();) {
-            size_t end = all.find(L'\n', pos);
-            if (end == std::wstring::npos) end = all.size();
-            lines.emplace_back(all.data() + pos, end - pos);
-            pos = end + 1;
-        }
+// 結果画面の各行に、その行のソースを入れる (字下げは落とす)。ファイルは 1 回だけ読む
+void fillSourceText(std::vector<vtune::HotFunction>& functions) {
+    std::map<std::wstring, std::vector<std::wstring>> cache;  // ファイル → 行
+    for (auto& f : functions) {
         for (auto& r : f.rows) {
-            if (r.line < 1 || static_cast<size_t>(r.line) > lines.size()) continue;
-            std::wstring_view t = lines[static_cast<size_t>(r.line) - 1];
+            auto it = cache.find(r.file);
+            if (it == cache.end()) {
+                std::vector<std::wstring> lines;
+                const std::wstring all = toWideAuto(readFile(r.file));
+                for (size_t pos = 0; pos <= all.size();) {
+                    size_t end = all.find(L'\n', pos);
+                    if (end == std::wstring::npos) end = all.size();
+                    lines.emplace_back(all, pos, end - pos);
+                    pos = end + 1;
+                }
+                it = cache.emplace(r.file, std::move(lines)).first;
+            }
+            if (r.line < 1 || static_cast<size_t>(r.line) > it->second.size()) continue;
+            std::wstring_view t = it->second[static_cast<size_t>(r.line) - 1];
             while (!t.empty() && (t.back() == L'\r' || t.back() == L' ' || t.back() == L'\t')) t.remove_suffix(1);
             while (!t.empty() && (t.front() == L' ' || t.front() == L'\t')) t.remove_prefix(1);
             r.text = std::wstring(t.substr(0, 200));
@@ -358,23 +364,18 @@ void ensureGuiExe(App& app) {
     if (const fs::path bin = findVtuneBin(); !bin.empty()) app.guiExe = bin / L"vtune-gui.exe";
 }
 
-// 結果画面を作れなかった。計測の直後なら、代わりに VTune の画面で開く
+// 結果画面を作れなかった。理由を知らせるだけで、VTune の画面は勝手には開かない
 void heatFailed(App& app, const std::string& why) {
-    app.plugin.notify("結果画面を作れませんでした: " + why + (app.heatFallback ? "。VTune の画面で開きます" : ""), "warning");
-    if (app.heatFallback && !app.lastResult.empty()) {
-        ensureGuiExe(app);
-        openInGui(app, app.lastResult);
-    }
+    app.plugin.notify("結果画面を作れませんでした: " + why, "warning");
 }
 
 // 結果から行別の CPU 時間を取り出し (vtune -report)、エディタの行の背景色にする。時間がかかるので別スレッドで動かす
-void startHeat(App& app, const fs::path& resultDir, bool fallbackToGui) {
+void startHeat(App& app, const fs::path& resultDir) {
     if (app.heatBusy) {
         app.plugin.notify("結果画面を作っている最中です", "warning");
         return;
     }
     app.lastResult = resultDir;
-    app.heatFallback = fallbackToGui;
     const fs::path bin = findVtuneBin();
     if (bin.empty()) {
         heatFailed(app, "Intel VTune Profiler が見つかりません");
@@ -399,11 +400,11 @@ void startHeat(App& app, const fs::path& resultDir, bool fallbackToGui) {
         } else {
             const auto rows = vtune::parseHotspotsCsv(toWideAuto(readFile(csv)));
             result->files = vtune::buildHeat(rows, root);
-            result->summary = vtune::buildSummary(rows, root);
+            result->functions = vtune::buildFunctions(rows, root);
             result->total = vtune::totalSeconds(rows);
             result->split = vtune::splitSeconds(rows, root);
             result->root = root;
-            fillSourceText(result->summary);
+            fillSourceText(result->functions);
         }
         if (!PostMessageW(hwnd, kMsgHeat, 0, reinterpret_cast<LPARAM>(result))) delete result;
     }).detach();
@@ -413,14 +414,6 @@ std::string percentText(double fraction) {
     char b[32];
     std::snprintf(b, sizeof(b), "%.1f%%", fraction * 100.0);
     return b;
-}
-
-// プロジェクトの中のファイルは、プロジェクトからの相対の名前にする
-std::wstring shortName(const std::wstring& file, const std::wstring& root) {
-    if (!vtune::isUnder(file, root)) return file;
-    size_t n = root.size();
-    while (n > 0 && (root[n - 1] == L'\\' || root[n - 1] == L'/')) --n;
-    return file.substr(n + 1);
 }
 
 // エディタの行の色を付ける・消す
@@ -436,17 +429,23 @@ void applyColors(App& app, bool on) {
 }
 
 std::wstring pageDataJson(const App& app, const HeatResult& r) {
-    presto::Json files = presto::Json::makeArray();
-    for (const auto& f : r.summary) {
+    presto::Json functions = presto::Json::makeArray();
+    for (const auto& f : r.functions) {
         presto::Json rows = presto::Json::makeArray();
         for (const auto& row : f.rows)
-            rows.push(presto::Json::makeObject().set("line", row.line).set("seconds", row.seconds).set("fraction", row.fraction).set("text", toUtf8(row.text)));
-        files.push(presto::Json::makeObject()
-                       .set("path", toUtf8(f.file))
-                       .set("display", toUtf8(shortName(f.file, r.root)))
-                       .set("seconds", f.seconds)
-                       .set("fraction", f.fraction)
-                       .set("rows", std::move(rows)));
+            rows.push(presto::Json::makeObject()
+                          .set("file", toUtf8(row.file))
+                          .set("line", row.line)
+                          .set("seconds", row.seconds)
+                          .set("fraction", row.fraction)
+                          .set("text", toUtf8(row.text)));
+        functions.push(presto::Json::makeObject()
+                           .set("name", toUtf8(f.name))
+                           .set("module", toUtf8(f.module))
+                           .set("seconds", f.seconds)
+                           .set("fraction", f.fraction)
+                           .set("inProject", f.inProject)
+                           .set("rows", std::move(rows)));
     }
     const std::wstring program = app.lastResult.parent_path().filename().wstring();
     return toWide(presto::dumpJson(presto::Json::makeObject()
@@ -458,7 +457,7 @@ std::wstring pageDataJson(const App& app, const HeatResult& r) {
                                        .set("outside", r.split.outside)
                                        .set("unknown", r.split.unknown)
                                        .set("colors", app.colorsOn)
-                                       .set("files", std::move(files))));
+                                       .set("functions", std::move(functions))));
 }
 
 void postToPage(App& app, const std::wstring& json) {
@@ -592,7 +591,8 @@ void ensureView(App& app) {
 void showResult(App& app, const HeatResult& r) {
     ResultView& v = app.view;
     v.files.clear();
-    for (const auto& f : r.summary) v.files.insert(vtune::slashed(f.file));
+    for (const auto& f : r.functions)
+        for (const auto& row : f.rows) v.files.insert(vtune::slashed(row.file));
     v.pageJson = pageDataJson(app, r);
     ensureView(app);
     postToPage(app, v.pageJson);  // 画面がすでに開いていれば、入れ替える。まだなら ready のあとで送る
@@ -604,24 +604,16 @@ void onHeat(App& app, const HeatResult& r) {
         heatFailed(app, r.error);
         return;
     }
-    if (r.summary.empty()) {
-        heatFailed(app, "プロジェクトのファイルの行が出ませんでした (CPU 時間 " + std::to_string(r.total).substr(0, 4) + " 秒のうち、プロジェクトの外か、ソースの行が分からない処理だけです。デバッグ情報 (.pdb) が要ります)");
+    if (r.functions.empty()) {
+        heatFailed(app, "計測の結果に CPU 時間がありません (計測が短すぎるかもしれません)");
         return;
     }
     app.lastHeat = r.files;
-    applyColors(app, true);
+    applyColors(app, !r.files.empty());
     showResult(app, r);
-    size_t lines = 0;
-    for (const auto& f : r.summary) lines += f.rows.size();
-    const auto& top = r.summary.front();
-    if (r.total > 0.0 && r.split.project / r.total < 0.05) {  // ほとんどがプロジェクトの外か、行の分からない処理
-        app.plugin.notify("プロジェクトのファイルが使った CPU 時間は、全体の " + percentText(r.split.project / r.total) +
-                              " だけです。ほかは、プロジェクトの外や、ソースの行が分からない処理です。内訳はタブ「VTune: 結果」に出しました",
-                          "info");
-        return;
-    }
-    app.plugin.notify(toUtf8(shortName(top.file, r.root)) + " の " + std::to_string(top.rows.front().line) + " 行目が一番長い (" +
-                          percentText(top.rows.front().fraction) + ")。" + std::to_string(r.summary.size()) + " ファイル " + std::to_string(lines) + " 行を、タブ「VTune: 結果」に出しました",
+    const auto& top = r.functions.front();
+    app.plugin.notify(toUtf8(top.name) + (top.module.empty() ? "" : " (" + toUtf8(top.module) + ")") + " が全体の " + percentText(top.fraction) +
+                          " を使っています。" + std::to_string(r.functions.size()) + " 個の関数を、タブ「VTune: 結果」に出しました",
                       "info");
 }
 
@@ -639,9 +631,9 @@ void onFinished(App& app, const Finished& f) {
         return;
     }
     saveLast(f.resultDir);
-    if (f.heat) {  // 自前の結果画面を出す。作れなければ VTune の画面で開く
+    if (f.heat) {  // 自前の結果画面を出す (VTune の画面は勝手には開かない)
         app.plugin.notify(f.label + " の計測が終わりました。結果画面を作っています", "info");
-        startHeat(app, f.resultDir, true);
+        startHeat(app, f.resultDir);
         return;
     }
     app.plugin.notify(f.label + " の計測が終わりました。VTune で結果を開きます", "info");
@@ -661,7 +653,7 @@ void onCommand(App& app, const std::string& id) {
             app.plugin.notify("色にできる結果がまだありません", "warning");
             return;
         }
-        startHeat(app, last, false);
+        startHeat(app, last);
         return;
     }
     if (id == "open-last") {

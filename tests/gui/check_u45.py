@@ -137,6 +137,14 @@ class Page:
         self.sock.close()
 
 
+def vtune_gui_started():
+    """このテストが始まったあとに起動した vtune-gui の数。"""
+    since = started.strftime("%Y-%m-%d %H:%M:%S")
+    ps = ("(Get-CimInstance Win32_Process -Filter \"Name='vtune-gui.exe'\" | Where-Object { $_.CreationDate -gt [datetime]'" + since + "' } | Measure-Object).Count")
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.strip()
+    return int(out or 0)
+
+
 def bg(s):
     return {b["line"]: b["rgb"] for b in s["backgrounds"]}
 
@@ -170,25 +178,58 @@ try:
         def result_screen():
             page = Page()
             try:
+                def ev(js):
+                    return page.eval(js)
+
                 deadline = time.time() + 20
-                while time.time() < deadline and page.eval("document.querySelectorAll('.row').length") != 2:
+                while time.time() < deadline and not ev("document.querySelectorAll('tr.fn').length"):
                     time.sleep(0.5)
-                c.ok("結果画面に、色を付けた 2 行が並ぶ", page.eval("document.querySelectorAll('.row').length") == 2)
-                c.ok("ファイル名が出る", "main.cpp" in (page.eval("document.querySelector('.file-head .name').textContent") or ""))
-                c.ok("一番長い行のソースが出る", "x += 1.0 / i" in (page.eval("document.querySelector('.row .src').textContent") or ""))
-                c.ok("全体の CPU 時間が出る", "CPU 時間" in (page.eval("document.querySelector('.sub').textContent") or ""))
+                names = ev("[...document.querySelectorAll('tr.fn td.name')].map(e => e.textContent.replace('▶',''))") or []
+                c.ok("関数が並ぶ (ループのある main がある)", "main" in names, names)
+                c.ok("タイトルに計測した対象が出る", ev("document.querySelector('.title h1').textContent") == "hello")
+                c.ok("全体の CPU 時間が出る", "CPU 時間" in (ev("document.querySelector('.title .sub').textContent") or ""))
+                c.ok("全体の内訳が出る", "プロジェクトのファイル" in (ev("document.querySelector('.split').textContent") or ""))
+                c.ok("一番長い関数が先頭 (CPU 時間の長い順)", names and names[0] == "main", names[:3])
+
+                # 関数を開くと、その中の重い行が出る
+                ev("[...document.querySelectorAll('tr.fn')].find(r => r.querySelector('td.name').textContent.includes('main')).click()")
+                time.sleep(0.5)
+                c.ok("関数を開くと、重い行が出る", "x += 1.0 / i" in (ev("[...document.querySelectorAll('tr.ln td.name')].map(e => e.textContent).join('\\n')") or ""))
+
                 # 行をクリックすると、エディタでその行が開く
                 app.ask("caret", line=0, col=0)
                 app.wait("カーソルを先頭へ", lambda s: s["caret"]["line"] == 0 and s, 10)
-                page.eval("document.querySelector('.row').click()")
+                ev("[...document.querySelectorAll('tr.ln')].find(r => r.textContent.includes('x += 1.0 / i')).click()")
                 s = app.wait("クリックした行へ飛ぶ", lambda s: s["caret"]["line"] == HOT and s, 15)
                 c.ok("結果画面の行をクリックすると、エディタでその行が開く", s["caret"]["line"] == HOT, s["caret"])
+
+                # 「一番重い行」のリンクでも開く
+                app.ask("caret", line=0, col=0)
+                app.wait("カーソルを先頭へ", lambda s: s["caret"]["line"] == 0 and s, 10)
+                ev("document.querySelector('tr.fn td.where a').click()")
+                s = app.wait("リンクで飛ぶ", lambda s: s["caret"]["line"] == HOT and s, 15)
+                c.ok("「一番重い行」のリンクでエディタのその行が開く", s["caret"]["line"] == HOT, s["caret"])
+
+                # 見出しをクリックすると並べ替わる (関数名の昇順)
+                ev("[...document.querySelectorAll('thead th')].find(t => t.textContent.startsWith('関数')).click()")
+                time.sleep(0.3)
+                sorted_names = ev("[...document.querySelectorAll('tr.fn td.name')].map(e => e.textContent.replace('▶',''))") or []
+                c.ok("見出しのクリックで並べ替わる", sorted_names == sorted(sorted_names) and sorted_names != names or len(names) < 2, sorted_names[:4])
+
                 # 「エディタの行に色を付ける」を切ると色が消え、もう一度で戻る
                 page.eval("document.querySelector('.tools .btn').click()")
                 app.wait("ボタンで色が消える", lambda s: not s["backgrounds"] and s, 20)
                 page.eval("document.querySelector('.tools .btn').click()")
                 app.wait("ボタンで色が戻る", lambda s: s["backgrounds"] and s, 20)
                 c.ok("ボタンで行の色を消す・付けるができる", True)
+
+                # VTune の画面は、押したときだけ開く
+                c.ok("Hotspots のあと、VTune の画面は勝手には開かない", vtune_gui_started() == 0, vtune_gui_started())
+                ev("[...document.querySelectorAll('.tools .btn')].find(b => b.textContent.includes('VTune')).click()")
+                deadline = time.time() + 30
+                while time.time() < deadline and vtune_gui_started() == 0:
+                    time.sleep(1)
+                c.ok("「VTune で開く」を押すと VTune の画面が開く", vtune_gui_started() > 0)
             finally:
                 page.close()
 

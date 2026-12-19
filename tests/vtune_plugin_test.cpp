@@ -131,71 +131,84 @@ TEST_CASE("行の色を出せる解析") {
 
 TEST_CASE("レポートの引数") {
     CHECK(vtune::reportArgs(L"C:\\r\\hs", L"C:\\r\\hs.heat.csv") ==
-          L"-report hotspots -result-dir \"C:\\r\\hs\" -group-by source-file-path,source-line -format csv -report-output \"C:\\r\\hs.heat.csv\"");
+          L"-report hotspots -result-dir \"C:\\r\\hs\" -group-by function,source-file-path,source-line -format csv -report-output \"C:\\r\\hs.heat.csv\"");
 }
 
 TEST_CASE("レポートの CSV を読む (実際の出力)") {
-    // vtune -report hotspots -group-by source-file-path,source-line -format csv の出力。区切りはタブ
+    // vtune -report hotspots -group-by function,source-file-path,source-line -format csv の出力。区切りはタブ
     const std::wstring csv =
-        L"Source File Path\tSource File\tSource Line\tCPU Time\tCPU Time:Effective Time\tCPU Time:Spin Time\tCPU Time:Overhead Time\r\n"
-        L"C:\\p\\busy.cpp\tbusy.cpp\t4\t2.808756\t2.808756\t0.0\t0.0\r\n"
-        L"C:\\p\\busy.cpp\tbusy.cpp\t5\t0,5\t0.5\t0.0\t0.0\r\n"  // 小数点がカンマ
-        L"\tunknown\t7\t1.0\t1\t0\t0\r\n"                          // ファイルが空 → 行が分からない (0)
-        L"C:\\p\\busy.cpp\tbusy.cpp\t0\t1.0\t1\t0\t0\r\n"          // 行が 0 → 行が分からない
-        L"[Unknown]\t[Unknown source file]\t[Unknown]\t1.5\t1.5\t0\t0\r\n"  // VTune の実際の出力 → 行が分からない
-        L"C:\\p\\busy.cpp\tbusy.cpp\t9\t0.0\t0\t0\t0\r\n"          // 時間が 0 → 飛ばす
-        L"C:\\p\\busy.cpp\tbusy.cpp\t9\tabc\t0\t0\t0\r\n"          // 時間が数でない → 飛ばす
+        L"Function\tSource File Path\tSource File\tSource Line\tCPU Time\tCPU Time:Effective Time\tCPU Time:Spin Time\tCPU Time:Overhead Time\tModule\tFunction (Full)\tSource File\tStart Address\r\n"
+        L"main\tC:\\p\\busy.cpp\tbusy.cpp\t4\t2.808756\t2.8\t0.0\t0.0\tbusy.exe\tmain\tbusy.cpp\t0x1\r\n"
+        L"main\tC:\\p\\busy.cpp\tbusy.cpp\t5\t0,5\t0.5\t0.0\t0.0\tbusy.exe\tmain\tbusy.cpp\t0x1\r\n"  // 小数点がカンマ
+        L"f\t\tunknown\t7\t1.0\t1\t0\t0\tm.dll\tf\tx\t0x2\r\n"                                         // ファイルが空 → 行が分からない (0)
+        L"g\tC:\\p\\busy.cpp\tbusy.cpp\t0\t1.0\t1\t0\t0\tbusy.exe\tg\tx\t0x3\r\n"                // 行が 0 → 行が分からない
+        L"GetTextExtentPoint32W\t[Unknown]\t[Unknown source file]\t[Unknown]\t1.5\t1.5\t0\t0\tGDI32.dll\tGetTextExtentPoint32W\t[Unknown]\t0x4\r\n"  // VTune の実際の出力
+        L"h\tC:\\p\\busy.cpp\tbusy.cpp\t9\t0.0\t0\t0\t0\tbusy.exe\th\tx\t0x5\r\n"                // 時間が 0 → 飛ばす
+        L"h\tC:\\p\\busy.cpp\tbusy.cpp\t9\tabc\t0\t0\t0\tbusy.exe\th\tx\t0x5\r\n"                // 時間が数でない → 飛ばす
         L"short\trow\r\n";
     const auto rows = vtune::parseHotspotsCsv(csv);
     REQUIRE(rows.size() == 5);
     for (size_t i = 2; i < 5; ++i) CHECK(rows[i].line == 0);  // 行が分からない行も、全体の時間には数える
     CHECK(vtune::totalSeconds(rows) == doctest::Approx(2.808756 + 0.5 + 1.0 + 1.0 + 1.5));
     CHECK(rows[0].file == L"C:\\p\\busy.cpp");
+    CHECK(rows[0].function == L"main");
+    CHECK(rows[0].module == L"busy.exe");
     CHECK(rows[0].line == 4);
     CHECK(rows[0].seconds == doctest::Approx(2.808756));
     CHECK(rows[1].line == 5);
     CHECK(rows[1].seconds == doctest::Approx(0.5));
+    CHECK(rows[4].function == L"GetTextExtentPoint32W");
+    CHECK(rows[4].module == L"GDI32.dll");
 
     CHECK(vtune::parseHotspotsCsv(L"\xFEFF" + csv).size() == 5);  // BOM つき
     CHECK(vtune::parseHotspotsCsv(L"Source File\tSource Line\tCPU Time\r\nbusy.cpp\t4\t1.0\r\n").empty());  // フルパスの列がない
+    // 関数とモジュールの列がなくても読める (関数名は空)
+    const auto old = vtune::parseHotspotsCsv(L"Source File Path\tSource Line\tCPU Time\r\nC:\\p\\a.cpp\t4\t1.0\r\n");
+    REQUIRE(old.size() == 1);
+    CHECK(old[0].function.empty());
     CHECK(vtune::parseHotspotsCsv(L"").empty());
 }
 
-TEST_CASE("行が分からない処理は、全体の時間と内訳に数え、色と一覧には出さない") {
-    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 1.0}, {L"C:\\sdk\\x.cpp", 3, 2.0}, {L"[Unknown]", 0, 7.0}};
+TEST_CASE("行が分からない処理は、全体の時間と内訳に数え、色には出さない") {
+    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 1.0, L"f", L"a.exe"}, {L"C:\\sdk\\x.cpp", 3, 2.0, L"g", L"a.exe"}, {L"[Unknown]", 0, 7.0, L"h", L"d.dll"}};
     const auto split = vtune::splitSeconds(in, L"C:\\p");
     CHECK(split.project == doctest::Approx(1.0));
     CHECK(split.outside == doctest::Approx(2.0));
     CHECK(split.unknown == doctest::Approx(7.0));
     CHECK(vtune::totalSeconds(in) == doctest::Approx(10.0));
-    const auto s = vtune::buildSummary(in, L"C:\\p");
-    REQUIRE(s.size() == 1);
-    REQUIRE(s[0].rows.size() == 1);
-    CHECK(s[0].rows[0].fraction == doctest::Approx(0.1));  // 全体 (10 秒) に対する割合
     const auto heat = vtune::buildHeat(in, L"C:\\p");
     REQUIRE(heat.size() == 1);
     CHECK(heat[0].lines.size() == 1);
     CHECK(vtune::splitSeconds(in, L"").project == doctest::Approx(3.0));  // プロジェクトの場所が分からなければ、行の分かるものは全部
 }
 
-TEST_CASE("一覧: ファイルごと、長い順") {
-    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 4.0}, {L"C:\\p\\a.cpp", 11, 1.0}, {L"C:\\p\\b.cpp", 3, 2.0},
-                                            {L"C:\\p\\b.cpp", 4, 2.5},  {L"C:\\p\\a.cpp", 12, 0.01},  // 一番長い行の 2% 未満
-                                            {L"C:\\sdk\\x.cpp", 1, 0.5}};  // プロジェクトの外。割合の分母には入る
-    const auto s = vtune::buildSummary(in, L"C:\\p");
-    REQUIRE(s.size() == 2);
-    CHECK(s[0].file == L"C:\\p\\a.cpp");  // 5.01 秒 > 4.5 秒
-    CHECK(s[1].file == L"C:\\p\\b.cpp");
-    REQUIRE(s[0].rows.size() == 2);  // 12 行目は付かない
-    CHECK(s[0].rows[0].line == 10);
-    CHECK(s[0].rows[1].line == 11);
-    CHECK(s[1].rows[0].line == 4);  // 2.5 秒 > 2.0 秒
-    const double all = 4.0 + 1.0 + 2.0 + 2.5 + 0.01 + 0.5;
-    CHECK(s[0].rows[0].fraction == doctest::Approx(4.0 / all));
-    CHECK(s[0].fraction == doctest::Approx(5.01 / all));
-    CHECK(vtune::totalSeconds(in) == doctest::Approx(all));
-    CHECK(vtune::buildSummary({}, L"C:\\p").empty());
-    CHECK(vtune::buildSummary(in, L"C:\\p", 0.02, 1)[0].rows.size() == 1);  // 行数の上限
+TEST_CASE("関数ごと、長い順 (pdb のない DLL の関数も含む)") {
+    const std::vector<vtune::HotLine> in = {
+        {L"C:\\p\\a.cpp", 10, 4.0, L"hot", L"a.exe"}, {L"C:\\p\\a.cpp", 11, 1.0, L"hot", L"a.exe"},  // hot: 5.0 秒
+        {L"[Unknown]", 0, 3.0, L"GetTextExtentPoint32W", L"GDI32.dll"},                                      // 行なし
+        {L"[Unknown]", 0, 1.0, L"func@0x1", L"d2d1.dll"},     {L"[Unknown]", 0, 0.5, L"func@0x1", L"other.dll"},  // 同じ名前でもモジュールが違う
+        {L"C:\\sdk\\x.hpp", 5, 0.5, L"inl", L"a.exe"}};           // プロジェクトの外のソース
+    const auto f = vtune::buildFunctions(in, L"C:\\p");
+    REQUIRE(f.size() == 5);
+    CHECK(f[0].name == L"hot");
+    CHECK(f[0].seconds == doctest::Approx(5.0));
+    CHECK(f[0].fraction == doctest::Approx(5.0 / 10.0));
+    CHECK(f[0].inProject);
+    REQUIRE(f[0].rows.size() == 2);
+    CHECK(f[0].rows[0].line == 10);  // 長い順
+    CHECK(f[0].rows[0].fraction == doctest::Approx(0.4));
+    CHECK(f[1].name == L"GetTextExtentPoint32W");
+    CHECK(f[1].module == L"GDI32.dll");
+    CHECK_FALSE(f[1].inProject);
+    CHECK(f[1].rows.empty());
+    CHECK(f[2].name == L"func@0x1");  // d2d1.dll の 1.0 秒
+    CHECK(f[2].module == L"d2d1.dll");
+    CHECK(f[3].module == L"other.dll");
+    CHECK_FALSE(f[4].inProject);  // プロジェクトの外のソースだけ
+    CHECK(f[4].rows.size() == 1);
+    CHECK(vtune::buildFunctions({}, L"C:\\p").empty());
+    CHECK(vtune::buildFunctions(in, L"C:\\p", 2).size() == 2);            // 関数の上限
+    CHECK(vtune::buildFunctions(in, L"C:\\p", 300, 1)[0].rows.size() == 1);  // 行の上限
 }
 
 TEST_CASE("熱量の色") {
