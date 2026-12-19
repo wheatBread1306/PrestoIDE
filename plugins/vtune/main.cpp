@@ -1,5 +1,5 @@
 // VTune プラグイン: ビルドした exe を Intel VTune Profiler で計測し、結果を VTune GUI で開く。
-// Hotspots は、行別の CPU 時間をエディタの行の背景色 (熱量) にも出す。
+// Hotspots は、行別の CPU 時間をエディタの行の背景色にも出す。
 // 画面は持たない (メッセージ専用のウィンドウだけ)。PrestoIDE 本体は通常権限のまま動く。
 // 管理者権限が要る解析は、このプラグイン自身を --elevated-run で runas 起動し、昇格した側が vtune.exe を動かす (UAC の確認が出る)。
 // 昇格するのはその実行だけで、PrestoIDE とこのプラグイン本体は通常権限のまま。
@@ -354,7 +354,7 @@ void onHeat(App& app, const HeatResult& r) {
         });
     }
     if (lines == 0) app.plugin.notify("色を付ける行がありませんでした (プロジェクトの外のファイルだけか、計測が短すぎます)", "info");
-    else app.plugin.notify(std::to_string(lines) + " 行に熱量の色を付けました (" + std::to_string(r.files.size()) + " ファイル)", "info");
+    else app.plugin.notify(std::to_string(lines) + " 行に CPU 時間の色を付けました (" + std::to_string(r.files.size()) + " ファイル)", "info");
 }
 
 void onFinished(App& app, const Finished& f) {

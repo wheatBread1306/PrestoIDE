@@ -94,7 +94,7 @@ These tools are only for plugins:
 - `presto_detachWindow {}`: Removes the window you attached and closes its tab.
 - `presto_notify { "text": "<message>", "level"?: "info"|"warning"|"error" }`: Shows a message in the bar at the top of the editor.
 - `presto_buildTargets {}`: Returns the current project's build configurations, targets, and the paths of the files each build makes.
-- `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the hot lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
+- `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the slowest lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
 - `presto_clearDecorations { "file"?: "<path>" }`: Removes the line colors your plugin set, on one file or (without `file`) on all files.
 
 `openFile` also takes `"line": <1-based>` to put the caret on a line. It is ignored when `startText` is given.
@@ -214,7 +214,7 @@ Run one of these from **≡ → Plugins**:
 - **VTune: Open Last Result** opens the newest result again.
 - **VTune: Show Last Result as Line Colors** and **VTune: Clear Line Colors**: see below.
 
-Hot lines: when **Hotspots** finishes, the CPU time of each source line is shown as a background color in the editor, from dull yellow-brown (a little) to red-brown (the hottest line), in 10 steps, and on the strip at the right edge of the editor. It uses `vtune -report hotspots` on the result, so it takes a few seconds after VTune opens. Only files inside the project folder get colors, and lines under 2% of the hottest line are left out. The colors follow the text when you edit, but they are from the run, so run again after you change the code. They go away when you choose **Clear Line Colors** or stop the plugin; **Show Last Result as Line Colors** brings them back. (The other analyses open in VTune only.)
+Time per line: when **Hotspots** finishes, the CPU time of each source line is shown as a background color in the editor, from dull yellow-brown (a little) to red-brown (the line that uses the most CPU time), in 10 steps, and on the strip at the right edge of the editor. It uses `vtune -report hotspots` on the result, so it takes a few seconds after VTune opens. Only files inside the project folder get colors, and lines under 2% of the hottest line are left out. The colors follow the text when you edit, but they are from the run, so run again after you change the code. They go away when you choose **Clear Line Colors** or stop the plugin; **Show Last Result as Line Colors** brings them back. (The other analyses open in VTune only.)
 
 What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.
 

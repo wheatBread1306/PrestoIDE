@@ -224,6 +224,55 @@ inline std::vector<FileHeat> buildHeat(const std::vector<HotLine>& lines, const 
     return out;
 }
 
+// ---- 一覧 (ファイルごと、CPU 時間の長い順) ----
+
+struct HotRow {
+    int line = 0;  // 1 始まり
+    double seconds = 0.0;
+    double fraction = 0.0;  // 計測全体 (プロジェクトの外も含む) の CPU 時間に対する割合
+    std::wstring text;      // その行のソース (呼び出す側が埋める)
+};
+
+struct HotFile {
+    std::wstring file;
+    double seconds = 0.0;   // そのファイルの全部の行の合計
+    double fraction = 0.0;
+    std::vector<HotRow> rows;  // 長い順。行の色が付く行と同じ (buildHeat と同じ条件)
+};
+
+// 色を付けた行を、ファイルごとに、CPU 時間の長いファイル・長い行の順に並べる。
+// 色を見ただけでは「どのファイルのどこか」が分からないので、一覧にして見せるためのもの。
+// 一覧の行の数は 1 ファイルあたり maxRows まで (多すぎると探せない)
+inline std::vector<HotFile> buildSummary(const std::vector<HotLine>& lines, const std::wstring& root, double minFraction = 0.02,
+                                         size_t maxRows = 30) {
+    std::map<std::wstring, std::pair<std::wstring, std::map<int, double>>> byFile;
+    double top = 0.0, all = 0.0;
+    for (const auto& l : lines) {
+        all += l.seconds;
+        if (!root.empty() && !isUnder(l.file, root)) continue;
+        auto& entry = byFile[slashed(l.file)];
+        if (entry.first.empty()) entry.first = l.file;
+        top = std::max(top, entry.second[l.line] += l.seconds);
+    }
+    std::vector<HotFile> out;
+    if (top <= 0.0 || all <= 0.0) return out;
+    for (const auto& [key, entry] : byFile) {
+        HotFile hf;
+        hf.file = entry.first;
+        for (const auto& [line, secs] : entry.second) {
+            hf.seconds += secs;
+            if (secs / top >= minFraction) hf.rows.push_back({line, secs, secs / all, {}});
+        }
+        if (hf.rows.empty()) continue;
+        hf.fraction = hf.seconds / all;
+        std::stable_sort(hf.rows.begin(), hf.rows.end(), [](const HotRow& a, const HotRow& b) { return a.seconds > b.seconds; });
+        if (hf.rows.size() > maxRows) hf.rows.resize(maxRows);
+        out.push_back(std::move(hf));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const HotFile& a, const HotFile& b) { return a.seconds > b.seconds; });
+    return out;
+}
+
 // ---- 失敗の理由 ----
 
 // VTune の出力 (ログ) から、利用者に見せる失敗の理由を取り出す。"Error" を含む行を最大 3 行、なければ最後の空でない行。

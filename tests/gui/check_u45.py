@@ -1,4 +1,4 @@
-"""U45: 同梱プラグイン vtune の Hotspots を、実物の VTune で通す。ビルド → 計測 → 行別の CPU 時間が、エディタの行の背景色 (熱量) になる →
+"""U45: 同梱プラグイン vtune の Hotspots を、実物の VTune で通す。ビルド → 計測 → 行別の CPU 時間が、エディタの行の背景色になる →
 色を消す → 前回の結果から色を付け直す。管理者権限が要らない Hotspots だけを使う。
 要るもの: Intel VTune Profiler (oneAPI)。なければ飛ばす。いまのソースの plugin.json とビルドした presto-vtune.exe を data_dir/plugins/vtune に置いて動かす。
 計測が終わると VTune の画面が開くので、このテストが始めたあとに起動した vtune の画面とバックエンドは、終わりに閉じる。
@@ -87,10 +87,10 @@ try:
 
         def heat():
             app.command("plugin.vtune.hotspots")
-            s = app.wait("熱量の色が付く", lambda s: s["backgrounds"] and s, 240)
+            s = app.wait("CPU 時間の色が付く", lambda s: s["backgrounds"] and s, 240)
             got = bg(s)
             c.ok("計測のあと、エディタの行に色が付く", True, got)
-            c.ok("一番熱い行 (ループの中の x += 1.0 / i) が一番濃い", got.get(HOT) is not None and got[HOT] == max(got.values(), key=lambda v: v >> 16), (HOT, got))
+            c.ok("一番 CPU 時間が長い行 (ループの中の x += 1.0 / i) が一番濃い", got.get(HOT) is not None and got[HOT] == max(got.values(), key=lambda v: v >> 16), (HOT, got))
             c.ok("色は 10 色以内", len(set(got.values())) <= 10, got)
             c.ok("右端の帯にも出る", s["overview"]["backgrounds"] == len(got), s["overview"])
             app.shot("vtune-heat")

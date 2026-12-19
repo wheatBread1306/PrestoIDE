@@ -158,6 +158,25 @@ TEST_CASE("レポートの CSV を読む (実際の出力)") {
     CHECK(vtune::parseHotspotsCsv(L"").empty());
 }
 
+TEST_CASE("一覧: ファイルごと、長い順") {
+    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 4.0}, {L"C:\\p\\a.cpp", 11, 1.0}, {L"C:\\p\\b.cpp", 3, 2.0},
+                                            {L"C:\\p\\b.cpp", 4, 2.5},  {L"C:\\p\\a.cpp", 12, 0.01},  // 一番長い行の 2% 未満
+                                            {L"C:\\sdk\\x.cpp", 1, 0.5}};  // プロジェクトの外。割合の分母には入る
+    const auto s = vtune::buildSummary(in, L"C:\\p");
+    REQUIRE(s.size() == 2);
+    CHECK(s[0].file == L"C:\\p\\a.cpp");  // 5.01 秒 > 4.5 秒
+    CHECK(s[1].file == L"C:\\p\\b.cpp");
+    REQUIRE(s[0].rows.size() == 2);  // 12 行目は付かない
+    CHECK(s[0].rows[0].line == 10);
+    CHECK(s[0].rows[1].line == 11);
+    CHECK(s[1].rows[0].line == 4);  // 2.5 秒 > 2.0 秒
+    const double all = 4.0 + 1.0 + 2.0 + 2.5 + 0.01 + 0.5;
+    CHECK(s[0].rows[0].fraction == doctest::Approx(4.0 / all));
+    CHECK(s[0].fraction == doctest::Approx(5.01 / all));
+    CHECK(vtune::buildSummary({}, L"C:\\p").empty());
+    CHECK(vtune::buildSummary(in, L"C:\\p", 0.02, 1)[0].rows.size() == 1);  // 行数の上限
+}
+
 TEST_CASE("熱量の色") {
     CHECK(vtune::heatColor(1) == 0x4A3E22);
     CHECK(vtune::heatColor(10) == 0x9A3024);
