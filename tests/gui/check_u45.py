@@ -81,6 +81,7 @@ class Page:
     def __init__(self):
         deadline = time.time() + 30
         target = None
+        targets = []
         while time.time() < deadline and not target:
             try:
                 targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json", timeout=2))
@@ -90,7 +91,7 @@ class Page:
             if not target:
                 time.sleep(0.5)
         if not target:
-            raise RuntimeError("結果画面のページが見つからない")
+            raise RuntimeError("結果画面のページが見つからない: " + json.dumps([(t.get("type"), t.get("url")) for t in targets], ensure_ascii=False))
         path = "/" + target["webSocketDebuggerUrl"].split("/", 3)[3]
         self.sock = socket.create_connection(("127.0.0.1", CDP_PORT), timeout=10)
         key = base64.b64encode(os.urandom(16)).decode()
@@ -141,7 +142,8 @@ def bg(s):
 
 
 try:
-    with App(exe, data, arg=str(proj), extra_env={"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={CDP_PORT}"}) as app:
+    with App(exe, data, arg=str(proj), extra_env={"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={CDP_PORT}",
+                                                                 "PRESTOIDE_VTUNE_WEBVIEW_DATA": str(work / "webview-data")}) as app:
         def build():
             app.open(main_cpp, 0, 0)
             app.wait("構成", lambda s: s["build"]["state"] in ("ready", "failed") and s, 120)

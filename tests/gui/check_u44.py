@@ -3,7 +3,7 @@
 プラグインの代わりに、テスト用の操作 plugin / decorate で所有者を名乗って呼ぶ。
 python tests/gui/check_u44.py --dir build
 """
-from guilib import App, Checker, make_project, setup
+from guilib import App, Checker, capture, make_project, setup
 
 exe, work = setup("u44")
 c = Checker()
@@ -89,6 +89,17 @@ with App(exe, work / "data", arg=str(proj)) as app:
         c.ok("戻ると色が残っている", bg(app) == {0: 0xFF00FF}, bg(app))
         app.ask("plugin", action="undecorate", owner="vtune")
 
+    def margins_are_dark():
+        # 行の背景やマーカーの番号を増やしたとき、Scintilla が折りたたみ用に予約している 25〜31 番を使うと、
+        # ブレークポイントの列と変更マーカーの列が白く塗られる。左端の列に白い画素がないことを確かめる
+        app.open(main_cpp, 0, 0)
+        hwnd = app.state()["groups"][0]["sciHwnd"]
+        w, h, px = capture(hwnd)
+        y = h // 2
+        brightest = max(max(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) for x in range(0, min(70, w)))
+        c.ok("ブレークポイントと変更マーカーの列が白くない", brightest < 200, brightest)
+
+    c.step("margins_are_dark", margins_are_dark)
     c.step("basic", basic)
     c.step("follows_edits", follows_edits)
     c.step("merge_colors", merge_colors)

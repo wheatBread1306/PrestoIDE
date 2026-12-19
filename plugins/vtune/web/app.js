@@ -40,6 +40,19 @@ function File({ file, open, toggle, maxFile, top }) {
   </div>`;
 }
 
+// 全体の内訳。一覧に出るのはプロジェクトのファイルだけなので、残りがどこへ行ったかを見せる
+function Split({ data }) {
+  if (!(data.total > 0)) return null;
+  const part = (label, value, title) => html`<span title=${title}>${label} ${seconds(value)} (${percent(value / data.total)})</span>`;
+  const mostlyUnknown = data.unknown / data.total >= 0.3;
+  return html`<div class="split">
+    ${part('プロジェクトのファイル', data.project, '下の一覧に出るもの')}
+    ${part('プロジェクトの外', data.outside, '標準ライブラリなど。一覧には出しません')}
+    ${part('ソースの行が分からない処理', data.unknown, 'デバッグ情報 (.pdb) のない DLL や OS の中など、ソースの行に結び付けられない時間')}
+    ${mostlyUnknown && html`<div class="hint">時間の多くが、ソースの行に結び付けられない処理です。「VTune で開く」と、関数ごとに見られます。</div>`}
+  </div>`;
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState('');
@@ -89,6 +102,7 @@ function App() {
         <h1>${data.title}</h1>
         <span class="sub">${data.analysis} · 全体の CPU 時間 ${seconds(data.total)}</span>
       </div>
+      <${Split} data=${data} />
       <div class="tools">
         <input type="search" placeholder="ファイルを絞り込む" value=${filter} onInput=${(e) => setFilter(e.target.value)} />
         <button class=${'btn' + (colors ? ' on' : '')} onClick=${toggleColors} title="エディタの行の背景に、CPU 時間の色を付ける">エディタの行に色を付ける</button>

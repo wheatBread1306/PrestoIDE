@@ -110,12 +110,13 @@ inline std::wstring reportArgs(const std::wstring& resultDir, const std::wstring
 
 struct HotLine {
     std::wstring file;
-    int line = 0;  // 1 始まり
+    int line = 0;  // 1 始まり。0 は、ソースの行が分からない (デバッグ情報のない DLL や OS の中など。VTune は [Unknown] と出す)
     double seconds = 0.0;
 };
 
 // vtune -report のタブ区切りの出力を読む。列は見出しの名前で探す (Source File Path / Source Line / CPU Time)。
-// 読めない行は飛ばす。必要な列がなければ空
+// 時間が読めない行と、時間が 0 の行は飛ばす。ファイルや行が読めない行は、行 0 (ソースの行が分からない) として残す。
+// 全体の CPU 時間に数えるため。必要な列がなければ空
 inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
     std::vector<HotLine> out;
     if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
@@ -161,8 +162,9 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
         };
         const auto line = number(c[static_cast<size_t>(colLine)]);
         const auto secs = number(c[static_cast<size_t>(colTime)]);
-        if (c[static_cast<size_t>(colFile)].empty() || !line || !secs || *line < 1 || *secs <= 0.0) continue;
-        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), static_cast<int>(*line), *secs});
+        if (!secs || *secs <= 0.0) continue;
+        const bool known = line && *line >= 1 && !c[static_cast<size_t>(colFile)].empty();
+        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, *secs});
     }
     return out;
 }
@@ -204,7 +206,7 @@ inline std::vector<FileHeat> buildHeat(const std::vector<HotLine>& lines, const 
     std::map<std::wstring, std::pair<std::wstring, std::map<int, double>>> byFile;  // 区別用の名前 → (元の名前, 行 → 時間)
     double top = 0.0;
     for (const auto& l : lines) {
-        if (!root.empty() && !isUnder(l.file, root)) continue;
+        if (l.line < 1 || (!root.empty() && !isUnder(l.file, root))) continue;
         auto& entry = byFile[slashed(l.file)];
         if (entry.first.empty()) entry.first = l.file;
         top = std::max(top, entry.second[l.line] += l.seconds);
@@ -240,11 +242,26 @@ struct HotFile {
     std::vector<HotRow> rows;  // 長い順。行の色が付く行と同じ (buildHeat と同じ条件)
 };
 
-// 計測全体 (プロジェクトの外も含む) の CPU 時間
+// 計測全体 (プロジェクトの外も、行が分からない処理も含む) の CPU 時間
 inline double totalSeconds(const std::vector<HotLine>& lines) {
     double sum = 0.0;
     for (const auto& l : lines) sum += l.seconds;
     return sum;
+}
+
+// 全体の内訳: プロジェクトの中のファイル / プロジェクトの外のファイル / ソースの行が分からない処理
+struct TimeSplit {
+    double project = 0.0, outside = 0.0, unknown = 0.0;
+};
+
+inline TimeSplit splitSeconds(const std::vector<HotLine>& lines, const std::wstring& root) {
+    TimeSplit s;
+    for (const auto& l : lines) {
+        if (l.line < 1) s.unknown += l.seconds;
+        else if (root.empty() || isUnder(l.file, root)) s.project += l.seconds;
+        else s.outside += l.seconds;
+    }
+    return s;
 }
 
 // 色を付けた行を、ファイルごとに、CPU 時間の長いファイル・長い行の順に並べる。
@@ -256,7 +273,7 @@ inline std::vector<HotFile> buildSummary(const std::vector<HotLine>& lines, cons
     double top = 0.0, all = 0.0;
     for (const auto& l : lines) {
         all += l.seconds;
-        if (!root.empty() && !isUnder(l.file, root)) continue;
+        if (l.line < 1 || (!root.empty() && !isUnder(l.file, root))) continue;
         auto& entry = byFile[slashed(l.file)];
         if (entry.first.empty()) entry.first = l.file;
         top = std::max(top, entry.second[l.line] += l.seconds);

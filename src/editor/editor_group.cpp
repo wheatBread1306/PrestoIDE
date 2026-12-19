@@ -110,6 +110,10 @@ void EditorGroup::setUpView(const std::vector<ui::Color>& tints, int zoom) {
     sci(h, SCI_SETMARGINTYPEN, 2, SC_MARGIN_COLOUR);
     sci(h, SCI_SETMARGINBACKN, 2, static_cast<LPARAM>(theme::editorBg.ref()));
     sci(h, SCI_SETMARGINMASKN, 2, static_cast<LPARAM>(ids::gitMask));
+    // マーカー 25〜31 は Scintilla が折りたたみ用に予約している。マスクにそれが入ったマージンは、折りたたみ用の地 (既定は白) で塗られる。
+    // 折りたたみは使っていないので、その地を編集画面の色にして、ブレークポイントの列と変更マーカーの列が白く浮かないようにする
+    sci(h, SCI_SETFOLDMARGINCOLOUR, 1, static_cast<LPARAM>(theme::editorBg.ref()));
+    sci(h, SCI_SETFOLDMARGINHICOLOUR, 1, static_cast<LPARAM>(theme::editorBg.ref()));
     sci(h, SCI_SETMARGINSENSITIVEN, 0, 1);
     sci(h, SCI_SETMARGINSENSITIVEN, 1, 1);
     sci(h, SCI_SETMARGINLEFT, 0, px(6));

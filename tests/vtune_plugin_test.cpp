@@ -140,22 +140,42 @@ TEST_CASE("レポートの CSV を読む (実際の出力)") {
         L"Source File Path\tSource File\tSource Line\tCPU Time\tCPU Time:Effective Time\tCPU Time:Spin Time\tCPU Time:Overhead Time\r\n"
         L"C:\\p\\busy.cpp\tbusy.cpp\t4\t2.808756\t2.808756\t0.0\t0.0\r\n"
         L"C:\\p\\busy.cpp\tbusy.cpp\t5\t0,5\t0.5\t0.0\t0.0\r\n"  // 小数点がカンマ
-        L"\tunknown\t7\t1.0\t1\t0\t0\r\n"                          // ファイルが空 → 飛ばす
-        L"C:\\p\\busy.cpp\tbusy.cpp\t0\t1.0\t1\t0\t0\r\n"          // 行が 0 → 飛ばす
-        L"C:\\p\\busy.cpp\tbusy.cpp\tx\t1.0\t1\t0\t0\r\n"          // 行が数でない → 飛ばす
+        L"\tunknown\t7\t1.0\t1\t0\t0\r\n"                          // ファイルが空 → 行が分からない (0)
+        L"C:\\p\\busy.cpp\tbusy.cpp\t0\t1.0\t1\t0\t0\r\n"          // 行が 0 → 行が分からない
+        L"[Unknown]\t[Unknown source file]\t[Unknown]\t1.5\t1.5\t0\t0\r\n"  // VTune の実際の出力 → 行が分からない
         L"C:\\p\\busy.cpp\tbusy.cpp\t9\t0.0\t0\t0\t0\r\n"          // 時間が 0 → 飛ばす
+        L"C:\\p\\busy.cpp\tbusy.cpp\t9\tabc\t0\t0\t0\r\n"          // 時間が数でない → 飛ばす
         L"short\trow\r\n";
     const auto rows = vtune::parseHotspotsCsv(csv);
-    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.size() == 5);
+    for (size_t i = 2; i < 5; ++i) CHECK(rows[i].line == 0);  // 行が分からない行も、全体の時間には数える
+    CHECK(vtune::totalSeconds(rows) == doctest::Approx(2.808756 + 0.5 + 1.0 + 1.0 + 1.5));
     CHECK(rows[0].file == L"C:\\p\\busy.cpp");
     CHECK(rows[0].line == 4);
     CHECK(rows[0].seconds == doctest::Approx(2.808756));
     CHECK(rows[1].line == 5);
     CHECK(rows[1].seconds == doctest::Approx(0.5));
 
-    CHECK(vtune::parseHotspotsCsv(L"\xFEFF" + csv).size() == 2);  // BOM つき
+    CHECK(vtune::parseHotspotsCsv(L"\xFEFF" + csv).size() == 5);  // BOM つき
     CHECK(vtune::parseHotspotsCsv(L"Source File\tSource Line\tCPU Time\r\nbusy.cpp\t4\t1.0\r\n").empty());  // フルパスの列がない
     CHECK(vtune::parseHotspotsCsv(L"").empty());
+}
+
+TEST_CASE("行が分からない処理は、全体の時間と内訳に数え、色と一覧には出さない") {
+    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 1.0}, {L"C:\\sdk\\x.cpp", 3, 2.0}, {L"[Unknown]", 0, 7.0}};
+    const auto split = vtune::splitSeconds(in, L"C:\\p");
+    CHECK(split.project == doctest::Approx(1.0));
+    CHECK(split.outside == doctest::Approx(2.0));
+    CHECK(split.unknown == doctest::Approx(7.0));
+    CHECK(vtune::totalSeconds(in) == doctest::Approx(10.0));
+    const auto s = vtune::buildSummary(in, L"C:\\p");
+    REQUIRE(s.size() == 1);
+    REQUIRE(s[0].rows.size() == 1);
+    CHECK(s[0].rows[0].fraction == doctest::Approx(0.1));  // 全体 (10 秒) に対する割合
+    const auto heat = vtune::buildHeat(in, L"C:\\p");
+    REQUIRE(heat.size() == 1);
+    CHECK(heat[0].lines.size() == 1);
+    CHECK(vtune::splitSeconds(in, L"").project == doctest::Approx(3.0));  // プロジェクトの場所が分からなければ、行の分かるものは全部
 }
 
 TEST_CASE("一覧: ファイルごと、長い順") {

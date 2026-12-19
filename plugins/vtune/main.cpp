@@ -46,6 +46,7 @@ struct HeatResult {  // 行の色を作る仕事の結果 (別スレッドから
     std::vector<vtune::HotFile> summary;   // 結果画面に出すもの
     std::wstring root;
     double total = 0.0;                    // 計測全体の CPU 時間
+    vtune::TimeSplit split;                // その内訳
     std::string error;  // 空でなければ失敗
 };
 
@@ -400,6 +401,7 @@ void startHeat(App& app, const fs::path& resultDir, bool fallbackToGui) {
             result->files = vtune::buildHeat(rows, root);
             result->summary = vtune::buildSummary(rows, root);
             result->total = vtune::totalSeconds(rows);
+            result->split = vtune::splitSeconds(rows, root);
             result->root = root;
             fillSourceText(result->summary);
         }
@@ -452,6 +454,9 @@ std::wstring pageDataJson(const App& app, const HeatResult& r) {
                                        .set("title", toUtf8(program.empty() ? app.lastResult.filename().wstring() : program))
                                        .set("analysis", "Hotspots")
                                        .set("total", r.total)
+                                       .set("project", r.split.project)
+                                       .set("outside", r.split.outside)
+                                       .set("unknown", r.split.unknown)
                                        .set("colors", app.colorsOn)
                                        .set("files", std::move(files))));
 }
@@ -556,7 +561,9 @@ void ensureView(App& app) {
         if (!pathExists(webDir() / L"index.html")) {
             app.plugin.notify("結果画面のファイルが見つかりません: " + toUtf8((webDir() / L"index.html").wstring()), "error");
         } else {
-            const std::wstring dataDir = (resultsBase() / L"webview").wstring();
+            // WebView2 のデータの置き場。同じ場所を使う別の WebView2 (別の PrestoIDE のプラグインなど) があると、そちらのブラウザーに相乗りする
+            // (起動時の指定が効かない)。テストが自分専用の場所を使えるよう、環境変数で変えられる
+            const std::wstring dataDir = env(L"PRESTOIDE_VTUNE_WEBVIEW_DATA").empty() ? (resultsBase() / L"webview").wstring() : env(L"PRESTOIDE_VTUNE_WEBVIEW_DATA");
             auto envDone = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&app](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(hr) || !env) {
                     app.plugin.notify("WebView2 を初期化できません (WebView2 Runtime が入っているか確かめてください)", "error");
@@ -598,7 +605,7 @@ void onHeat(App& app, const HeatResult& r) {
         return;
     }
     if (r.summary.empty()) {
-        heatFailed(app, "表示する行がありません (プロジェクトの外のファイルだけか、計測が短すぎます)");
+        heatFailed(app, "プロジェクトのファイルの行が出ませんでした (CPU 時間 " + std::to_string(r.total).substr(0, 4) + " 秒のうち、プロジェクトの外か、ソースの行が分からない処理だけです。デバッグ情報 (.pdb) が要ります)");
         return;
     }
     app.lastHeat = r.files;
@@ -607,6 +614,12 @@ void onHeat(App& app, const HeatResult& r) {
     size_t lines = 0;
     for (const auto& f : r.summary) lines += f.rows.size();
     const auto& top = r.summary.front();
+    if (r.total > 0.0 && r.split.project / r.total < 0.05) {  // ほとんどがプロジェクトの外か、行の分からない処理
+        app.plugin.notify("プロジェクトのファイルが使った CPU 時間は、全体の " + percentText(r.split.project / r.total) +
+                              " だけです。ほかは、プロジェクトの外や、ソースの行が分からない処理です。内訳はタブ「VTune: 結果」に出しました",
+                          "info");
+        return;
+    }
     app.plugin.notify(toUtf8(shortName(top.file, r.root)) + " の " + std::to_string(top.rows.front().line) + " 行目が一番長い (" +
                           percentText(top.rows.front().fraction) + ")。" + std::to_string(r.summary.size()) + " ファイル " + std::to_string(lines) + " 行を、タブ「VTune: 結果」に出しました",
                       "info");

@@ -16,6 +16,8 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bot
 .title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .title h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .title .sub { color: var(--muted); }
+.split { display: flex; gap: 6px 18px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.split .hint { flex-basis: 100%; color: #d9a441; }
 .tools { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
 .tools input { flex: 1; min-width: 160px; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
 .tools input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
