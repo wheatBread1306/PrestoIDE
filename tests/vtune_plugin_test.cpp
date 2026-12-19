@@ -8,6 +8,7 @@
 #include "vtune_logic.h"
 
 #include <fstream>
+#include <set>
 
 using namespace app;
 namespace fs = std::filesystem;
@@ -42,8 +43,8 @@ TEST_CASE("同梱プラグイン vtune の定義") {
     std::vector<std::string> ids;
     for (const auto& c : m->commands) ids.push_back(c.id);
     for (const auto& a : vtune::kAnalyses) CHECK_MESSAGE(std::ranges::count(ids, std::string(a.commandId)) == 1, a.commandId);
-    CHECK(std::ranges::count(ids, "open-last") == 1);
-    CHECK(ids.size() == std::size(vtune::kAnalyses) + 1);
+    for (const char* extra : {"open-last", "heat-last", "heat-clear"}) CHECK(std::ranges::count(ids, extra) == 1);
+    CHECK(ids.size() == std::size(vtune::kAnalyses) + 3);
     fs::remove_all(tmp);
 }
 
@@ -121,4 +122,81 @@ TEST_CASE("昇格して動かす呼び出しが受け付けるパス") {
     CHECK(vtune::isVtuneExe(L"C:\\Program Files\\Intel\\vtune\\bin64\\VTUNE.EXE"));
     CHECK_FALSE(vtune::isVtuneExe(L"C:\\Windows\\System32\\cmd.exe"));
     CHECK_FALSE(vtune::isVtuneExe(L"vtune.exe"));  // 相対パスは受けない
+}
+
+TEST_CASE("行の色を出せる解析") {
+    CHECK(vtune::findAnalysis("hotspots")->heat);
+    for (const char* id : {"threading", "uarch-exploration", "memory-access"}) CHECK_FALSE(vtune::findAnalysis(id)->heat);
+}
+
+TEST_CASE("レポートの引数") {
+    CHECK(vtune::reportArgs(L"C:\\r\\hs", L"C:\\r\\hs.heat.csv") ==
+          L"-report hotspots -result-dir \"C:\\r\\hs\" -group-by source-file-path,source-line -format csv -report-output \"C:\\r\\hs.heat.csv\"");
+}
+
+TEST_CASE("レポートの CSV を読む (実際の出力)") {
+    // vtune -report hotspots -group-by source-file-path,source-line -format csv の出力。区切りはタブ
+    const std::wstring csv =
+        L"Source File Path\tSource File\tSource Line\tCPU Time\tCPU Time:Effective Time\tCPU Time:Spin Time\tCPU Time:Overhead Time\r\n"
+        L"C:\\p\\busy.cpp\tbusy.cpp\t4\t2.808756\t2.808756\t0.0\t0.0\r\n"
+        L"C:\\p\\busy.cpp\tbusy.cpp\t5\t0,5\t0.5\t0.0\t0.0\r\n"  // 小数点がカンマ
+        L"\tunknown\t7\t1.0\t1\t0\t0\r\n"                          // ファイルが空 → 飛ばす
+        L"C:\\p\\busy.cpp\tbusy.cpp\t0\t1.0\t1\t0\t0\r\n"          // 行が 0 → 飛ばす
+        L"C:\\p\\busy.cpp\tbusy.cpp\tx\t1.0\t1\t0\t0\r\n"          // 行が数でない → 飛ばす
+        L"C:\\p\\busy.cpp\tbusy.cpp\t9\t0.0\t0\t0\t0\r\n"          // 時間が 0 → 飛ばす
+        L"short\trow\r\n";
+    const auto rows = vtune::parseHotspotsCsv(csv);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].file == L"C:\\p\\busy.cpp");
+    CHECK(rows[0].line == 4);
+    CHECK(rows[0].seconds == doctest::Approx(2.808756));
+    CHECK(rows[1].line == 5);
+    CHECK(rows[1].seconds == doctest::Approx(0.5));
+
+    CHECK(vtune::parseHotspotsCsv(L"\xFEFF" + csv).size() == 2);  // BOM つき
+    CHECK(vtune::parseHotspotsCsv(L"Source File\tSource Line\tCPU Time\r\nbusy.cpp\t4\t1.0\r\n").empty());  // フルパスの列がない
+    CHECK(vtune::parseHotspotsCsv(L"").empty());
+}
+
+TEST_CASE("熱量の色") {
+    CHECK(vtune::heatColor(1) == 0x4A3E22);
+    CHECK(vtune::heatColor(10) == 0x9A3024);
+    CHECK(vtune::heatColor(0) == vtune::heatColor(1));    // 範囲外は端に丸める
+    CHECK(vtune::heatColor(99) == vtune::heatColor(10));
+    for (int l = 2; l <= 10; ++l) CHECK((vtune::heatColor(l) >> 16) > (vtune::heatColor(l - 1) >> 16));  // 濃くなるほど赤い
+    std::set<uint32_t> distinct;
+    for (int l = 1; l <= 10; ++l) distinct.insert(vtune::heatColor(l));
+    CHECK(distinct.size() == 10);  // エディタの背景色の枠 (10 色) にちょうど入る
+}
+
+TEST_CASE("パスが中にあるか") {
+    CHECK(vtune::isUnder(L"C:\\Proj\\src\\a.cpp", L"c:/proj"));
+    CHECK(vtune::isUnder(L"C:\\proj\\a.cpp", L"C:\\proj\\"));
+    CHECK_FALSE(vtune::isUnder(L"C:\\project\\a.cpp", L"C:\\proj"));  // 名前の途中までの一致は違う
+    CHECK_FALSE(vtune::isUnder(L"C:\\proj", L"C:\\proj"));
+    CHECK_FALSE(vtune::isUnder(L"C:\\x\\a.cpp", L""));
+}
+
+TEST_CASE("行別の時間から、ファイルごとの色を作る") {
+    const std::vector<vtune::HotLine> in = {{L"C:\\p\\a.cpp", 10, 4.0},   // 一番熱い
+                                            {L"C:\\p\\a.cpp", 11, 1.0},   // 25%
+                                            {L"c:/p/A.cpp", 10, 0.0001},     // 同じファイルの同じ行は足す (区切りと大文字小文字は区別しない)
+                                            {L"C:\\p\\a.cpp", 12, 0.04},  // 1% → 付けない
+                                            {L"C:\\p\\b.cpp", 3, 0.5},
+                                            {L"C:\\Program Files\\vc\\vector", 99, 9.0}};  // プロジェクトの外
+    const auto heat = vtune::buildHeat(in, L"C:\\p");
+    REQUIRE(heat.size() == 2);
+    REQUIRE(heat[0].file == L"C:\\p\\a.cpp");
+    REQUIRE(heat[0].lines.size() == 2);
+    CHECK(heat[0].lines[0] == std::pair<int, uint32_t>{10, vtune::heatColor(10)});  // 一番熱い → 10 段階目
+    CHECK(heat[0].lines[1] == std::pair<int, uint32_t>{11, vtune::heatColor(5)});   // 25% → sqrt = 0.5 → 5 段階目
+    CHECK(heat[1].file == L"C:\\p\\b.cpp");
+    CHECK(heat[1].lines[0].second == vtune::heatColor(4));  // 0.5 / 4 = 12.5% → sqrt = 0.35 → 4 段階目
+
+    // プロジェクトの外を含めると、外の行が一番熱い基準になる
+    const auto all = vtune::buildHeat(in, L"");
+    CHECK(all.size() == 3);
+
+    CHECK(vtune::buildHeat({}, L"C:\\p").empty());
+    CHECK(vtune::buildHeat({{L"C:\\x\\a.cpp", 1, 1.0}}, L"C:\\p").empty());  // 全部外
 }

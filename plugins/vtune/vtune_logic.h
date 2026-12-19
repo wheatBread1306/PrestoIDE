@@ -2,8 +2,11 @@
 #pragma once
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cwctype>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,13 +22,14 @@ struct Analysis {
     std::string_view collect;    // vtune -collect の引数
     std::string_view label;
     bool elevate;
+    bool heat;  // 結果の行別の CPU 時間を、エディタの行の背景に出せる (vtune -report hotspots が使える解析)
 };
 
 inline constexpr Analysis kAnalyses[] = {
-    {"hotspots", "hotspots", "Hotspots", false},
-    {"threading", "threading", "Threading", false},
-    {"uarch-exploration", "uarch-exploration", "Microarchitecture Exploration", true},
-    {"memory-access", "memory-access", "Memory Access", true},
+    {"hotspots", "hotspots", "Hotspots", false, true},
+    {"threading", "threading", "Threading", false, false},
+    {"uarch-exploration", "uarch-exploration", "Microarchitecture Exploration", true, false},
+    {"memory-access", "memory-access", "Memory Access", true, false},
 };
 
 inline const Analysis* findAnalysis(std::string_view commandId) {
@@ -93,6 +97,131 @@ inline std::wstring collectArgs(const Analysis& a, const CollectPaths& p) {
 inline std::wstring cmdParameters(const Analysis& a, const CollectPaths& p) {
     return L"/d /s /c \"" + quoted(p.vtuneExe) + L" " + collectArgs(a, p) +
            L" || (echo. & echo VTune failed. Press any key to close. & pause >nul & exit /b 1)\"";
+}
+
+// ---- 行の熱量 (エディタの行の背景) ----
+
+// 結果の行別の CPU 時間を CSV にするコマンドの引数 (vtune.exe の名前の後ろ)。
+// 区切りはタブ。Source File Path はフルパス (Source File は名前だけで、同名のファイルを区別できない)
+inline std::wstring reportArgs(const std::wstring& resultDir, const std::wstring& csvPath) {
+    return L"-report hotspots -result-dir " + quoted(resultDir) + L" -group-by source-file-path,source-line -format csv -report-output " +
+           quoted(csvPath);
+}
+
+struct HotLine {
+    std::wstring file;
+    int line = 0;  // 1 始まり
+    double seconds = 0.0;
+};
+
+// vtune -report のタブ区切りの出力を読む。列は見出しの名前で探す (Source File Path / Source Line / CPU Time)。
+// 読めない行は飛ばす。必要な列がなければ空
+inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
+    std::vector<HotLine> out;
+    if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
+    const auto cells = [](std::wstring_view line) {
+        std::vector<std::wstring_view> v;
+        for (size_t start = 0;;) {
+            const size_t tab = line.find(L'\t', start);
+            v.push_back(line.substr(start, tab == std::wstring_view::npos ? std::wstring_view::npos : tab - start));
+            if (tab == std::wstring_view::npos) break;
+            start = tab + 1;
+        }
+        return v;
+    };
+    int colFile = -1, colLine = -1, colTime = -1;
+    bool header = true;
+    for (size_t pos = 0; pos < text.size();) {
+        size_t end = text.find(L'\n', pos);
+        if (end == std::wstring_view::npos) end = text.size();
+        std::wstring_view row = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (!row.empty() && row.back() == L'\r') row.remove_suffix(1);
+        if (row.empty()) continue;
+        const auto c = cells(row);
+        if (header) {
+            header = false;
+            for (size_t i = 0; i < c.size(); ++i) {
+                if (c[i] == L"Source File Path") colFile = static_cast<int>(i);
+                else if (c[i] == L"Source Line") colLine = static_cast<int>(i);
+                else if (c[i] == L"CPU Time") colTime = static_cast<int>(i);
+            }
+            if (colFile < 0 || colLine < 0 || colTime < 0) return {};
+            continue;
+        }
+        const size_t need = static_cast<size_t>(std::max({colFile, colLine, colTime})) + 1;
+        if (c.size() < need) continue;
+        const auto number = [](std::wstring_view w) -> std::optional<double> {
+            std::string s;
+            for (const wchar_t ch : w) s.push_back(ch == L',' ? '.' : ch < 128 ? static_cast<char>(ch) : '?');  // 小数点がカンマの地域にも対応
+            double v = 0.0;
+            const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+            if (r.ec != std::errc{} || r.ptr != s.data() + s.size()) return std::nullopt;
+            return v;
+        };
+        const auto line = number(c[static_cast<size_t>(colLine)]);
+        const auto secs = number(c[static_cast<size_t>(colTime)]);
+        if (c[static_cast<size_t>(colFile)].empty() || !line || !secs || *line < 1 || *secs <= 0.0) continue;
+        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), static_cast<int>(*line), *secs});
+    }
+    return out;
+}
+
+inline constexpr int kHeatLevels = 10;
+
+// 熱量の段階 (1 が一番薄い、10 が一番濃い) の背景色。暗い編集画面で、文字が読める濃さの範囲で、黄土色から赤茶色へ
+inline uint32_t heatColor(int level) {
+    level = std::clamp(level, 1, kHeatLevels);
+    constexpr int lo[3] = {0x4A, 0x3E, 0x22}, hi[3] = {0x9A, 0x30, 0x24};
+    const int t = level - 1, n = kHeatLevels - 1;
+    uint32_t rgb = 0;
+    for (int i = 0; i < 3; ++i) rgb = rgb << 8 | static_cast<uint32_t>(lo[i] + (hi[i] - lo[i]) * t / n);
+    return rgb;
+}
+
+struct FileHeat {
+    std::wstring file;
+    std::vector<std::pair<int, uint32_t>> lines;  // 行 (1 始まり) と背景色。行の順
+};
+
+inline std::wstring slashed(std::wstring s) {
+    for (auto& c : s) c = c == L'\\' ? L'/' : static_cast<wchar_t>(std::towlower(c));
+    return s;
+}
+
+// path が root の中か (大文字小文字と区切りは区別しない)
+inline bool isUnder(const std::wstring& path, const std::wstring& root) {
+    std::wstring r = slashed(root);
+    while (!r.empty() && r.back() == L'/') r.pop_back();
+    const std::wstring p = slashed(path);
+    return !r.empty() && p.size() > r.size() && p.compare(0, r.size(), r) == 0 && p[r.size()] == L'/';
+}
+
+// 行別の CPU 時間から、ファイルごとの背景色を作る。
+// 同じ行の時間は足す。root が空でなければ、その中のファイルだけ (標準ライブラリなどの行は色を付けても役に立たない)。
+// 一番熱い行を 1 として、割合の平方根を 10 段階にする (薄い行も見える)。minFraction 未満の行は付けない
+inline std::vector<FileHeat> buildHeat(const std::vector<HotLine>& lines, const std::wstring& root, double minFraction = 0.02) {
+    std::map<std::wstring, std::pair<std::wstring, std::map<int, double>>> byFile;  // 区別用の名前 → (元の名前, 行 → 時間)
+    double top = 0.0;
+    for (const auto& l : lines) {
+        if (!root.empty() && !isUnder(l.file, root)) continue;
+        auto& entry = byFile[slashed(l.file)];
+        if (entry.first.empty()) entry.first = l.file;
+        top = std::max(top, entry.second[l.line] += l.seconds);
+    }
+    std::vector<FileHeat> out;
+    if (top <= 0.0) return out;
+    for (const auto& [key, entry] : byFile) {
+        FileHeat fh{entry.first, {}};
+        for (const auto& [line, secs] : entry.second) {
+            const double f = secs / top;
+            if (f < minFraction) continue;
+            const int level = std::clamp(static_cast<int>(std::ceil(std::sqrt(f) * kHeatLevels)), 1, kHeatLevels);
+            fh.lines.emplace_back(line, heatColor(level));
+        }
+        if (!fh.lines.empty()) out.push_back(std::move(fh));
+    }
+    return out;
 }
 
 // ---- 失敗の理由 ----

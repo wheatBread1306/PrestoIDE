@@ -210,6 +210,9 @@ Run one of these from **≡ → Plugins**:
 - **VTune: Hotspots** and **VTune: Threading** run as you.
 - **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only that one run is started with those rights: the plugin runs a second copy of `presto-vtune.exe`, which starts `vtune.exe` and writes its output to a `.log` file next to the result. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled. If the run fails, the message shows VTune's own error.
 - **VTune: Open Last Result** opens the newest result again.
+- **VTune: Show Last Result as Line Colors** and **VTune: Clear Line Colors**: see below.
+
+Hot lines: when **Hotspots** finishes, the CPU time of each source line is shown as a background color in the editor, from dull yellow-brown (a little) to red-brown (the hottest line), in 10 steps, and on the strip at the right edge of the editor. It uses `vtune -report hotspots` on the result, so it takes a few seconds after VTune opens. Only files inside the project folder get colors, and lines under 2% of the hottest line are left out. The colors follow the text when you edit, but they are from the run, so run again after you change the code. They go away when you choose **Clear Line Colors** or stop the plugin; **Show Last Result as Line Colors** brings them back. (The other analyses open in VTune only.)
 
 What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.
 

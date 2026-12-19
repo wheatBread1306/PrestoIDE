@@ -7,6 +7,8 @@
     { "id": "threading", "title": "VTune: Threading" },
     { "id": "uarch-exploration", "title": "VTune: Microarchitecture Exploration (管理者権限)" },
     { "id": "memory-access", "title": "VTune: Memory Access (管理者権限)" },
-    { "id": "open-last", "title": "VTune: 前回の結果を開く" }
+    { "id": "open-last", "title": "VTune: 前回の結果を開く" },
+    { "id": "heat-last", "title": "VTune: 前回の結果を行の色で表示" },
+    { "id": "heat-clear", "title": "VTune: 行の色を消す" }
   ]
 }
