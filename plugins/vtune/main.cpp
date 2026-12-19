@@ -1,6 +1,7 @@
 // VTune プラグイン: ビルドした exe を Intel VTune Profiler で計測し、結果を VTune GUI で開く。
 // 画面は持たない (メッセージ専用のウィンドウだけ)。PrestoIDE 本体は通常権限のまま動く。
-// 管理者権限が要る解析 (メモリー消費など) は、このプラグインが vtune.exe だけを runas で起動する (UAC の確認が出る)。
+// 管理者権限が要る解析は、このプラグイン自身を --elevated-run で runas 起動し、昇格した側が vtune.exe を動かす (UAC の確認が出る)。
+// 昇格するのはその実行だけで、PrestoIDE とこのプラグイン本体は通常権限のまま。
 #include <windows.h>
 #include <shellapi.h>
 
@@ -26,6 +27,7 @@ struct Finished {
     fs::path resultDir;
     std::string label;
     DWORD exitCode = 0;
+    fs::path logPath;  // 昇格して動かしたときの VTune の出力。失敗の理由を取り出す
 };
 
 struct App {
@@ -155,13 +157,18 @@ struct Launched {
     DWORD error = 0;  // 起動できなかったときの Win32 エラー
 };
 
-// 管理者権限が要る解析は vtune.exe を直接 runas で起動する (UAC の確認の表示も vtune.exe の名前で出る)。
+// 管理者権限が要る解析は、このプラグイン自身を --elevated-run で runas 起動する。昇格した側が vtune.exe を動かし、
+// 出力をログに残して終わる (昇格した vtune.exe のコンソールは終了と同時に消えるので、失敗の理由が読めないため)。
 // 要らない解析は cmd 経由で起動し、失敗したときにコンソールを閉じずにメッセージを読めるようにする
-Launched launch(const vtune::Analysis& a, const vtune::CollectPaths& p) {
+Launched launch(const vtune::Analysis& a, const vtune::CollectPaths& p, const std::wstring& logPath) {
     std::wstring file, params;
     if (a.elevate) {
-        file = p.vtuneExe;
-        params = vtune::collectArgs(a, p);
+        wchar_t self[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        file = self;
+        params = std::wstring(vtune::kHelperSwitch) + L" " + vtune::quoted(logPath) + L" " + vtune::quoted(p.vtuneExe) + L" " +
+                 vtune::quoted(std::wstring(a.commandId.begin(), a.commandId.end())) + L" " + vtune::quoted(p.resultDir) + L" " +
+                 vtune::quoted(p.workDir) + L" " + vtune::quoted(p.exe) + L" " + vtune::quoted(p.sourceDir);
     } else {
         file = env(L"ComSpec");
         if (file.empty()) file = L"cmd.exe";
@@ -216,7 +223,8 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
         }
     }
 
-    const Launched l = launch(a, p);
+    const std::wstring logPath = a.elevate ? dir.wstring() + L".log" : std::wstring();
+    const Launched l = launch(a, p, logPath);
     if (!l.process) {
         if (l.error == ERROR_CANCELLED) app.plugin.notify("管理者権限の確認が取り消されたため、計測しませんでした", "warning");
         else app.plugin.notify("VTune を起動できませんでした (エラー " + std::to_string(l.error) + ")", "error");
@@ -226,9 +234,9 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
     app.running = true;
     app.plugin.notify(std::string(a.label) + " の計測を始めます: " + target->name, "info");
     // 終わるまで待つのは別スレッド。終わったら UI スレッドへ知らせる
-    std::thread([hwnd = app.hwnd, h = l.process, dir, label = std::string(a.label)] {
+    std::thread([hwnd = app.hwnd, h = l.process, dir, label = std::string(a.label), logPath] {
         WaitForSingleObject(h, INFINITE);
-        auto* done = new Finished{dir, label, 1};
+        auto* done = new Finished{dir, label, 1, logPath};
         GetExitCodeProcess(h, &done->exitCode);
         CloseHandle(h);
         if (!PostMessageW(hwnd, kMsgDone, 0, reinterpret_cast<LPARAM>(done))) delete done;
@@ -238,7 +246,14 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
 void onFinished(App& app, const Finished& f) {
     app.running = false;
     if (f.exitCode != 0 || !pathExists(f.resultDir)) {
-        app.plugin.notify(f.label + " の計測に失敗しました (終了コード " + std::to_string(f.exitCode) + ")", "error");
+        std::string reason;
+        if (!f.logPath.empty()) {
+            std::ifstream in(f.logPath, std::ios::binary);
+            reason = vtune::failureReason(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+        }
+        app.plugin.notify(f.label + " の計測に失敗しました" + (reason.empty() ? "" : ": " + reason) + " (終了コード " +
+                              std::to_string(f.exitCode) + ")",
+                          "error");
         return;
     }
     saveLast(f.resultDir);
@@ -289,9 +304,57 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// 昇格して呼ばれたときの動き: --elevated-run <ログ> <vtune.exe> <解析> <結果> <作業フォルダー> <exe> <ソース>。
+// vtune.exe を (画面なしで) 動かし、出力をログに書いて、vtune の終了コードで終わる。
+// 受け付けるのは vtune.exe と表にある解析だけ。ログと結果は、結果の置き場所の形をしたパスだけ (昇格した書き込みの行き先を絞る)
+int runElevated(int argc, wchar_t** argv) {
+    if (argc != 9) return 2;
+    const fs::path logPath = argv[2], vtuneExe = argv[3], resultDir = argv[5];
+    const vtune::Analysis* a = vtune::findAnalysis(toUtf8(argv[4]));
+    if (!a || !vtune::isVtuneExe(vtuneExe) || !pathExists(vtuneExe) || !logPath.is_absolute() || logPath.extension() != L".log" ||
+        !resultDir.is_absolute() || !vtune::looksLikeResultsPath(logPath) || !vtune::looksLikeResultsPath(resultDir))
+        return 2;
+    const vtune::CollectPaths p{vtuneExe.wstring(), argv[7], resultDir.wstring(), argv[6], argv[8]};
+    for (const auto* s : {&p.exe, &p.workDir, &p.sourceDir})
+        if (vtune::unsafeForCmd(*s)) return 2;
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE log = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    if (log == INVALID_HANDLE_VALUE || nul == INVALID_HANDLE_VALUE) return 3;
+
+    STARTUPINFOW si{sizeof(si)};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = log;
+    si.hStdError = log;
+    std::wstring cmd = vtune::quoted(p.vtuneExe) + L" " + vtune::collectArgs(*a, p);
+    PROCESS_INFORMATION pi{};
+    DWORD code = 4;
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, p.workDir.c_str(), &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        const std::string msg = "Error: could not start vtune.exe (" + std::to_string(GetLastError()) + ")\n";
+        DWORD wrote = 0;
+        WriteFile(log, msg.data(), static_cast<DWORD>(msg.size()), &wrote, nullptr);
+    }
+    CloseHandle(log);
+    CloseHandle(nul);
+    return static_cast<int>(code);
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    if (wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); argv && argc > 1 && vtune::kHelperSwitch == argv[1]) {
+        const int code = runElevated(argc, argv);
+        LocalFree(argv);
+        return code;
+    }
     App app;
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;

@@ -91,3 +91,34 @@ TEST_CASE("vtune の引数") {
     CHECK(vtune::unsafeForCmd(L"C:\\100%\\a.exe"));
     CHECK_FALSE(vtune::unsafeForCmd(L"C:\\my app\\a.exe"));
 }
+
+TEST_CASE("失敗の理由を VTune の出力から取り出す") {
+    // 実際の出力 (サンプリングドライバーがないとき)。Error の行だけを取り、先頭の "vtune: Error:" は省く
+    const std::string log =
+        "vtune: Error:  Cannot enable Hardware Event-Based Sampling or Hardware Tracing. Please check the following:\r\n"
+        "        \r\n"
+        "           * Check that the Sampling Driver is loaded.\r\n"
+        "           * Run the product as administrator to collect hardware events.\r\n";
+    CHECK(vtune::failureReason(log) == "Cannot enable Hardware Event-Based Sampling or Hardware Tracing. Please check the following:");
+
+    // Error の行がなければ、最後の空でない行
+    CHECK(vtune::failureReason("collecting\nsomething stopped\n\n") == "something stopped");
+    CHECK(vtune::failureReason("").empty());
+
+    // 3 行まで。ASCII 以外は ? にする (通知は UTF-8 の JSON)
+    CHECK(vtune::failureReason("Error: a\nError: b\nError: c\nError: d\n") == "Error: a / Error: b / Error: c");
+    CHECK(vtune::failureReason("Error: \xE3\x81\x82\n") == "Error: ???");
+    CHECK(vtune::failureReason(std::string(1000, 'x') + " error").size() <= 300);
+}
+
+TEST_CASE("昇格して動かす呼び出しが受け付けるパス") {
+    CHECK(vtune::looksLikeResultsPath(L"C:\\Users\\a\\AppData\\Local\\wheatBread1306\\PrestoIDE\\vtune\\app\\hotspots-1.log"));
+    CHECK(vtune::looksLikeResultsPath(L"C:\\x\\WHEATBREAD1306\\prestoide\\VTUNE\\r"));
+    CHECK_FALSE(vtune::looksLikeResultsPath(L"C:\\Windows\\evil.log"));
+    CHECK_FALSE(vtune::looksLikeResultsPath(L"C:\\wheatBread1306\\vtune\\PrestoIDE\\x.log"));  // 順番が違う
+    CHECK_FALSE(vtune::looksLikeResultsPath(L"C:\\wheatBread1306\\PrestoIDE\\vtune\\..\\..\\x.log"));  // .. で抜ける
+
+    CHECK(vtune::isVtuneExe(L"C:\\Program Files\\Intel\\vtune\\bin64\\VTUNE.EXE"));
+    CHECK_FALSE(vtune::isVtuneExe(L"C:\\Windows\\System32\\cmd.exe"));
+    CHECK_FALSE(vtune::isVtuneExe(L"vtune.exe"));  // 相対パスは受けない
+}
