@@ -4,8 +4,12 @@
 計測が終わると VTune の画面が開くので、このテストが始めたあとに起動した vtune の画面とバックエンドは、終わりに閉じる。
 python tests/gui/check_u45.py --dir build
 """
+import base64
 import json
 import os
+import socket
+import struct
+import urllib.request
 import shutil
 import subprocess
 import sys
@@ -55,6 +59,7 @@ plugin = data / "plugins" / "vtune"
 (plugin / "bin").mkdir(parents=True)
 shutil.copy2(ROOT / "plugins/vtune/plugin.json", plugin / "plugin.json")
 shutil.copy2(exe.parent / "presto-vtune.exe", plugin / "bin/presto-vtune.exe")
+shutil.copytree(ROOT / "plugins/vtune/web", plugin / "web")
 
 started = datetime.now()
 
@@ -67,12 +72,76 @@ def close_vtune_started_after_test():
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
 
 
+CDP_PORT = 9341
+
+
+class Page:
+    """結果画面 (WebView2) を、リモートデバッグ (CDP) で操作する。WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS でポートを開けておく。"""
+
+    def __init__(self):
+        deadline = time.time() + 30
+        target = None
+        while time.time() < deadline and not target:
+            try:
+                targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json", timeout=2))
+                target = next((t for t in targets if t.get("type") == "page" and "vtune.plugin" in t.get("url", "")), None)
+            except OSError:
+                pass
+            if not target:
+                time.sleep(0.5)
+        if not target:
+            raise RuntimeError("結果画面のページが見つからない")
+        path = "/" + target["webSocketDebuggerUrl"].split("/", 3)[3]
+        self.sock = socket.create_connection(("127.0.0.1", CDP_PORT), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{CDP_PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += self.sock.recv(1)
+        self.next_id = 0
+
+    def _recv(self, n):
+        buf = b""
+        while len(buf) < n:
+            part = self.sock.recv(n - len(buf))
+            if not part:
+                raise RuntimeError("CDP が切れた")
+            buf += part
+        return buf
+
+    def _frame(self):
+        b1, b2 = self._recv(2)
+        n = b2 & 0x7F
+        if n == 126:
+            n = struct.unpack("!H", self._recv(2))[0]
+        elif n == 127:
+            n = struct.unpack("!Q", self._recv(8))[0]
+        return self._recv(n)
+
+    def eval(self, expression):
+        self.next_id += 1
+        payload = json.dumps({"id": self.next_id, "method": "Runtime.evaluate", "params": {"expression": expression, "returnByValue": True}}).encode()
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        n = len(payload)
+        header += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack("!H", n)
+        self.sock.sendall(bytes(header) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+        while True:
+            m = json.loads(self._frame())
+            if m.get("id") == self.next_id:
+                return m["result"]["result"].get("value")
+
+    def close(self):
+        self.sock.close()
+
+
 def bg(s):
     return {b["line"]: b["rgb"] for b in s["backgrounds"]}
 
 
 try:
-    with App(exe, data, arg=str(proj)) as app:
+    with App(exe, data, arg=str(proj), extra_env={"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={CDP_PORT}"}) as app:
         def build():
             app.open(main_cpp, 0, 0)
             app.wait("構成", lambda s: s["build"]["state"] in ("ready", "failed") and s, 120)
@@ -93,7 +162,33 @@ try:
             c.ok("一番 CPU 時間が長い行 (ループの中の x += 1.0 / i) が一番濃い", got.get(HOT) is not None and got[HOT] == max(got.values(), key=lambda v: v >> 16), (HOT, got))
             c.ok("色は 10 色以内", len(set(got.values())) <= 10, got)
             c.ok("右端の帯にも出る", s["overview"]["backgrounds"] == len(got), s["overview"])
+            time.sleep(3)  # 結果画面 (WebView2) が描かれるのを待つ
             app.shot("vtune-heat")
+
+        def result_screen():
+            page = Page()
+            try:
+                deadline = time.time() + 20
+                while time.time() < deadline and page.eval("document.querySelectorAll('.row').length") != 2:
+                    time.sleep(0.5)
+                c.ok("結果画面に、色を付けた 2 行が並ぶ", page.eval("document.querySelectorAll('.row').length") == 2)
+                c.ok("ファイル名が出る", "main.cpp" in (page.eval("document.querySelector('.file-head .name').textContent") or ""))
+                c.ok("一番長い行のソースが出る", "x += 1.0 / i" in (page.eval("document.querySelector('.row .src').textContent") or ""))
+                c.ok("全体の CPU 時間が出る", "CPU 時間" in (page.eval("document.querySelector('.sub').textContent") or ""))
+                # 行をクリックすると、エディタでその行が開く
+                app.ask("caret", line=0, col=0)
+                app.wait("カーソルを先頭へ", lambda s: s["caret"]["line"] == 0 and s, 10)
+                page.eval("document.querySelector('.row').click()")
+                s = app.wait("クリックした行へ飛ぶ", lambda s: s["caret"]["line"] == HOT and s, 15)
+                c.ok("結果画面の行をクリックすると、エディタでその行が開く", s["caret"]["line"] == HOT, s["caret"])
+                # 「エディタの行に色を付ける」を切ると色が消え、もう一度で戻る
+                page.eval("document.querySelector('.tools .btn').click()")
+                app.wait("ボタンで色が消える", lambda s: not s["backgrounds"] and s, 20)
+                page.eval("document.querySelector('.tools .btn').click()")
+                app.wait("ボタンで色が戻る", lambda s: s["backgrounds"] and s, 20)
+                c.ok("ボタンで行の色を消す・付けるができる", True)
+            finally:
+                page.close()
 
         def clear_and_again():
             app.command("plugin.vtune.heat-clear")
@@ -106,6 +201,7 @@ try:
         c.step("build", build)
         c.step("menu", menu)
         c.step("heat", heat)
+        c.step("result_screen", result_screen)
         c.step("clear_and_again", clear_and_again)
         c.step("閉じる", lambda: app.close(10))
 finally:

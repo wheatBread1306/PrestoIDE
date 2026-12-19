@@ -205,18 +205,22 @@ The language server and the debugger are `csharp-ls` and `netcoredbg`, both MIT-
 
 ### VTune
 
-Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program you build with Intel VTune Profiler (C and C++) and opens the result in the VTune GUI. PrestoIDE does not include VTune: install Intel VTune Profiler (oneAPI) yourself.
+Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program you build with Intel VTune Profiler (C and C++). For **Hotspots** it shows the result in its own tab, and the other analyses open in the VTune GUI. PrestoIDE does not include VTune: install Intel VTune Profiler (oneAPI) yourself.
 
 Run one of these from **≡ → Plugins**:
 
 - **VTune: Hotspots** and **VTune: Threading** run as you.
 - **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only that one run is started with those rights: the plugin runs a second copy of `presto-vtune.exe`, which starts `vtune.exe` and writes its output to a `.log` file next to the result. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled. If the run fails, the message shows VTune's own error.
-- **VTune: Open Last Result** opens the newest result again.
-- **VTune: Show Last Result as Line Colors** and **VTune: Clear Line Colors**: see below.
+- **VTune: Open Last Result** opens the newest result in the VTune GUI.
+- **VTune: Show Last Result** shows the newest result in the result tab again, with the line colors. **VTune: Clear Line Colors** removes the colors.
 
-Time per line: when **Hotspots** finishes, the CPU time of each source line is shown as a background color in the editor, from dull yellow-brown (a little) to red-brown (the line that uses the most CPU time), in 10 steps, and on the strip at the right edge of the editor. It uses `vtune -report hotspots` on the result, so it takes a few seconds after VTune opens. Only files inside the project folder get colors, and lines under 2% of the hottest line are left out. The colors follow the text when you edit, but they are from the run, so run again after you change the code. They go away when you choose **Clear Line Colors** or stop the plugin; **Show Last Result as Line Colors** brings them back. (The other analyses open in VTune only.)
+Result tab (Hotspots): when the run finishes, the tab **VTune: Result** opens next to the editor. It lists the files of your project from the one that used the most CPU time, and under each file its lines in the same order, with the share of the whole run, the seconds, and the source text. Click a line to open it in the editor. Click a file to fold it, and use the box at the top to filter files. **Open in VTune** opens the same result in the VTune GUI. VTune itself is not opened by itself for Hotspots; if the tab cannot be made, VTune opens instead and a message gives the reason.
 
-What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.
+The same lines are colored in the editor, from dull yellow-brown (a little) to red-brown (the most CPU time), in 10 steps, and on the strip at the right edge of the editor. The button **Color the lines in the editor** turns this on and off. Only files inside the project folder are listed and colored, and lines under 2% of the busiest line are left out. The data comes from `vtune -report hotspots`, so the tab appears a few seconds after the run. The colors follow the text when you edit, but they are from the run, so run again after you change the code. Closing the tab stops the plugin and removes the colors.
+
+The tab is a web page (HTML, CSS and JavaScript with Preact and htm, no build step) in `plugins/vtune/web/`, shown with WebView2 inside the plugin's own window and attached with `presto_attachWindow`. It needs the WebView2 Runtime, which Windows 11 includes.
+
+What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. The result shows when the run finishes, and a message tells you if it failed.
 
 Where things are:
 

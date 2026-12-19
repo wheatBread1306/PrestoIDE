@@ -1,15 +1,21 @@
 // VTune プラグイン: ビルドした exe を Intel VTune Profiler で計測し、結果を VTune GUI で開く。
-// Hotspots は、行別の CPU 時間をエディタの行の背景色にも出す。
-// 画面は持たない (メッセージ専用のウィンドウだけ)。PrestoIDE 本体は通常権限のまま動く。
+// Hotspots は、結果を自前の画面 (WebView2。ファイルごと、CPU 時間の長い順) で見せ、行別の CPU 時間をエディタの行の背景色にも出す。
+// 画面の行をクリックするとエディタでその行を開く。VTune の画面は「VTune で開く」から。画面のタブを閉じるとプラグインが止まり、色も消える。
+// ほかの解析は、これまでどおり VTune の画面で開く。PrestoIDE 本体は通常権限のまま動く。
 // 管理者権限が要る解析は、このプラグイン自身を --elevated-run で runas 起動し、昇格した側が vtune.exe を動かす (UAC の確認が出る)。
 // 昇格するのはその実行だけで、PrestoIDE とこのプラグイン本体は通常権限のまま。
 #include <windows.h>
 #include <shellapi.h>
+#include <wrl/client.h>
+#include <wrl/event.h>
+
+#include "WebView2.h"
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,6 +24,8 @@
 #include "vtune_logic.h"
 
 namespace fs = std::filesystem;
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
 
 namespace {
 
@@ -34,8 +42,21 @@ struct Finished {
 };
 
 struct HeatResult {  // 行の色を作る仕事の結果 (別スレッドから UI スレッドへ渡す)
-    std::vector<vtune::FileHeat> files;
+    std::vector<vtune::FileHeat> files;    // エディタの行の色
+    std::vector<vtune::HotFile> summary;   // 結果画面に出すもの
+    std::wstring root;
+    double total = 0.0;                    // 計測全体の CPU 時間
     std::string error;  // 空でなければ失敗
+};
+
+struct ResultView {  // 結果画面 (WebView2)。エディタのタブに埋め込む
+    HWND wnd = nullptr;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> web;
+    bool attached = false;
+    bool pageReady = false;     // ページが「準備できた」と知らせてきた
+    std::wstring pageJson;      // 最後に送るデータ (ページの準備ができたら送る)
+    std::set<std::wstring> files;  // 画面から開いてよいファイル (小文字・スラッシュ区切り)
 };
 
 struct App {
@@ -43,7 +64,13 @@ struct App {
     presto::Plugin plugin;
     bool running = false;  // 計測中。同時には 1 つだけ
     bool heatBusy = false;  // 行の色を作っている最中
+    bool heatFallback = false;  // 結果画面を作れなかったら VTune の画面で開く (計測の直後だけ)
+    bool colorsOn = false;
     fs::path guiExe;
+    fs::path lastResult;
+    std::vector<vtune::FileHeat> lastHeat;
+    HINSTANCE inst = nullptr;
+    ResultView view;
 };
 
 std::wstring toWide(const std::string& utf8) {
@@ -305,22 +332,58 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
     }).detach();
 }
 
+// 結果画面の各行に、その行のソースを入れる (字下げは落とす)
+void fillSourceText(std::vector<vtune::HotFile>& files) {
+    for (auto& f : files) {
+        const std::wstring all = toWideAuto(readFile(f.file));
+        std::vector<std::wstring_view> lines;
+        for (size_t pos = 0; pos <= all.size();) {
+            size_t end = all.find(L'\n', pos);
+            if (end == std::wstring::npos) end = all.size();
+            lines.emplace_back(all.data() + pos, end - pos);
+            pos = end + 1;
+        }
+        for (auto& r : f.rows) {
+            if (r.line < 1 || static_cast<size_t>(r.line) > lines.size()) continue;
+            std::wstring_view t = lines[static_cast<size_t>(r.line) - 1];
+            while (!t.empty() && (t.back() == L'\r' || t.back() == L' ' || t.back() == L'\t')) t.remove_suffix(1);
+            while (!t.empty() && (t.front() == L' ' || t.front() == L'\t')) t.remove_prefix(1);
+            r.text = std::wstring(t.substr(0, 200));
+        }
+    }
+}
+
+void ensureGuiExe(App& app) {
+    if (const fs::path bin = findVtuneBin(); !bin.empty()) app.guiExe = bin / L"vtune-gui.exe";
+}
+
+// 結果画面を作れなかった。計測の直後なら、代わりに VTune の画面で開く
+void heatFailed(App& app, const std::string& why) {
+    app.plugin.notify("結果画面を作れませんでした: " + why + (app.heatFallback ? "。VTune の画面で開きます" : ""), "warning");
+    if (app.heatFallback && !app.lastResult.empty()) {
+        ensureGuiExe(app);
+        openInGui(app, app.lastResult);
+    }
+}
+
 // 結果から行別の CPU 時間を取り出し (vtune -report)、エディタの行の背景色にする。時間がかかるので別スレッドで動かす
-void startHeat(App& app, const fs::path& resultDir) {
+void startHeat(App& app, const fs::path& resultDir, bool fallbackToGui) {
     if (app.heatBusy) {
-        app.plugin.notify("行の色を作っている最中です", "warning");
+        app.plugin.notify("結果画面を作っている最中です", "warning");
         return;
     }
+    app.lastResult = resultDir;
+    app.heatFallback = fallbackToGui;
     const fs::path bin = findVtuneBin();
     if (bin.empty()) {
-        app.plugin.notify("Intel VTune Profiler が見つかりません", "error");
+        heatFailed(app, "Intel VTune Profiler が見つかりません");
         return;
     }
     const std::wstring vtuneExe = (bin / L"vtune.exe").wstring();
     const std::wstring csv = resultDir.wstring() + L".heat.csv", logFile = resultDir.wstring() + L".heat.log";
     const std::wstring root = env(L"PRESTOIDE_PROJECT_ROOT");
     if (vtune::unsafeForCmd(vtuneExe) || vtune::unsafeForCmd(csv) || vtune::unsafeForCmd(resultDir.wstring())) {
-        app.plugin.notify("パスに \" または % が含まれるため、行の色を作れません", "error");
+        heatFailed(app, "パスに \" または % が含まれます");
         return;
     }
     app.heatBusy = true;
@@ -333,28 +396,220 @@ void startHeat(App& app, const fs::path& resultDir) {
             const std::string why = vtune::failureReason(readFile(logFile));
             result->error = (why.empty() ? std::string("vtune -report が失敗しました") : why) + " (終了コード " + std::to_string(code) + ")";
         } else {
-            result->files = vtune::buildHeat(vtune::parseHotspotsCsv(toWideAuto(readFile(csv))), root);
+            const auto rows = vtune::parseHotspotsCsv(toWideAuto(readFile(csv)));
+            result->files = vtune::buildHeat(rows, root);
+            result->summary = vtune::buildSummary(rows, root);
+            result->total = vtune::totalSeconds(rows);
+            result->root = root;
+            fillSourceText(result->summary);
         }
         if (!PostMessageW(hwnd, kMsgHeat, 0, reinterpret_cast<LPARAM>(result))) delete result;
     }).detach();
 }
 
-void onHeat(App& app, const HeatResult& r) {
-    app.heatBusy = false;
-    if (!r.error.empty()) {
-        app.plugin.notify("行の色を作れませんでした: " + r.error, "warning");
-        return;
-    }
+std::string percentText(double fraction) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.1f%%", fraction * 100.0);
+    return b;
+}
+
+// プロジェクトの中のファイルは、プロジェクトからの相対の名前にする
+std::wstring shortName(const std::wstring& file, const std::wstring& root) {
+    if (!vtune::isUnder(file, root)) return file;
+    size_t n = root.size();
+    while (n > 0 && (root[n - 1] == L'\\' || root[n - 1] == L'/')) --n;
+    return file.substr(n + 1);
+}
+
+// エディタの行の色を付ける・消す
+void applyColors(App& app, bool on) {
+    app.colorsOn = on;
     app.plugin.clearDecorations();  // 前の結果の色を消してから付ける
-    size_t lines = 0;
-    for (const auto& f : r.files) {
-        lines += f.lines.size();
+    if (!on) return;
+    for (const auto& f : app.lastHeat) {
         app.plugin.setDecorations(toUtf8(f.file), f.lines, [file = toUtf8(f.file)](bool ok, const presto::Json& res) {
             if (!ok) log("setDecorations failed: " + file + " " + presto::dumpJson(res));
         });
     }
-    if (lines == 0) app.plugin.notify("色を付ける行がありませんでした (プロジェクトの外のファイルだけか、計測が短すぎます)", "info");
-    else app.plugin.notify(std::to_string(lines) + " 行に CPU 時間の色を付けました (" + std::to_string(r.files.size()) + " ファイル)", "info");
+}
+
+std::wstring pageDataJson(const App& app, const HeatResult& r) {
+    presto::Json files = presto::Json::makeArray();
+    for (const auto& f : r.summary) {
+        presto::Json rows = presto::Json::makeArray();
+        for (const auto& row : f.rows)
+            rows.push(presto::Json::makeObject().set("line", row.line).set("seconds", row.seconds).set("fraction", row.fraction).set("text", toUtf8(row.text)));
+        files.push(presto::Json::makeObject()
+                       .set("path", toUtf8(f.file))
+                       .set("display", toUtf8(shortName(f.file, r.root)))
+                       .set("seconds", f.seconds)
+                       .set("fraction", f.fraction)
+                       .set("rows", std::move(rows)));
+    }
+    const std::wstring program = app.lastResult.parent_path().filename().wstring();
+    return toWide(presto::dumpJson(presto::Json::makeObject()
+                                       .set("type", "result")
+                                       .set("title", toUtf8(program.empty() ? app.lastResult.filename().wstring() : program))
+                                       .set("analysis", "Hotspots")
+                                       .set("total", r.total)
+                                       .set("colors", app.colorsOn)
+                                       .set("files", std::move(files))));
+}
+
+void postToPage(App& app, const std::wstring& json) {
+    if (app.view.web && app.view.pageReady && !json.empty()) app.view.web->PostWebMessageAsJson(json.c_str());
+}
+
+void onPageMessage(App& app, const std::string& text) {
+    presto::Json m;
+    if (!presto::parseJson(text, m)) return;
+    const std::string type = m["type"].asString();
+    if (type == "ready") {
+        app.view.pageReady = true;
+        postToPage(app, app.view.pageJson);
+    } else if (type == "open") {
+        const std::wstring file = toWide(m["file"].asString());
+        if (!app.view.files.count(vtune::slashed(file))) return;  // 一覧にないファイルは開かない
+        app.plugin.callTool("openFile", presto::Json::makeObject().set("filePath", m["file"].asString()).set("line", static_cast<int>(m["line"].asInt64())));
+    } else if (type == "openVtune") {
+        ensureGuiExe(app);
+        openInGui(app, app.lastResult);
+    } else if (type == "colors") {
+        applyColors(app, m["on"].asBool());
+    }
+}
+
+LRESULT CALLBACK viewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* app = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+    } else if (app && msg == WM_SIZE && app->view.controller) {
+        RECT rc{0, 0, LOWORD(lp), HIWORD(lp)};
+        app->view.controller->put_Bounds(rc);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// プラグインのフォルダーの web/ (presto-vtune.exe は bin/ の中にある)
+fs::path webDir() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return fs::path(buf).parent_path().parent_path() / L"web";
+}
+
+void setupWebView(App& app, ICoreWebView2Controller* c) {
+    ResultView& v = app.view;
+    v.controller = c;
+    c->get_CoreWebView2(&v.web);
+    if (ComPtr<ICoreWebView2Controller2> c2; SUCCEEDED(v.controller.As(&c2))) c2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 30, 31, 34});
+    if (ComPtr<ICoreWebView2Settings> st; SUCCEEDED(v.web->get_Settings(&st))) {
+        st->put_AreDefaultContextMenusEnabled(FALSE);
+        st->put_AreDevToolsEnabled(FALSE);
+        st->put_IsStatusBarEnabled(FALSE);
+        st->put_IsZoomControlEnabled(FALSE);
+    }
+    EventRegistrationToken token{};
+    v.web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([&app](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                       LPWSTR s = nullptr;
+                                       if (SUCCEEDED(args->TryGetWebMessageAsString(&s)) && s) {
+                                           onPageMessage(app, toUtf8(s));
+                                           CoTaskMemFree(s);
+                                       }
+                                       return S_OK;
+                                   }).Get(),
+                                   &token);
+    // この画面の外へは移動させない。新しいウィンドウも開かせない
+    v.web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                                      LPWSTR uri = nullptr;
+                                      if (SUCCEEDED(args->get_Uri(&uri)) && uri) {
+                                          if (std::wstring_view(uri).rfind(L"https://vtune.plugin/", 0) != 0) args->put_Cancel(TRUE);
+                                          CoTaskMemFree(uri);
+                                      }
+                                      return S_OK;
+                                  }).Get(),
+                                  &token);
+    v.web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                                      args->put_Handled(TRUE);
+                                      return S_OK;
+                                  }).Get(),
+                                  &token);
+    if (ComPtr<ICoreWebView2_3> w3; SUCCEEDED(v.web.As(&w3)))
+        w3->SetVirtualHostNameToFolderMapping(L"vtune.plugin", webDir().c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+    RECT rc{};
+    GetClientRect(v.wnd, &rc);
+    c->put_Bounds(rc);
+    c->put_IsVisible(TRUE);
+    v.web->Navigate(L"https://vtune.plugin/index.html");
+}
+
+void ensureView(App& app) {
+    ResultView& v = app.view;
+    if (!v.wnd) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = viewProc;
+        wc.hInstance = app.inst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = L"PrestoVtuneResult";
+        RegisterClassExW(&wc);
+        v.wnd = CreateWindowExW(0, wc.lpszClassName, L"VTune", WS_POPUP, 0, 0, 900, 600, nullptr, nullptr, app.inst, &app);
+        if (!pathExists(webDir() / L"index.html")) {
+            app.plugin.notify("結果画面のファイルが見つかりません: " + toUtf8((webDir() / L"index.html").wstring()), "error");
+        } else {
+            const std::wstring dataDir = (resultsBase() / L"webview").wstring();
+            auto envDone = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&app](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
+                if (FAILED(hr) || !env) {
+                    app.plugin.notify("WebView2 を初期化できません (WebView2 Runtime が入っているか確かめてください)", "error");
+                    return S_OK;
+                }
+                env->CreateCoreWebView2Controller(app.view.wnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([&app](HRESULT hr2, ICoreWebView2Controller* c) -> HRESULT {
+                                                      if (FAILED(hr2) || !c) {
+                                                          app.plugin.notify("結果画面の表示領域を作れません", "error");
+                                                          return S_OK;
+                                                      }
+                                                      setupWebView(app, c);
+                                                      return S_OK;
+                                                  }).Get());
+                return S_OK;
+            });
+            if (FAILED(CreateCoreWebView2EnvironmentWithOptions(nullptr, dataDir.c_str(), nullptr, envDone.Get())))
+                app.plugin.notify("WebView2 を初期化できません (WebView2 Runtime が入っているか確かめてください)", "error");
+        }
+    }
+    if (!v.attached) {
+        v.attached = true;
+        app.plugin.attachWindow(v.wnd, "VTune: 結果");
+    }
+}
+
+void showResult(App& app, const HeatResult& r) {
+    ResultView& v = app.view;
+    v.files.clear();
+    for (const auto& f : r.summary) v.files.insert(vtune::slashed(f.file));
+    v.pageJson = pageDataJson(app, r);
+    ensureView(app);
+    postToPage(app, v.pageJson);  // 画面がすでに開いていれば、入れ替える。まだなら ready のあとで送る
+}
+
+void onHeat(App& app, const HeatResult& r) {
+    app.heatBusy = false;
+    if (!r.error.empty()) {
+        heatFailed(app, r.error);
+        return;
+    }
+    if (r.summary.empty()) {
+        heatFailed(app, "表示する行がありません (プロジェクトの外のファイルだけか、計測が短すぎます)");
+        return;
+    }
+    app.lastHeat = r.files;
+    applyColors(app, true);
+    showResult(app, r);
+    size_t lines = 0;
+    for (const auto& f : r.summary) lines += f.rows.size();
+    const auto& top = r.summary.front();
+    app.plugin.notify(toUtf8(shortName(top.file, r.root)) + " の " + std::to_string(top.rows.front().line) + " 行目が一番長い (" +
+                          percentText(top.rows.front().fraction) + ")。" + std::to_string(r.summary.size()) + " ファイル " + std::to_string(lines) + " 行を、タブ「VTune: 結果」に出しました",
+                      "info");
 }
 
 void onFinished(App& app, const Finished& f) {
@@ -371,14 +626,19 @@ void onFinished(App& app, const Finished& f) {
         return;
     }
     saveLast(f.resultDir);
+    if (f.heat) {  // 自前の結果画面を出す。作れなければ VTune の画面で開く
+        app.plugin.notify(f.label + " の計測が終わりました。結果画面を作っています", "info");
+        startHeat(app, f.resultDir, true);
+        return;
+    }
     app.plugin.notify(f.label + " の計測が終わりました。VTune で結果を開きます", "info");
     openInGui(app, f.resultDir);
-    if (f.heat) startHeat(app, f.resultDir);
 }
 
 void onCommand(App& app, const std::string& id) {
     if (id == "heat-clear") {
-        app.plugin.clearDecorations();
+        applyColors(app, false);
+        if (app.view.web && app.view.pageReady) app.view.web->PostWebMessageAsJson(L"{\"type\":\"colors\",\"on\":false}");
         app.plugin.notify("行の色を消しました", "info");
         return;
     }
@@ -388,7 +648,7 @@ void onCommand(App& app, const std::string& id) {
             app.plugin.notify("色にできる結果がまだありません", "warning");
             return;
         }
-        startHeat(app, last);
+        startHeat(app, last, false);
         return;
     }
     if (id == "open-last") {
@@ -463,7 +723,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         LocalFree(argv);
         return code;
     }
+    // 本体は DPI に対応している。こちらが対応していないと、埋め込んだ WebView2 の大きさがタブとずれる (拡大率 150% だと縮む)
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     App app;
+    app.inst = inst;
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
@@ -473,7 +737,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (!app.hwnd) return 1;
 
     app.plugin.onCommand([&app](const std::string& id) { onCommand(app, id); });
-    app.plugin.onShutdown([] { PostQuitMessage(0); });
+    app.plugin.onShutdown([&app] {
+        if (app.view.controller) app.view.controller->Close();
+        PostQuitMessage(0);
+    });
     app.plugin.start(app.hwnd, kMsgRpc, "presto-vtune", "0.1.0");
 
     MSG msg;

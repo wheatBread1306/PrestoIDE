@@ -214,8 +214,9 @@ target_compile_options(csharp_targets PRIVATE /utf-8 /W4 /WX /permissive-)
 add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
 set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")
 target_include_directories(presto_vtune PRIVATE sdk plugins/vtune)
+target_include_directories(presto_vtune SYSTEM PRIVATE "${WEBVIEW2_INCLUDE}")
 target_compile_options(presto_vtune PRIVATE /utf-8 /W4 /WX /permissive-)
-target_link_libraries(presto_vtune PRIVATE user32 shell32)
+target_link_libraries(presto_vtune PRIVATE "${WEBVIEW2_LIB}" user32 shell32 ole32 oleaut32 advapi32 version shlwapi)
 
 # ターミナル部品だけを手で触るためのウィンドウ
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/manual/terminal_window.cpp)

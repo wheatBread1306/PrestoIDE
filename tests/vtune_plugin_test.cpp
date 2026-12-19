@@ -173,6 +173,7 @@ TEST_CASE("一覧: ファイルごと、長い順") {
     const double all = 4.0 + 1.0 + 2.0 + 2.5 + 0.01 + 0.5;
     CHECK(s[0].rows[0].fraction == doctest::Approx(4.0 / all));
     CHECK(s[0].fraction == doctest::Approx(5.01 / all));
+    CHECK(vtune::totalSeconds(in) == doctest::Approx(all));
     CHECK(vtune::buildSummary({}, L"C:\\p").empty());
     CHECK(vtune::buildSummary(in, L"C:\\p", 0.02, 1)[0].rows.size() == 1);  // 行数の上限
 }

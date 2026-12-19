@@ -240,6 +240,13 @@ struct HotFile {
     std::vector<HotRow> rows;  // 長い順。行の色が付く行と同じ (buildHeat と同じ条件)
 };
 
+// 計測全体 (プロジェクトの外も含む) の CPU 時間
+inline double totalSeconds(const std::vector<HotLine>& lines) {
+    double sum = 0.0;
+    for (const auto& l : lines) sum += l.seconds;
+    return sum;
+}
+
 // 色を付けた行を、ファイルごとに、CPU 時間の長いファイル・長い行の順に並べる。
 // 色を見ただけでは「どのファイルのどこか」が分からないので、一覧にして見せるためのもの。
 // 一覧の行の数は 1 ファイルあたり maxRows まで (多すぎると探せない)
