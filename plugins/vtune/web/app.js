@@ -22,7 +22,7 @@ const COLUMNS = [
   { key: 'module', label: 'モジュール', width: '120px' },
   { key: 'seconds', label: 'CPU 時間', width: '92px', num: true },
   { key: 'fraction', label: '割合', width: '96px', num: true },
-  { key: 'where', label: '一番重い行', width: '190px' },  // 狭いときは隠す (関数を開けば行が出る)
+  { key: 'where', label: '重い行', width: '190px' },  // 狭いときは隠す (関数を開けば行が出る)
 ];
 
 const hotRow = (f) => (f.rows.length ? f.rows[0] : null);
@@ -39,9 +39,9 @@ const IconExternal = () => html`<svg viewBox="0 0 16 16" aria-hidden="true"><pat
 function Split({ data }) {
   if (!(data.total > 0)) return null;
   const parts = [
-    { cls: 'project', label: 'プロジェクトのファイル', value: data.project, tip: 'ソースの行が分かり、プロジェクトのフォルダーの中にある' },
-    { cls: 'outside', label: 'プロジェクトの外のソース', value: data.outside, tip: '標準ライブラリなど、ソースの行は分かるがプロジェクトの外' },
-    { cls: 'none', label: 'ソースの行が分からない', value: data.unknown, tip: 'デバッグ情報 (.pdb) のない DLL や OS の中など。関数名とモジュールは下の表に出ます' },
+    { cls: 'project', label: 'プロジェクト内', value: data.project, tip: 'プロジェクトのフォルダーにあるソース' },
+    { cls: 'outside', label: 'プロジェクト外', value: data.outside, tip: '標準ライブラリなど、フォルダーの外にあるソース' },
+    { cls: 'none', label: 'ソース不明', value: data.unknown, tip: '.pdb のない DLL や OS の中など。関数名は下の表にあります' },
   ];
   const unknownShare = data.unknown / data.total;
   return html`<div class="split">
@@ -51,7 +51,7 @@ function Split({ data }) {
     <div class="legend">
       ${parts.map((p) => html`<span class=${p.cls} title=${p.tip}><i></i>${p.label} <b class="num">${seconds(p.value)}</b> <span class="num">(${percent(p.value / data.total)})</span></span>`)}
     </div>
-    ${unknownShare >= 0.3 && html`<div class="note">時間の ${percent(unknownShare)} は、ソースの行に結び付けられない処理です。関数名・モジュールごとの時間は、下の表で見られます。</div>`}
+    ${unknownShare >= 0.3 && html`<div class="note">時間の ${percent(unknownShare)} はソース不明です。関数ごとの時間は下の表にあります。</div>`}
   </div>`;
 }
 
@@ -65,11 +65,11 @@ function Row({ f, open, toggle, topLine }) {
       <td class="num share"><span>${percent(f.fraction)}</span><span class="bar"><i style=${{ width: Math.max(f.fraction > 0 ? 2 : 0, Math.min(100, f.fraction * 100)) + '%' }}></i></span></td>
       <td class=${'where col-where' + (hot ? '' : ' none')}>${hot
         ? html`<a title=${hot.file + ':' + hot.line} onClick=${(e) => { e.stopPropagation(); send({ type: 'open', file: hot.file, line: hot.line }); }}>${baseName(hot.file)}:${hot.line}</a>`
-        : 'ソースなし'}</td>
+        : '—'}</td>
     </tr>
     ${open && f.rows.map((r) => {
       const go = () => send({ type: 'open', file: r.file, line: r.line });
-      return html`<tr class="ln" key=${r.file + r.line} tabindex="0" onClick=${go} onKeyDown=${onActivate(go)} title=${r.file + ':' + r.line + ' をエディタで開く'}>
+      return html`<tr class="ln" key=${r.file + r.line} tabindex="0" onClick=${go} onKeyDown=${onActivate(go)} title=${r.file + ':' + r.line + ' を開く'}>
       <td class="name"><span class="no">${r.line}</span>${r.text}</td>
       <td></td>
       <td class="num">${seconds(r.seconds)}</td>
@@ -123,7 +123,7 @@ function App() {
     });
   }, [data, filter, module, mineOnly, sort]);
 
-  if (!data) return html`<div class="empty"><b>結果を読み込んでいます…</b></div>`;
+  if (!data) return html`<div class="empty"><b>読み込み中…</b></div>`;
 
   const toggleColors = () => {
     const on = !colors;
@@ -135,19 +135,19 @@ function App() {
   return html`<header>
       <div class="title">
         <h1>${data.title}</h1>
-        <span class="sub">${data.analysis} · 全体の CPU 時間 ${seconds(data.total)} · ${data.functions.length} 個の関数</span>
+        <span class="sub">${data.analysis} · CPU 時間 ${seconds(data.total)} · 関数 ${data.functions.length} 個</span>
       </div>
       <${Split} data=${data} />
       <div class="tools">
-        <input type="search" aria-label="絞り込み" placeholder="関数・モジュール・ファイルで絞り込む" value=${filter} onInput=${(e) => setFilter(e.target.value)} />
+        <input type="search" aria-label="絞り込み" placeholder="絞り込み (関数・モジュール・ファイル)" value=${filter} onInput=${(e) => setFilter(e.target.value)} />
         <select aria-label="モジュール" value=${module} onChange=${(e) => setModule(e.target.value)}>
           <option value="">すべてのモジュール</option>
           ${modules.map((m) => html`<option value=${m}>${m}</option>`)}
         </select>
-        <label><input type="checkbox" checked=${mineOnly} onChange=${(e) => setMineOnly(e.target.checked)} />プロジェクトのファイルがある関数だけ</label>
+        <label><input type="checkbox" checked=${mineOnly} onChange=${(e) => setMineOnly(e.target.checked)} />プロジェクト内の関数だけ</label>
         <span class="spacer"></span>
-        <button class="btn" aria-pressed=${String(colors)} onClick=${toggleColors} title="エディタの重い行の背景に、CPU 時間の色を付ける">エディタの行に色を付ける</button>
-        <button class="btn" onClick=${() => send({ type: 'openVtune' })} title="この結果を VTune の画面で開く">VTune で開く<${IconExternal} /></button>
+        <button class="btn" aria-pressed=${String(colors)} onClick=${toggleColors} title="重い行の背景に色を付けます">エディタに色を付ける</button>
+        <button class="btn" onClick=${() => send({ type: 'openVtune' })} title="この結果を VTune で開きます">VTune で開く<${IconExternal} /></button>
       </div>
     </header>
     <main>
@@ -159,7 +159,7 @@ function App() {
           ${list.map((f) => { const k = f.module + '|' + f.name; return html`<${Row} key=${k} f=${f} topLine=${topLine} open=${!!opened[k]} toggle=${() => setOpened({ ...opened, [k]: !opened[k] })} />`; })}
         </tbody>
       </table>
-      ${list.length === 0 && html`<div class="empty"><b>条件に合う関数がありません</b>絞り込みの文字、モジュール、「プロジェクトのファイルがある関数だけ」を見直してください。</div>`}
+      ${list.length === 0 && html`<div class="empty"><b>該当する関数がありません</b>絞り込みを変えてください。</div>`}
     </main>`;
 }
 

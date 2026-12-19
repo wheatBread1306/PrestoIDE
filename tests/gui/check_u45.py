@@ -188,7 +188,7 @@ try:
                 c.ok("関数が並ぶ (ループのある main がある)", "main" in names, names)
                 c.ok("タイトルに計測した対象が出る", ev("document.querySelector('.title h1').textContent") == "hello")
                 c.ok("全体の CPU 時間が出る", "CPU 時間" in (ev("document.querySelector('.title .sub').textContent") or ""))
-                c.ok("全体の内訳が出る", "プロジェクトのファイル" in (ev("document.querySelector('.split').textContent") or ""))
+                c.ok("全体の内訳が出る", "プロジェクト内" in (ev("document.querySelector('.split').textContent") or ""))
                 c.ok("一番長い関数が先頭 (CPU 時間の長い順)", names and names[0] == "main", names[:3])
 
                 # 関数を開くと、その中の重い行が出る
