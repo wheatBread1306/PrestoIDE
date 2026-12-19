@@ -77,6 +77,10 @@ json::Value propBool(const char* desc) {
     return json::Value::makeObject().set("type", "boolean").set("description", desc);
 }
 
+json::Value propNumber(const char* desc) {
+    return json::Value::makeObject().set("type", "number").set("description", desc);
+}
+
 json::Value makeArray(std::initializer_list<const char*> items) {
     auto arr = json::Value::makeArray();
     for (const char* s : items) arr.push(s);
@@ -422,6 +426,7 @@ private:
                                     json::Value::makeObject()
                                         .set("filePath", propString("Absolute or workspace-relative path to open"))
                                         .set("preview", propBool("Whether to open as a preview tab"))
+                                        .set("line", propNumber("1-based line to put the caret on (ignored when startText is given)"))
                                         .set("startText", propString("Text fragment marking selection start"))
                                         .set("endText", propString("Text fragment marking selection end"))
                                         .set("selectToEndOfLine",
@@ -566,7 +571,9 @@ private:
             return;
         }
         const bool makeFrontmost = args["makeFrontmost"].truthy(true);
-        editor::Document* doc = shell_.editor().open(path, -1, 0, makeFrontmost);
+        const json::Value* lineArg = args.find("line");
+        const int line = lineArg && lineArg->isNumber() && lineArg->integer() >= 1 ? static_cast<int>(lineArg->integer()) - 1 : -1;
+        editor::Document* doc = shell_.editor().open(path, line, 0, makeFrontmost);
         if (!doc) {
             respond(mcp::ToolResult::errorText("Failed to open file: " + core::pathUtf8(path)));
             return;

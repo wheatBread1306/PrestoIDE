@@ -97,6 +97,8 @@ These tools are only for plugins:
 - `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the hot lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
 - `presto_clearDecorations { "file"?: "<path>" }`: Removes the line colors your plugin set, on one file or (without `file`) on all files.
 
+`openFile` also takes `"line": <1-based>` to put the caret on a line. It is ignored when `startText` is given.
+
 ### Line colors
 
 `presto_setDecorations` is for anything that marks lines: profiler results, coverage, and so on. It is not tied to debugging.
