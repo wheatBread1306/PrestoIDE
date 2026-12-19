@@ -456,7 +456,6 @@ std::wstring pageDataJson(const App& app, const HeatResult& r) {
                                        .set("project", r.split.project)
                                        .set("outside", r.split.outside)
                                        .set("unknown", r.split.unknown)
-                                       .set("colors", app.colorsOn)
                                        .set("functions", std::move(functions))));
 }
 
@@ -478,8 +477,6 @@ void onPageMessage(App& app, const std::string& text) {
     } else if (type == "openVtune") {
         ensureGuiExe(app);
         openInGui(app, app.lastResult);
-    } else if (type == "colors") {
-        applyColors(app, m["on"].asBool());
     }
 }
 
@@ -643,7 +640,6 @@ void onFinished(App& app, const Finished& f) {
 void onCommand(App& app, const std::string& id) {
     if (id == "heat-clear") {
         applyColors(app, false);
-        if (app.view.web && app.view.pageReady) app.view.web->PostWebMessageAsJson(L"{\"type\":\"colors\",\"on\":false}");
         app.plugin.notify("行の色を消しました", "info");
         return;
     }

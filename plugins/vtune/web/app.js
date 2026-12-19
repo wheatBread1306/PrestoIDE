@@ -1,5 +1,5 @@
 // VTune の結果ビューアー (関数ごと、CPU 時間の長い順)。行をクリックすると、PrestoIDE のエディタでその行を開く。
-// C++ からは {type:"result", ...} と {type:"colors", on} が届く。こちらからは {type:"ready"|"open"|"openVtune"|"colors"} を送る
+// C++ からは {type:"result", ...} が届く。こちらからは {type:"ready"|"open"|"openVtune"} を送る
 import { html, render, useState, useMemo, useEffect } from './vendor/htm-preact.mjs';
 
 const host = window.chrome && window.chrome.webview;
@@ -86,17 +86,13 @@ function App() {
   const [mineOnly, setMineOnly] = useState(false);
   const [sort, setSort] = useState({ key: 'seconds', dir: -1 });
   const [opened, setOpened] = useState({});
-  const [colors, setColors] = useState(true);
 
   useEffect(() => {
     const onMessage = (e) => {
       const m = e.data;
       if (m && m.type === 'result') {
         setData(m);
-        setColors(m.colors !== false);
         setOpened({});
-      } else if (m && m.type === 'colors') {
-        setColors(m.on !== false);
       }
     };
     host && host.addEventListener('message', onMessage);
@@ -125,11 +121,6 @@ function App() {
 
   if (!data) return html`<div class="empty"><b>読み込み中…</b></div>`;
 
-  const toggleColors = () => {
-    const on = !colors;
-    setColors(on);
-    send({ type: 'colors', on });
-  };
   const clickSort = (key) => setSort(sort.key === key ? { key, dir: -sort.dir } : { key, dir: key === 'name' || key === 'module' || key === 'where' ? 1 : -1 });
 
   return html`<header>
@@ -146,7 +137,6 @@ function App() {
         </select>
         <label><input type="checkbox" checked=${mineOnly} onChange=${(e) => setMineOnly(e.target.checked)} />プロジェクト内の関数だけ</label>
         <span class="spacer"></span>
-        <button class="btn" aria-pressed=${String(colors)} onClick=${toggleColors} title="重い行の背景に色を付けます">エディタに色を付ける</button>
         <button class="btn" onClick=${() => send({ type: 'openVtune' })} title="この結果を VTune で開きます">VTune で開く<${IconExternal} /></button>
       </div>
     </header>

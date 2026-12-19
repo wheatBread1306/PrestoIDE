@@ -216,13 +216,6 @@ try:
                 sorted_names = ev("[...document.querySelectorAll('tr.fn td.name')].map(e => e.textContent.replace('▶',''))") or []
                 c.ok("見出しのクリックで並べ替わる", sorted_names == sorted(sorted_names) and sorted_names != names or len(names) < 2, sorted_names[:4])
 
-                # 「エディタの行に色を付ける」を切ると色が消え、もう一度で戻る
-                page.eval("document.querySelector('.tools .btn').click()")
-                app.wait("ボタンで色が消える", lambda s: not s["backgrounds"] and s, 20)
-                page.eval("document.querySelector('.tools .btn').click()")
-                app.wait("ボタンで色が戻る", lambda s: s["backgrounds"] and s, 20)
-                c.ok("ボタンで行の色を消す・付けるができる", True)
-
                 # VTune の画面は、押したときだけ開く
                 c.ok("Hotspots のあと、VTune の画面は勝手には開かない", vtune_gui_started() == 0, vtune_gui_started())
                 ev("[...document.querySelectorAll('.tools .btn')].find(b => b.textContent.includes('VTune')).click()")
