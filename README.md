@@ -56,7 +56,7 @@ PrestoIDE.exe [folder or file]
 - **Built-in MCP Server (`PrestoIDE.exe --mcp`)**: Exposes editor selection, diagnostics, file operations, and `openDiff` review tabs over Claude Code lock files and named pipes
 - **Agent Workspace**: Manage parallel `git worktree` tasks with embedded terminals, waiting-for-input badges, read-only diff review, `--no-ff` merges, and conversation branching (Claude Code `.jsonl` session fork)
 - **Out-of-Process Plugin SDK (`sdk/presto_plugin.h`)**: Stdio JSON-RPC plugins that can embed their own windows into editor tabs, including a bundled **DSP Scope** plugin (`sdk/presto_dsp.h`)
-- **Bundled Plugins**: JavaScript / TypeScript (Web), GLSL and WGSL language support ship with the IDE as plugins. See [the plugin docs](https://prestoide.wheatbread.dev/docs/plugins/) for details
+- **Bundled Plugins**: JavaScript / TypeScript (Web), Python, C#, GLSL and WGSL language support ship with the IDE as plugins. See [the plugin docs](https://prestoide.wheatbread.dev/docs/plugins/) for details
 - **Shader Preview**: **≡ → View → Preview Shader** runs a GLSL fragment shader (`.frag`, or `.glsl`) in a read-only editor tab with WebGL2 and Shadertoy-style uniforms (`iResolution`, `iTime`, `iFrame`, `iMouse`). It reruns as you type, shows WebGL compile errors with your own line numbers, and has pause/play, time reset and a resolution and fps line. Write `void main()` or a Shadertoy-style `mainImage`. The preview is WebGL2 GLSL ES, not desktop GLSL, so a `#version 450` shader that passes `glslang` may not run there. A `.wgsl` file with an `@fragment` function runs the same way on WebGPU (the full-screen triangle vertex stage and the uniforms are added for you, or write your own `@vertex`); `@compute` shaders cannot be previewed
 - **Discord Rich Presence**: Optional status display (Off / App only / Project & file name)
 
@@ -67,7 +67,7 @@ Download `PrestoIDE-Setup-<version>.exe` from [GitHub Releases](https://github.c
 The installer is not code signed, so Windows SmartScreen may show a warning.
 
 - Installs per-user into `%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` (no administrator privileges required, `PATH` is untouched).
-- Bundles **CMake**, **Ninja**, **clangd**, **CodeLLDB**, **TypeScript** (`tsgo`), **vscode-js-debug**, **ty**, **Ruff**, **debugpy**, **glslang**, and **wgsl-analyzer**.
+- Bundles **CMake**, **Ninja**, **clangd**, **CodeLLDB**, **TypeScript** (`tsgo`), **vscode-js-debug**, **ty**, **Ruff**, **debugpy**, **glslang**, **wgsl-analyzer**, **csharp-ls**, and **netcoredbg**.
 - **Requirement**: Install a C++ compiler separately (**Visual Studio Build Tools** / MSVC).
 
 ## Key Shortcuts

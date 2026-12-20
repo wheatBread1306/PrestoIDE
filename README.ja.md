@@ -44,8 +44,11 @@ PrestoIDE.exe [フォルダかファイル]
 ### ワークスペースと内蔵ツール
 - **エディターグループ分割**: タブのドラッグ＆ドロップによる並べ替え、グループ間移動、上下左右への画面分割
 - **内蔵ターミナル**: ConPTY + `libvterm` によるターミナル。URL やファイルパス（`file.cpp:12` や `docs/file.md`）を `Ctrl+クリック` で開けます
-- **Git 連携**: 変更一覧、差分表示、コミット、履歴グラフ（閲覧）、未プッシュのコミット一覧と push
+- **Git 連携**: 変更一覧、差分表示、コミット、直前のコミットの修正（メッセージやファイル。プッシュ済みなら先に確認し、force push はしません。マージコミットは対象外）、履歴グラフ（閲覧）、未プッシュのコミット一覧、push、fetch、fast-forward のみの pull（マージはしません）、1 ファイル分の変更の破棄（確認あり。Git パネルでファイルを右クリックします。未追跡ファイルは削除されます）、変更の stash（未追跡ファイルも対象）と apply / pop / drop での復元（競合時は stash を残し、強制はしません）、ブランチの切り替えと作成、`gh` CLI による GitHub リポジトリの作成（`gh auth login` の認証を使い、IDE はトークンを保存しません）
 - **全文検索・Markdown ビューワ・組み込みブラウザ**: プロジェクト横断検索、WebView2 によるスクロール連動の Markdown ビューワと組み込みブラウザ（Emscripten `.html` ターゲットの実行など）
+- **画像ビューアー**: エクスプローラー、クイックオープン、検索から PNG、JPEG、GIF、BMP、WebP、SVG、ICO を開き、エディタータブで表示します。ウィンドウに合わせる、100%、マウスホイールで拡大縮小、ドラッグで移動、ピクセル数とファイルサイズの表示に対応し、ディスク上で変更されると自動で読み込み直します（読み取り専用）
+- **オーディオプレーヤー**: MP3、WAV、OGG、FLAC、M4A、AAC、Opus を同じ方法で開き、エディタータブで再生します。再生/一時停止、シークバー、音量、経過時間と全体の長さ、ファイル名とサイズを表示します。Space で再生/一時停止、左右キーでシーク、上下キーで音量を変えられます。自動では再生を始めず、組み込みブラウザで再生できない形式ではわかりやすいメッセージを表示します
+- **ビデオプレーヤー**: MP4、WebM、MOV、M4V、OGV を同じ方法でプレーヤータブに開きます。再生/一時停止（映像のクリックでも可）、大きなファイルでも使えるシークバー、音量、速度、全画面（`F`）、経過時間と全体の長さ、ファイルサイズと解像度に対応します。組み込みブラウザで再生できない形式（MKV や、コーデックのない H.265 など）ではわかりやすいメッセージを表示します
 - **プロジェクトテンプレート**: 同梱プリセット 3 種（コンソール、Win32 GUI、WebAssembly/Emscripten）と `{{name}}` 展開付きの自作テンプレート
 - **日本語 / 英語 UI 切り替え**: メニュー（「≡」→「表示」→「表示言語を変更…」）から切り替え可能
 
@@ -53,7 +56,8 @@ PrestoIDE.exe [フォルダかファイル]
 - **内蔵 MCP サーバー (`PrestoIDE.exe --mcp`)**: Claude Code lock ファイルおよび名前付きパイプ経由で、選択範囲・診断・ファイル操作・`openDiff` 差分タブを提供
 - **エージェントワークスペース**: タスクごとの `git worktree` と内蔵ターミナルを並列管理し、入力待ちバッジ表示、読み取り専用の差分比較、`--no-ff` マージ、Claude Code の会話の途中からの分岐に対応
 - **別プロセスプラグイン SDK (`sdk/presto_plugin.h`)**: stdio JSON-RPC で動作し、エディタータブへ自分のウィンドウを埋め込み可能。同梱の **DSP スコープ** プラグイン（`sdk/presto_dsp.h`）を含む
-- **同梱 Web プラグイン (JavaScript / TypeScript)**: `plugin.json` で言語・デバッガー・ターゲットを追加可能。`tsgo` LSP（JS / TS / JSX / TSX）、`js-debug` によるデバッグ、`package.json` のターゲット検出、`.astro` / `.vue` / `.svelte` の構文ハイライトに対応
+- **同梱プラグイン**: JavaScript / TypeScript（Web）、Python、C#、GLSL、WGSL の言語サポートをプラグインとして同梱しています。詳細は[プラグインのドキュメント](https://prestoide.wheatbread.dev/docs/plugins/)を参照してください
+- **シェーダープレビュー**: **≡ → 表示 → シェーダーをプレビュー** で、GLSL フラグメントシェーダー（`.frag` または `.glsl`）を、WebGL2 と Shadertoy 形式のユニフォーム（`iResolution`、`iTime`、`iFrame`、`iMouse`）を使って読み取り専用のエディタータブで実行します。入力するたびに再実行し、WebGL のコンパイルエラーを自分のファイルの行番号で表示します。一時停止/再生、時間のリセット、解像度と fps の表示もあります。`void main()` か、Shadertoy 形式の `mainImage` を書きます。プレビューは WebGL2 の GLSL ES で、デスクトップ向け GLSL ではないため、`glslang` を通る `#version 450` のシェーダーでも動かないことがあります。`@fragment` 関数のある `.wgsl` ファイルも WebGPU で同じように実行できます（全画面三角形の頂点ステージとユニフォームは自動で追加されます。自分で `@vertex` を書くこともできます）。`@compute` シェーダーはプレビューできません
 - **Discord Rich Presence**: オフ / アプリ名のみ / プロジェクトとファイル名の 3 段階で表示設定可能
 
 ## インストール
@@ -63,7 +67,7 @@ PrestoIDE.exe [フォルダかファイル]
 インストーラーはコード署名していないため、Windows SmartScreen の警告が出ることがあります。
 
 - 管理者権限は不要で、`%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` にインストールされます（`PATH` は変更しません）。
-- **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy** はインストーラーに同梱されています。
+- **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy**、**glslang**、**wgsl-analyzer**、**csharp-ls**、**netcoredbg** はインストーラーに同梱されています。
 - **別途必要なもの**: C++ コンパイラ（**Visual Studio Build Tools** / MSVC）をインストールしてください。
 
 ## 主なショートカットキー
