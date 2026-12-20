@@ -126,6 +126,21 @@ def find_japanese(pairs, allowed=()):
 
 exe, work = setup("u21")
 c = Checker()
+
+
+def plugin_texts():
+    """同梱プラグインが自分で付けた名前 (本体は訳せない)。メニューとパレットでは「プラグイン名: コマンド名」になる。"""
+    out = set()
+    for manifest in (exe.parent / "plugins").glob("*/plugin.json"):
+        try:
+            m = json.loads(manifest.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.add(m.get("title", ""))
+        out.update(f"{m.get('title', '')}: {cmd.get('title', '')}" for cmd in m.get("commands", []))
+    return out
+
+
 data_dir = work / "data"
 data_dir.mkdir(parents=True, exist_ok=True)
 proj = make_project(work / "proj")
@@ -295,7 +310,7 @@ def step_english_ui():
     # 3. 「≡」メニューの全項目
     menu_en = p_app.ask("menu")
     menu_pairs = collect_menu_texts(menu_en.get("items", []))
-    bad_menu = find_japanese(menu_pairs)
+    bad_menu = find_japanese(menu_pairs, plugin_texts())
     c.ok("≡ メニューの全項目に日本語が残っていない", len(menu_pairs) > 50 and bad_menu == [],
          bad_menu or f"{len(menu_pairs)} items")
     top_groups = [item.get("text", "") for item in menu_en.get("items", []) if item.get("children")]
@@ -309,7 +324,7 @@ def step_english_ui():
     popups = [h for h, _ in p_app.windows() if h != p_app.hwnd]
     p_app.shot("en_command_palette", hwnd=popups[0] if popups else None)
     cmd_pairs = [(f"pick[{i}]", text) for i, text in enumerate(pick_cmd["visible"])]
-    bad_cmd = find_japanese(cmd_pairs)
+    bad_cmd = find_japanese(cmd_pairs, plugin_texts())
     c.ok("コマンド パレットの一覧に日本語が残っていない", len(cmd_pairs) > 20 and bad_cmd == [],
          bad_cmd or f"{len(cmd_pairs)} items")
     p_app.key("Esc")
