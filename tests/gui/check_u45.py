@@ -31,10 +31,13 @@ if not any((Path(os.environ.get(v, "")) / "vtune" / "latest" / "bin64" / "vtune.
 
 BUSY = """\
 #include <chrono>
+#include <thread>
 
 volatile double sink;
 
 int main() {
+    std::thread sleeper([] { std::this_thread::sleep_for(std::chrono::milliseconds(400)); });
+    sleeper.join();  // 待ち時間 (Threading の結果に Wait Time が出る)
     const auto start = std::chrono::steady_clock::now();
     double x = 0;
     while (std::chrono::steady_clock::now() - start < std::chrono::seconds(3)) {
@@ -226,6 +229,7 @@ try:
                 while time.time() < deadline and vtune_gui_started() == 0:
                     time.sleep(1)
                 c.ok("「VTune で開く」を押すと VTune の画面が開く", vtune_gui_started() > 0)
+                close_vtune_started_after_test()  # 開いたままにしない (結果のデータを掴んだままになる)
             finally:
                 page.close()
 
@@ -253,7 +257,8 @@ try:
             page = wait_page("Threading")
             try:
                 time.sleep(1)
-                c.ok("Threading: 関数の表に待ち時間の列が出る", "待ち時間" in (page.eval("[...document.querySelectorAll('thead th')].map(t => t.textContent).join(',')") or ""))
+                heads = page.eval("[...document.querySelectorAll('thead th')].map(t => t.textContent).join(',')") or ""
+                c.ok("Threading: 関数の表に待ち時間の列が出る", "待ち時間" in heads, heads)
                 c.ok("Threading: 関数が並ぶ", (page.eval("document.querySelectorAll('tr.fn').length") or 0) > 0)
                 page.eval("[...document.querySelectorAll('.tab')].find(b => b.textContent === '概要').click()")
                 time.sleep(0.5)

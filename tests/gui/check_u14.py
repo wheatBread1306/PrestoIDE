@@ -36,7 +36,8 @@ def test_menu_and_header(app):
     submenus = {i["text"]: i.get("children", []) for i in m["items"] if i.get("children")}
     build_ids = [ch["id"] for ch in submenus.get("ビルド", [])]
     tail = ["build.reconfigure", "", "build.clearCache", "build.removeFiles", "build.clearAppCache"]
-    c.ok("ビルドメニューに 3 コマンドが区切り付きで並ぶ", build_ids[-len(tail):] == tail, build_ids)
+    in_menu = any(build_ids[i:i + len(tail)] == tail for i in range(len(build_ids)))  # 後ろに別の項目が増えてもよい
+    c.ok("ビルドメニューに 3 コマンドが区切り付きで並ぶ", in_menu, build_ids)
 
     app.command("panel.cmake")
     c.ok("CMake パネルが開く", app.state()["panel"] == "cmake")
