@@ -44,7 +44,6 @@ function Split({ data }) {
     { cls: 'outside', label: 'プロジェクト外', value: data.outside, tip: '標準ライブラリなど、フォルダーの外にあるソース' },
     { cls: 'none', label: 'ソース不明', value: data.unknown, tip: '.pdb のない DLL や OS の中など。関数名は下の表にあります' },
   ];
-  const unknownShare = data.unknown / data.total;
   return html`<div class="split">
     <div class="meter" role="img" aria-label="全体の内訳">
       ${parts.map((p) => p.value > 0 && html`<span class=${p.cls} style=${{ flex: p.value + ' 1 0' }} title=${p.label + ' ' + percent(p.value / data.total)}></span>`)}
@@ -52,7 +51,6 @@ function Split({ data }) {
     <div class="legend">
       ${parts.map((p) => html`<span class=${p.cls} title=${p.tip}><i></i>${p.label} <b class="num">${seconds(p.value)}</b> <span class="num">(${percent(p.value / data.total)})</span></span>`)}
     </div>
-    ${unknownShare >= 0.3 && html`<div class="note">時間の ${percent(unknownShare)} はソース不明です。関数ごとの時間は下の表にあります。</div>`}
   </div>`;
 }
 
