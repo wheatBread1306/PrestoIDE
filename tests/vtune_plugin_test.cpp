@@ -185,6 +185,17 @@ TEST_CASE("Threading の待ち時間") {
     const auto waitOnly = vtune::buildFunctions({rows[1]}, L"");
     CHECK(waitOnly.size() == 1);
     CHECK(vtune::parseHotspotsCsv(L"Function\tSource File Path\tSource Line\tModule\n").empty());  // 時間の列がなければ空
+
+    // Anomaly Detection: CPU Time がなく、Hardware Event Count の列だけ。最初のイベントの回数を重みにする
+    const std::wstring events =
+        L"Function\tSource File Path\tSource Line\tHardware Event Count:CPU_CLK_UNHALTED.REF_TSC\tHardware Event Count:BR_INST_RETIRED.NEAR_TAKEN\tModule\n"
+        L"busy\tC:\\p\\a.cpp\t4\t300\t5\tw.exe\n"
+        L"idle\tC:\\p\\a.cpp\t9\t100\t7\tw.exe\n";
+    const auto ev = vtune::parseHotspotsCsv(events);
+    CHECK(ev.size() == 2);
+    CHECK(ev[0].seconds == 300.0);
+    CHECK(vtune::hotspotsEventName(events) == L"CPU_CLK_UNHALTED.REF_TSC");
+    CHECK(vtune::hotspotsEventName(L"Function\tSource File Path\tSource Line\tCPU Time\n").empty());
 }
 
 TEST_CASE("レポートの引数") {

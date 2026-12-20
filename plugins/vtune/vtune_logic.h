@@ -186,13 +186,28 @@ struct HotLine {
     double wait = 0.0;      // 待ち時間 (Threading の結果にある列。なければ 0)
 };
 
+// CPU 時間も待ち時間もない結果 (Anomaly Detection など) は、最初の Hardware Event Count 列の名前。ほかは空
+inline std::wstring hotspotsEventName(std::wstring_view text) {
+    if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
+    const size_t end = text.find(L'\n');
+    std::wstring_view head = text.substr(0, end);
+    if (!head.empty() && head.back() == L'\r') head.remove_suffix(1);
+    std::wstring event;
+    constexpr std::wstring_view prefix = L"Hardware Event Count:";
+    for (const auto& c : tabCells(head)) {
+        if (c == L"CPU Time" || c == L"Wait Time") return {};
+        if (event.empty() && c.starts_with(prefix)) event = std::wstring(c.substr(prefix.size()));
+    }
+    return event;
+}
+
 // vtune -report のタブ区切りの出力を読む。列は見出しの名前で探す (Source File Path / Source Line / CPU Time)。
 // CPU 時間も待ち時間も読めない (0 の) 行は飛ばす。ファイルや行が読めない行は、行 0 (ソースの行が分からない) として残す。
 // 全体の CPU 時間に数えるため。必要な列がなければ空
 inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
     std::vector<HotLine> out;
     if (!text.empty() && text.front() == 0xFEFF) text.remove_prefix(1);
-    int colFile = -1, colLine = -1, colTime = -1, colFunc = -1, colModule = -1, colWait = -1;
+    int colFile = -1, colLine = -1, colTime = -1, colFunc = -1, colModule = -1, colWait = -1, colEvent = -1;
     bool header = true;
     for (size_t pos = 0; pos < text.size();) {
         size_t end = text.find(L'\n', pos);
@@ -209,9 +224,11 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
                 else if (c[i] == L"Source Line") colLine = static_cast<int>(i);
                 else if (c[i] == L"CPU Time") colTime = static_cast<int>(i);
                 else if (c[i] == L"Wait Time") colWait = static_cast<int>(i);
+                else if (colEvent < 0 && c[i].starts_with(L"Hardware Event Count:")) colEvent = static_cast<int>(i);
                 else if (c[i] == L"Function" && colFunc < 0) colFunc = static_cast<int>(i);
                 else if (c[i] == L"Module" && colModule < 0) colModule = static_cast<int>(i);
             }
+            if (colTime < 0 && colWait < 0) colTime = colEvent;  // 時間がない結果は、イベントの回数を重みにする
             if (colFile < 0 || colLine < 0 || (colTime < 0 && colWait < 0)) return {};
             continue;
         }

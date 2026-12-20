@@ -6,7 +6,8 @@ const host = window.chrome && window.chrome.webview;
 const send = (message) => host && host.postMessage(JSON.stringify(message));
 
 const percent = (f) => (f * 100).toFixed(f > 0 && f < 0.001 ? 3 : 1) + '%';
-const seconds = (s) => (s >= 10 ? s.toFixed(1) : s.toFixed(s >= 0.1 ? 2 : 3)) + ' 秒';
+let counting = false;  // Anomaly Detection など、時間でなくイベントの回数で出す結果
+const seconds = (s) => (counting ? Math.round(s).toLocaleString() : (s >= 10 ? s.toFixed(1) : s.toFixed(s >= 0.1 ? 2 : 3)) + ' 秒');
 const baseName = (path) => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1);
 
 // エディタの行の色と同じ段階 (vtune_logic.h の heatColor)。重い行の棒に使い、画面とエディタの色を対応させる
@@ -116,6 +117,7 @@ function App() {
     const onMessage = (e) => {
       const m = e.data;
       if (m && m.type === 'result') {
+        counting = !!m.unit;
         setData(m);
         setTab(m.functions.length ? 'functions' : 'summary');
         setOpened({});
@@ -129,7 +131,7 @@ function App() {
   const modules = useMemo(() => (data ? [...new Set(data.functions.map((f) => f.module))].filter(Boolean).sort() : []), [data]);
   const topLine = useMemo(() => (data ? Math.max(1e-9, ...data.functions.flatMap((f) => f.rows.map((r) => r.seconds))) : 1), [data]);
   const showWait = useMemo(() => !!data && data.functions.some((f) => f.wait > 0), [data]);
-  const columns = COLUMNS.filter((c) => !c.optional || showWait);
+  const columns = COLUMNS.filter((c) => !c.optional || showWait).map((c) => (c.key === 'seconds' && data && data.unit ? { ...c, label: 'イベント数', width: '130px' } : c));
 
   const list = useMemo(() => {
     if (!data) return [];
@@ -152,7 +154,7 @@ function App() {
   const clickSort = (key) => setSort(sort.key === key ? { key, dir: -sort.dir } : { key, dir: key === 'name' || key === 'module' || key === 'where' ? 1 : -1 });
   const hasFunctions = data.functions.length > 0;
   const hasSummary = data.summary.length > 0;
-  const sub = [data.analysis, hasFunctions && data.total > 0 ? 'CPU 時間 ' + seconds(data.total) : '', hasFunctions ? '関数 ' + data.functions.length + ' 個' : ''].filter(Boolean).join(' · ');
+  const sub = [data.analysis, hasFunctions && data.total > 0 ? (data.unit ? data.unit + ' ' : 'CPU 時間 ') + seconds(data.total) : '', hasFunctions ? '関数 ' + data.functions.length + ' 個' : ''].filter(Boolean).join(' · ');
   const TabButton = ({ id, label }) => html`<button class="tab" role="tab" aria-selected=${String(tab === id)} onClick=${() => setTab(id)}>${label}</button>`;
 
   return html`<header>

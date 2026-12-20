@@ -47,7 +47,8 @@ struct HeatResult {  // 行の色を作る仕事の結果 (別スレッドから
     std::vector<vtune::HotFunction> functions;  // 結果画面に出すもの (取れない解析では空)
     std::vector<vtune::SummaryRow> summary;     // 概要 (どの解析でも取れる)
     std::wstring root;
-    double total = 0.0;                    // 計測全体の CPU 時間
+    double total = 0.0;                    // 計測全体の CPU 時間 (unit が空でなければ、イベントの回数)
+    std::string unit;                      // 時間でなくイベントの回数で出すときの、イベントの名前
     vtune::TimeSplit split;                // その内訳
     std::string error;  // 空でなければ失敗
 };
@@ -402,7 +403,9 @@ void startHeat(App& app, const fs::path& resultDir) {
         if (summaryCode == 0 && pathExists(summaryCsv)) result->summary = vtune::parseSummaryCsv(toWideAuto(readFile(summaryCsv)));
         const DWORD code = runHidden(vtune::quoted(vtuneExe) + L" " + vtune::reportArgs(resultDir.wstring(), csv), workDir, logFile);
         if (code == 0 && pathExists(csv)) {
-            const auto rows = vtune::parseHotspotsCsv(toWideAuto(readFile(csv)));
+            const std::wstring text = toWideAuto(readFile(csv));
+            const auto rows = vtune::parseHotspotsCsv(text);
+            result->unit = toUtf8(vtune::hotspotsEventName(text));
             result->files = vtune::buildHeat(rows, root);
             result->functions = vtune::buildFunctions(rows, root);
             result->total = vtune::totalSeconds(rows);
@@ -470,6 +473,7 @@ std::wstring pageDataJson(const App& app, const HeatResult& r) {
                                        .set("analysis", analysis.empty() ? std::string("VTune") : analysis)
                                        .set("summary", std::move(summary))
                                        .set("total", r.total)
+                                       .set("unit", r.unit)
                                        .set("project", r.split.project)
                                        .set("outside", r.split.outside)
                                        .set("unknown", r.split.unknown)
