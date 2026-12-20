@@ -94,7 +94,7 @@ These tools are only for plugins:
 - `presto_detachWindow {}`: Removes the window you attached and closes its tab.
 - `presto_notify { "text": "<message>", "level"?: "info"|"warning"|"error" }`: Shows a message in the bar at the top of the editor.
 - `presto_buildTargets {}`: Returns the current project's build configurations, targets, and the paths of the files each build makes.
-- `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the hot lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
+- `presto_setDecorations { "file": "<path>", "lines": [{ "line": <1-based>, "color": "#RRGGBB" }, ...] }`: Colors the background of lines in a file, for example the slowest lines from a profiler. It replaces what your plugin set on that file before, and an empty `lines` removes it. The colors follow the text when the user edits, and show on the strip at the right edge of the editor. See [Line colors](#line-colors).
 - `presto_clearDecorations { "file"?: "<path>" }`: Removes the line colors your plugin set, on one file or (without `file`) on all files.
 
 `openFile` also takes `"line": <1-based>` to put the caret on a line. It is ignored when `startText` is given.
@@ -205,15 +205,37 @@ The language server and the debugger are `csharp-ls` and `netcoredbg`, both MIT-
 
 ### VTune
 
-Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program you build with Intel VTune Profiler (C and C++) and opens the result in the VTune GUI. PrestoIDE does not include VTune: install Intel VTune Profiler (oneAPI) yourself.
+Located in `plugins/vtune/`, with the `name` `vtune`. It profiles the program you build with Intel VTune Profiler (C and C++) and shows every result in its own tab. PrestoIDE does not include VTune: install Intel VTune Profiler (oneAPI) yourself.
 
-Run one of these from **≡ → Plugins**:
+Run an analysis from **≡ → Plugins**. These are all the analyses VTune has for Windows:
 
-- **VTune: Hotspots** and **VTune: Threading** run as you.
-- **VTune: Microarchitecture Exploration** and **VTune: Memory Access** need administrator rights. Windows asks you to confirm, and only that one run is started with those rights: the plugin runs a second copy of `presto-vtune.exe`, which starts `vtune.exe` and writes its output to a `.log` file next to the result. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled. If the run fails, the message shows VTune's own error.
-- **VTune: Open Last Result** opens the newest result again.
+| Menu item | Needs administrator rights |
+|---|---|
+| Performance Snapshot, Hotspots, Threading, XPU Offload, GPU Hotspots | no |
+| Anomaly Detection, Microarchitecture Exploration, Memory Access, HPC Performance Characterization, TSX Exploration, TSX Hotspots, SGX Hotspots | yes |
 
-What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder. VTune opens when the run finishes, and a message tells you if it failed.
+VTune also has Memory Consumption, I/O, System Overview and Graphics Rendering (Linux only), and GPU Offload and NPU (VTune has dropped them). They are not in the menu.
+
+Some analyses need hardware that not every PC has (a sampling driver, TSX, SGX, a GPU). If VTune cannot run one, the message shows VTune's own error.
+
+An analysis that needs administrator rights asks Windows for a confirmation, and only that one run gets the rights. The plugin runs a second copy of `presto-vtune.exe`, which starts `vtune.exe` and writes its output to a `.log` file next to the result. PrestoIDE and the plugin keep running as you. If you cancel the prompt, nothing is profiled.
+
+Other menu items:
+
+- **VTune: Show Last Result** shows the newest result in the tab again.
+- **VTune: Open Last Result in VTune** opens it in the VTune GUI.
+- **VTune: Clear Line Colors** removes the colors from the editor.
+
+Result tab: when a run finishes, the tab **VTune: Result** opens next to the editor. It is a viewer of its own and does not follow the look of PrestoIDE. It follows the light or dark setting of Windows. VTune is never opened by itself. **Open in VTune** in the tab opens the same result in the VTune GUI.
+
+- **Overview** (every analysis): what VTune says about the whole run, as VTune's own summary: elapsed time, thread count, utilization and so on, with its recommendations. The details of the machine are folded.
+- **Functions** (when VTune can report them, as for Hotspots and Threading): the functions from the one that used the most CPU time, with the module, the seconds and the share of the whole run. Threading adds the wait time. Functions in DLLs without a `.pdb` are listed too, by name when the DLL exports it and as `func@address` otherwise. Click a heading to sort, and use the box, the module list and the check box to narrow the list. Open a function to see its heaviest lines, and click a line to open it in the editor. The top of the tab splits the run into the lines in your project, the lines outside it, and the time with no source.
+
+The heaviest lines of your project are also colored in the editor, from dull yellow-brown to red-brown in 10 steps, and on the strip at the right edge. Only files inside the project folder are colored, and lines under 2% of the busiest line are left out. The colors are from the run, so run again after you change the code. Closing the tab stops the plugin and removes the colors.
+
+The tab is a web page (HTML, CSS and JavaScript with Preact and htm, no build step) in `plugins/vtune/web/`, shown with WebView2 inside the plugin's own window and attached with `presto_attachWindow`. It needs the WebView2 Runtime, which Windows 11 includes. The data comes from `vtune -report summary` and `vtune -report hotspots`, so the tab appears a few seconds after the run.
+
+What it profiles: the selected target of the project if it is a runnable `.exe`, otherwise the first runnable `.exe`. Build first. It runs the program in its own folder, and looks for symbols (`.pdb`) next to it and for source files in the project folder.
 
 Where things are:
 

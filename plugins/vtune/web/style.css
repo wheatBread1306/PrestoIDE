@@ -1,0 +1,164 @@
+/* VTune の結果ビューアー。PrestoIDE の見た目には合わせない外部のツール。OS の明るい/暗い設定に従う。
+   色は、操作と選択 (--accent) とデータ (割合の棒) にだけ使う。 */
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfc;
+  --surface: #f1f3f6;
+  --surface-2: #e8ebf0;
+  --line: #dadfe6;
+  --line-soft: #e8ebf0;
+  --text: #1b1f24;
+  --muted: #586373;
+  --accent: #0b5cc2;
+  --accent-soft: #e3eefb;
+  --hover: #eef2f8;
+  --bar: #8a94a3;          /* 関数の割合の棒 */
+  --seg-project: #0b5cc2;  /* 内訳: プロジェクトのファイル */
+  --seg-outside: #7d8896;  /* 内訳: プロジェクトの外のソース */
+  --seg-none: #c3c9d2;     /* 内訳: ソースの行が分からない */
+  --note-bg: #edf3fb;
+  --focus: #0b5cc2;
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --surface: #1c1f24;
+    --surface-2: #252a31;
+    --line: #2f353d;
+    --line-soft: #262b32;
+    --text: #e4e7ec;
+    --muted: #9ba5b3;
+    --accent: #7db0ff;
+    --accent-soft: #1f2e45;
+    --hover: #20252c;
+    --bar: #6f7a89;
+    --seg-project: #7db0ff;
+    --seg-outside: #6f7a89;
+    --seg-none: #3b424c;
+    --note-bg: #1c2432;
+    --focus: #7db0ff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; overflow: hidden; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+::selection { background: var(--accent-soft); color: var(--text); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 3px; }
+* { scrollbar-color: var(--surface-2) transparent; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---- 見出しと内訳 ---- */
+header { flex: none; padding: 14px 20px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.title { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+.title h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.005em; }
+.title .sub { color: var(--muted); font-size: 12px; }
+
+.split { margin-top: 10px; }
+.split .meter { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.split .meter span { display: block; min-width: 2px; }
+.split .meter .project { background: var(--seg-project); }
+.split .meter .outside { background: var(--seg-outside); }
+.split .meter .none { background: var(--seg-none); }
+.split .legend { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 7px; font-size: 12px; color: var(--muted); }
+.split .legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.split .legend i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.split .legend b { color: var(--text); font-weight: 600; }
+.split .project i { background: var(--seg-project); }
+.split .outside i { background: var(--seg-outside); }
+.split .none i { background: var(--seg-none); }
+.split .note { margin-top: 8px; padding: 6px 10px; border-radius: 4px; background: var(--note-bg); font-size: 12px; color: var(--text); }
+
+/* ---- 道具 ---- */
+.tools { display: flex; gap: 8px 10px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
+.tools input[type=search], .tools select { height: 28px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 0 9px; }
+.tools input[type=search] { width: 240px; max-width: 100%; }
+.tools input[type=search]::placeholder { color: var(--muted); }
+.tools select { max-width: 170px; }
+.tools label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.tools .spacer { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn:active { background: var(--accent-soft); }
+.btn[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.btn svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- 表 ---- */
+main { flex: 1; min-height: 0; overflow: auto; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); box-shadow: inset 0 -1px var(--line); text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 7px 10px; white-space: nowrap; user-select: none; cursor: pointer; }
+thead th.num { text-align: right; }
+thead th:hover { color: var(--text); }
+thead th[aria-sort] { color: var(--text); }
+thead th .sort { display: inline-block; margin-left: 5px; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; vertical-align: middle; }
+thead th[aria-sort=descending] .sort { border-top: 5px solid var(--accent); }
+thead th[aria-sort=ascending] .sort { border-bottom: 5px solid var(--accent); }
+td { padding: 0 10px; height: 30px; border-bottom: 1px solid var(--line-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.num { text-align: right; }
+
+tr.fn { cursor: pointer; }
+tr.fn:hover td { background: var(--hover); }
+tr.fn.open td { background: var(--hover); }
+tr.fn td.name { color: var(--muted); }
+tr.fn.mine td.name { color: var(--text); font-weight: 600; }
+tr.fn .caret { display: inline-block; width: 6px; height: 6px; margin-right: 10px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform .12s ease-out; vertical-align: 1px; }
+tr.fn.open .caret { transform: rotate(45deg); }
+tr.fn.leaf .caret { visibility: hidden; }
+td.module { color: var(--muted); }
+
+td.share { position: relative; }
+td.share .bar { position: absolute; left: 10px; right: 10px; bottom: 4px; height: 2px; border-radius: 1px; background: transparent; }
+td.share .bar i { display: block; height: 100%; border-radius: 1px; background: var(--bar); }
+
+td.where a { color: var(--accent); text-decoration: none; cursor: pointer; }
+td.where a:hover { text-decoration: underline; text-underline-offset: 2px; }
+td.where.none { color: var(--muted); }
+
+tr.ln { cursor: pointer; }
+tr.ln td { background: var(--surface); height: 28px; font-size: 12px; }
+tr.ln:hover td { background: var(--hover); }
+tr.ln td.name { padding-left: 36px; font-family: "Cascadia Mono", Consolas, "Yu Gothic UI", monospace; color: var(--text); }
+tr.ln td.name .no { display: inline-block; min-width: 3.2em; margin-right: 14px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+tr.ln td.where { color: var(--muted); }
+
+.empty { max-width: 46ch; padding: 40px 24px; color: var(--muted); }
+.empty b { display: block; margin-bottom: 4px; color: var(--text); font-weight: 600; }
+
+/* ---- タブ ---- */
+.tabs { display: flex; gap: 2px; margin-top: 10px; }
+.tab { height: 28px; padding: 0 12px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); }
+.tab:hover { color: var(--text); }
+.tab[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* ---- 概要 (VTune の summary の木) ---- */
+.summary { padding: 6px 20px 24px; max-width: 980px; }
+.sec { margin-top: 14px; }
+.sec > summary { list-style: none; cursor: pointer; }
+.sec > summary::-webkit-details-marker { display: none; }
+.sec > summary .sname::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 10px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); vertical-align: 1px; }
+.sec[open] > summary .sname::before { transform: rotate(45deg); }
+.srow { display: grid; grid-template-columns: minmax(150px, 280px) minmax(0, max-content) minmax(0, 1fr); gap: 0 18px; align-items: baseline; padding: 4px 0 4px calc(var(--depth, 0) * 18px); border-bottom: 1px solid var(--line-soft); }
+.srow > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow.lv0 { padding: 7px 0 5px; border-bottom: 1px solid var(--line); font-weight: 650; font-size: 14px; }
+.srow .sname { color: var(--text); }
+.srow.lv0 .sname { color: var(--text); }
+.srow .sval { font-weight: 600; }
+.srow .snote { color: var(--muted); }
+.srow.lv0 .sval { font-weight: 650; }
+
+/* ---- 狭いタブ ---- */
+@media (max-width: 720px) { .col-where { display: none; } }
+@media (max-width: 520px) {
+  header { padding: 12px 14px 10px; }
+  .tools input[type=search] { width: 100%; }
+  col.col-module { width: 84px !important; }
+  col.col-seconds { width: 74px !important; }
+  col.col-wait { width: 74px !important; }
+  .srow { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); }
+  .srow .snote { display: none; }
+  col.col-fraction { width: 62px !important; }
+  td, thead th { padding-left: 6px; padding-right: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { tr.fn .caret { transition: none; } }

@@ -3,10 +3,65 @@
   "title": "VTune",
   "exe": "bin/presto-vtune.exe",
   "commands": [
-    { "id": "hotspots", "title": "VTune: Hotspots" },
-    { "id": "threading", "title": "VTune: Threading" },
-    { "id": "uarch-exploration", "title": "VTune: Microarchitecture Exploration (管理者権限)" },
-    { "id": "memory-access", "title": "VTune: Memory Access (管理者権限)" },
-    { "id": "open-last", "title": "VTune: 前回の結果を開く" }
+    {
+      "id": "performance-snapshot",
+      "title": "VTune: Performance Snapshot"
+    },
+    {
+      "id": "hotspots",
+      "title": "VTune: Hotspots"
+    },
+    {
+      "id": "anomaly-detection",
+      "title": "VTune: Anomaly Detection (管理者権限)"
+    },
+    {
+      "id": "threading",
+      "title": "VTune: Threading"
+    },
+    {
+      "id": "uarch-exploration",
+      "title": "VTune: Microarchitecture Exploration (管理者権限)"
+    },
+    {
+      "id": "memory-access",
+      "title": "VTune: Memory Access (管理者権限)"
+    },
+    {
+      "id": "hpc-performance",
+      "title": "VTune: HPC Performance Characterization (管理者権限)"
+    },
+    {
+      "id": "xpu-offload",
+      "title": "VTune: XPU Offload"
+    },
+    {
+      "id": "gpu-hotspots",
+      "title": "VTune: GPU Hotspots"
+    },
+    {
+      "id": "tsx-exploration",
+      "title": "VTune: TSX Exploration (管理者権限)"
+    },
+    {
+      "id": "tsx-hotspots",
+      "title": "VTune: TSX Hotspots (管理者権限)"
+    },
+    {
+      "id": "sgx-hotspots",
+      "title": "VTune: SGX Hotspots (管理者権限)"
+    },
+    {
+      "id": "open-last",
+      "title": "VTune: 前回の結果を VTune で開く"
+    },
+    {
+      "id": "heat-last",
+      "title": "VTune: 前回の結果を表示"
+    },
+    {
+      "id": "heat-clear",
+      "title": "VTune: 行の色を消す"
+    }
   ]
 }
