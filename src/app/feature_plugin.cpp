@@ -65,6 +65,7 @@ struct PluginRow {
     int depth = 0;
     bool running = false;
     bool hasCommands = false;
+    ui::Row::Expand expand = ui::Row::Expand::None;  // プラグインの行だけ。コマンドの行を畳む・開く三角
     ui::Icon icon = ui::Icon::None;
     ui::Color iconColor = theme::textDim;
     std::string text;
@@ -86,7 +87,8 @@ public:
 
     void setRows(size_t pluginCount, std::vector<PluginRow> rows) {
         pluginCount_ = pluginCount;
-        rows_ = std::move(rows);
+        all_ = std::move(rows);
+        rebuildVisible();
 
         int selIdx = findRowIndex(selectedPluginName_, selectedCommandId_);
         if (selIdx < 0 && !selectedPluginName_.empty()) {
@@ -104,6 +106,7 @@ public:
     }
 
     bool selectByKey(const std::string& pluginName, const std::string& cmdId) {
+        if (!cmdId.empty() && collapsed_.erase(pluginName) > 0) rebuildVisible();  // 畳んだ中の行は、開いてから選ぶ
         const int idx = findRowIndex(pluginName, cmdId);
         if (idx < 0) return false;
         selectedPluginName_ = pluginName;
@@ -217,6 +220,16 @@ private:
                 onRun(row.pluginName, row.commandId);
             }
         });
+        list_->toggled.connect([this](int idx, bool open) {
+            if (idx < 0 || static_cast<size_t>(idx) >= rows_.size()) return;
+            const std::string name = rows_[static_cast<size_t>(idx)].pluginName;
+            if (open) collapsed_.erase(name);
+            else collapsed_.insert(name);
+            if (!open && selectedPluginName_ == name) selectedCommandId_.clear();  // 隠れる行を選んだままにしない
+            rebuildVisible();
+            refreshRows(findRowIndex(selectedPluginName_, selectedCommandId_));
+            invalidate();
+        });
         list_->contextMenu.connect([this](int idx, POINT screen) {
             if (idx < 0 || static_cast<size_t>(idx) >= rows_.size()) return;
             const auto& row = rows_[static_cast<size_t>(idx)];
@@ -230,6 +243,20 @@ private:
         layout();
     }
 
+    // 畳んだプラグインのコマンドの行を除いた一覧を、rows_ に作る
+    void rebuildVisible() {
+        rows_.clear();
+        for (const auto& row : all_) {
+            const bool collapsed = collapsed_.contains(row.pluginName);
+            if (!row.commandId.empty()) {
+                if (!collapsed) rows_.push_back(row);
+                continue;
+            }
+            rows_.push_back(row);
+            rows_.back().expand = !row.hasCommands ? ui::Row::Expand::None : collapsed ? ui::Row::Expand::Closed : ui::Row::Expand::Open;
+        }
+    }
+
     void refreshRows(int selIdx) {
         if (!list_) return;
         list_->setRows(static_cast<int>(rows_.size()), [this](int i) { return makeRow(i); });
@@ -240,6 +267,7 @@ private:
         const PluginRow& src = rows_[static_cast<size_t>(i)];
         ui::Row r;
         r.depth = src.depth;
+        r.expand = src.expand;
         r.icon = src.icon;
         r.iconColor = src.iconColor;
         r.text = src.text;
@@ -361,7 +389,9 @@ private:
 
     std::unique_ptr<ui::ListView> list_;
     size_t pluginCount_ = 0;
-    std::vector<PluginRow> rows_;
+    std::vector<PluginRow> all_;   // コマンドの行も含む全部
+    std::vector<PluginRow> rows_;  // 画面に出す行 (畳んだプラグインのコマンドを除く)
+    std::set<std::string> collapsed_;
     std::string selectedPluginName_;
     std::string selectedCommandId_;
     Btn hover_ = Btn::None;
@@ -1259,7 +1289,7 @@ private:
             };
             PluginTab* rawTab = tab.get();
             rt.tab = std::move(tab);
-            shell_.addTab(rt.tabId, title, ui::Icon::Code, rawTab, [this, pluginName] {
+            shell_.addTab(rt.tabId, title, ui::Icon::Plugin, rawTab, [this, pluginName] {
                 stopPlugin(pluginName, true);
             });
         } else {
