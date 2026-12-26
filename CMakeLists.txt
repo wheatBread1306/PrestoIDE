@@ -232,6 +232,18 @@ set_target_properties(hlsl_check PROPERTIES OUTPUT_NAME "hlsl-check")
 target_compile_options(hlsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
 target_link_libraries(hlsl_check PRIVATE rpc)
 
+# java プラグイン: JDK の起動役 java-launch.exe、対象を返す java-targets.exe、JDT.LS と java-debug をつなぐ java-bridge.exe。plugins/java/bin に同梱する
+add_executable(java_launch plugins/runtime-launcher/java_launch.cpp plugins/runtime-launcher/launcher.cpp)
+set_target_properties(java_launch PROPERTIES OUTPUT_NAME "java-launch")
+add_executable(java_targets plugins/java/targets.cpp)
+set_target_properties(java_targets PROPERTIES OUTPUT_NAME "java-targets")
+add_executable(java_bridge plugins/java/bridge.cpp)
+set_target_properties(java_bridge PROPERTIES OUTPUT_NAME "java-bridge")
+target_link_libraries(java_bridge PRIVATE rpc ws2_32)
+foreach(t java_launch java_targets java_bridge)
+  target_compile_options(${t} PRIVATE /utf-8 /W4 /WX /permissive-)
+endforeach()
+
 # vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
 add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
 set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")

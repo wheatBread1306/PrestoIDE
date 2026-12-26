@@ -1,0 +1,32 @@
+{
+  "name": "java",
+  "title": "Java",
+  "languages": [
+    {
+      "id": "java",
+      "extensions": [".java"],
+      "lexer": "cpp",
+      "keywords": ["abstract assert boolean break byte case catch char class const continue default do double else enum exports extends final finally float for goto if implements import instanceof int interface long module native new opens package permits private protected provides public record requires return sealed short static strictfp super switch synchronized this throw throws transient transitive try uses var void volatile when while with yield true false null"],
+      "properties": { "lexer.cpp.triplequoted.strings": "1" }
+    }
+  ],
+  "languageServers": [
+    {
+      "languages": ["java"],
+      "command": ["{plugin}/bin/java-bridge.exe", "ls", "{folder}"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "java",
+      "languages": ["java"],
+      "transport": "tcp",
+      "command": ["{plugin}/bin/java-bridge.exe", "dap", "{port}", "{folder}"],
+      "launch": { "type": "java", "request": "launch", "name": "{file}", "file": "{file}", "cwd": "{folder}", "console": "internalConsole" }
+    }
+  ],
+  "targets": {
+    "when": ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "Main.java", "src/Main.java"],
+    "command": ["{plugin}/bin/java-targets.exe", "{folder}"]
+  }
+}

@@ -92,6 +92,15 @@ New-Item -ItemType Directory -Force (Join-Path $hlslPlugin 'bin') | Out-Null
 Copy-Item (Join-Path $root 'plugins/hlsl/plugin.json') $hlslPlugin -Force
 Copy-Item (Join-Path $build 'hlsl-check.exe'), (Join-Path $tools 'dxc/bin/x64/dxc.exe'), (Join-Path $tools 'dxc/bin/x64/dxcompiler.dll') (Join-Path $hlslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/hlsl/licenses/dxc.txt') $lic -Force
+# 同梱プラグイン java: JDT.LS (言語サーバー)、java-debug (JDT.LS の中で動くデバッガー)、java-bridge.exe (両方を IDE につなぐ)、java-launch.exe、java-targets.exe。JDK は同梱しない
+$javaPlugin = Join-Path $build 'plugins/java'
+if (Test-Path $javaPlugin) { Remove-Item -Recurse -Force $javaPlugin }
+New-Item -ItemType Directory -Force (Join-Path $javaPlugin 'bin'), (Join-Path $javaPlugin 'jdtls') | Out-Null
+Copy-Item (Join-Path $root 'plugins/java/plugin.json'), (Join-Path $root 'plugins/java/presto.gradle') $javaPlugin -Force
+Copy-Item (Join-Path $build 'java-bridge.exe'), (Join-Path $build 'java-launch.exe'), (Join-Path $build 'java-targets.exe') (Join-Path $javaPlugin 'bin') -Force
+Copy-Item (Join-Path $tools 'jdtls/plugins'), (Join-Path $tools 'jdtls/config_win') (Join-Path $javaPlugin 'jdtls') -Recurse -Force
+Copy-Item (Join-Path $tools 'java-debug') $javaPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/java/licenses/jdtls.txt'), (Join-Path $root 'plugins/java/licenses/java-debug.txt') $lic -Force
 # 同梱プラグイン vtune: presto-vtune.exe (Intel VTune Profiler は同梱しない。インストール済みのものを探して使う)
 $vtunePlugin = Join-Path $build 'plugins/vtune'
 if (Test-Path $vtunePlugin) { Remove-Item -Recurse -Force $vtunePlugin }

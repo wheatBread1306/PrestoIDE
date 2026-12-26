@@ -1,0 +1,6 @@
+// gradle run の出力の文字化けを防ぐ。Gradle はアプリの出力を UTF-8 として読むが、Windows の Java は既定でシステムの文字コード (日本語なら CP932) で書く
+allprojects {
+    tasks.withType(JavaExec).configureEach {
+        jvmArgs '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8'
+    }
+}
