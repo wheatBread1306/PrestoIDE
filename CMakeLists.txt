@@ -226,6 +226,12 @@ add_executable(zig_targets plugins/zig/targets.cpp)
 set_target_properties(zig_targets PROPERTIES OUTPUT_NAME "zig-targets")
 target_compile_options(zig_targets PRIVATE /utf-8 /W4 /WX /permissive-)
 
+# hlsl プラグイン: DXC で調べた誤りを診断として返す小さな言語サーバー。plugins/hlsl/bin/hlsl-check.exe として、dxc.exe の隣に同梱する
+add_executable(hlsl_check plugins/hlsl/main.cpp)
+set_target_properties(hlsl_check PROPERTIES OUTPUT_NAME "hlsl-check")
+target_compile_options(hlsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
+target_link_libraries(hlsl_check PRIVATE rpc)
+
 # vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
 add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
 set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")

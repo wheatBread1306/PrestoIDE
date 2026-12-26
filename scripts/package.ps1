@@ -85,6 +85,13 @@ New-Item -ItemType Directory -Force (Join-Path $zigPlugin 'bin') | Out-Null
 Copy-Item (Join-Path $root 'plugins/zig/plugin.json') $zigPlugin -Force
 Copy-Item (Join-Path $build 'zig-launch.exe'), (Join-Path $build 'zig-targets.exe'), (Join-Path $tools 'zls/zls.exe') (Join-Path $zigPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/zig/licenses/zls.txt') $lic -Force
+# 同梱プラグイン hlsl: hlsl-check.exe (言語サーバー) と、それが動かす DXC。dxil.dll は署名のためのもので、検査には要らないので入れない
+$hlslPlugin = Join-Path $build 'plugins/hlsl'
+if (Test-Path $hlslPlugin) { Remove-Item -Recurse -Force $hlslPlugin }
+New-Item -ItemType Directory -Force (Join-Path $hlslPlugin 'bin') | Out-Null
+Copy-Item (Join-Path $root 'plugins/hlsl/plugin.json') $hlslPlugin -Force
+Copy-Item (Join-Path $build 'hlsl-check.exe'), (Join-Path $tools 'dxc/bin/x64/dxc.exe'), (Join-Path $tools 'dxc/bin/x64/dxcompiler.dll') (Join-Path $hlslPlugin 'bin') -Force
+Copy-Item (Join-Path $root 'plugins/hlsl/licenses/dxc.txt') $lic -Force
 # 同梱プラグイン vtune: presto-vtune.exe (Intel VTune Profiler は同梱しない。インストール済みのものを探して使う)
 $vtunePlugin = Join-Path $build 'plugins/vtune'
 if (Test-Path $vtunePlugin) { Remove-Item -Recurse -Force $vtunePlugin }

@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), HLSL support (highlighting, compile errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -190,6 +190,32 @@ Paste this into your file to use it, with any names you like. If you do not decl
 The code PrestoIDE adds goes after your code, so line numbers in errors are the same as in the editor. The errors come from WebGPU. An error with no line (for example, a mismatch between the vertex and fragment stages) is shown at line 1, and a line past the end of your file belongs to the added code.
 
 Compute shaders cannot be previewed. A file with only `@compute` functions still gets highlighting and errors, and **Preview Shader** says that it cannot be previewed.
+
+### HLSL
+
+Located in `plugins/hlsl/`, with the `name` `hlsl`. It covers `.hlsl`, `.hlsli` and `.fx` files, and Unreal Engine's `.usf` and `.ush` files:
+
+- Syntax highlighting: the C++ lexer with an HLSL word list (keywords, types such as `float4x4`, attributes such as `numthreads`, semantics such as `SV_Position`, and built-in functions).
+- Compile errors and warnings from DXC, the DirectX Shader Compiler, as you type. They show as squiggles and in the Problems panel.
+- No completion, hover, go to definition, or preview.
+
+What is checked:
+
+- `.hlsl` and `.fx`: the whole file is compiled as a library (`lib_6_8`), so you do not have to name an entry point or a shader stage. `technique` blocks are ignored.
+- `.hlsli`: highlighted only, because it often needs declarations from the file that includes it. An error in an included file shows on the `#include` line of the file you have open. Save the included file to check again.
+- `.usf` and `.ush`: highlighted only. They need macros and includes that only Unreal Engine provides.
+
+To pass your own options to DXC, put a `dxc_flags.txt` next to the shader or in a folder above it, up to the project folder. Write one argument per line; lines that start with `#` are comments, and relative paths start from the folder of `dxc_flags.txt`. If you give a target profile, it replaces `lib_6_8`:
+
+```
+# include folder, a macro, and an older language version
+-Ishaders/include
+-DUSE_FOG=1
+-HV
+2018
+```
+
+`bin/hlsl-check.exe` is a small language server that runs `bin/dxc.exe`. If `dxc.exe` is missing, it says so on the first line of the file.
 
 ### C#
 
