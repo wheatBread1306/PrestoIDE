@@ -101,6 +101,11 @@ Copy-Item (Join-Path $build 'java-bridge.exe'), (Join-Path $build 'java-launch.e
 Copy-Item (Join-Path $tools 'jdtls/plugins'), (Join-Path $tools 'jdtls/config_win') (Join-Path $javaPlugin 'jdtls') -Recurse -Force
 Copy-Item (Join-Path $tools 'java-debug') $javaPlugin -Recurse -Force
 Copy-Item (Join-Path $root 'plugins/java/licenses/jdtls.txt'), (Join-Path $root 'plugins/java/licenses/java-debug.txt') $lic -Force
+# 同梱プラグイン kotlin: 構文の色分けだけ (ビルドは java プラグインの Gradle の対象を使う)
+$kotlinPlugin = Join-Path $build 'plugins/kotlin'
+if (Test-Path $kotlinPlugin) { Remove-Item -Recurse -Force $kotlinPlugin }
+New-Item -ItemType Directory -Force $kotlinPlugin | Out-Null
+Copy-Item (Join-Path $root 'plugins/kotlin/plugin.json') $kotlinPlugin -Force
 # 同梱プラグイン vtune: presto-vtune.exe (Intel VTune Profiler は同梱しない。インストール済みのものを探して使う)
 $vtunePlugin = Join-Path $build 'plugins/vtune'
 if (Test-Path $vtunePlugin) { Remove-Item -Recurse -Force $vtunePlugin }

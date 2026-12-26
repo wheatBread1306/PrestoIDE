@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), Java support (language server, debugger, Gradle and Maven), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), HLSL support (highlighting, compile errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), Java support (language server, debugger, Gradle and Maven), Kotlin support (highlighting, Gradle), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), HLSL support (highlighting, compile errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -292,6 +292,14 @@ When you open a Gradle or Maven project for the first time, the language server 
 You need a JDK, version 21 or later, even if your project targets an older version. PrestoIDE looks in `JAVA_HOME`, on `PATH`, and in the usual install folders. If the project has no `gradlew.bat` or `mvnw.cmd`, you also need Gradle or Maven on `PATH`.
 
 `bin/java-bridge.exe` starts the language server and passes debugging requests to it, because `java-debug` runs inside the language server. The language server keeps its data in `%LOCALAPPDATA%\wheatBread1306\PrestoIDE\java`, one folder for each project. You can delete it while PrestoIDE is closed.
+
+### Kotlin
+
+Located in `plugins/kotlin/`, with the `name` `kotlin`. It covers `.kt` and `.kts` files:
+
+- Syntax highlighting.
+- Building, running and testing with Gradle. The targets come from the [Java plugin](#java), and Kotlin compiler errors show in the Problems panel. Warnings show only in the build output. If the path of a file has spaces or other characters that are escaped in a URL, such as `%20`, its errors show but do not open the file.
+- No completion, hover, go to definition, or debugging.
 
 ### VTune
 

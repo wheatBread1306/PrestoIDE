@@ -1,0 +1,13 @@
+{
+  "name": "kotlin",
+  "title": "Kotlin",
+  "languages": [
+    {
+      "id": "kotlin",
+      "extensions": [".kt", ".kts"],
+      "lexer": "cpp",
+      "keywords": ["abstract actual annotation as break by catch class companion const constructor continue crossinline data delegate do dynamic else enum expect external false final finally for fun get if import in infix init inline inner interface internal is it lateinit noinline null object open operator out override package private protected public reified return sealed set super suspend tailrec this throw true try typealias typeof val value var vararg when where while Any Array Boolean BooleanArray Byte ByteArray Char CharArray CharSequence Double DoubleArray Float FloatArray Int IntArray Iterable List Long LongArray Map MutableList MutableMap MutableSet Nothing Number Pair Sequence Set Short ShortArray String Throwable Triple UByte UInt ULong UShort Unit"],
+      "properties": { "lexer.cpp.triplequoted.strings": "1" }
+    }
+  ]
+}
