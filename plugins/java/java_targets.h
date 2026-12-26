@@ -13,10 +13,12 @@ namespace java_targets {
 namespace fs = std::filesystem;
 
 // javac (Gradle と java-launch --main): C:\p\Main.java:5: error: message。日本語の Windows では「エラー」。Maven: [ERROR] /C:/p/Main.java:[5,20] message
+// Kotlin (Gradle): e: file:///C:/p/Main.kt:6:50 message。警告 (w:) は、本体が warning という語でしか見分けず、エラーになってしまうので拾わない
 inline constexpr const char* kProblems =
     R"([{"regex":"^(\\S.*?\\.java):(\\d+): (?:error|エラー): (.*)$","file":1,"line":2,"message":3},)"
     R"({"regex":"^(\\S.*?\\.java):(\\d+): (warning): (.*)$","file":1,"line":2,"severity":3,"message":4},)"
-    R"({"regex":"^\\[(ERROR|WARNING)\\] /?(\\S.*?\\.java):\\[(\\d+),(\\d+)\\] (.*)$","severity":1,"file":2,"line":3,"col":4,"message":5}])";
+    R"({"regex":"^\\[(ERROR|WARNING)\\] /?(\\S.*?\\.java):\\[(\\d+),(\\d+)\\] (.*)$","severity":1,"file":2,"line":3,"col":4,"message":5},)"
+    R"({"regex":"^e: file:///(.*?\\.kts?):(\\d+):(\\d+):? (.*)$","file":1,"line":2,"col":3,"message":4}])";
 
 inline std::string readAll(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
