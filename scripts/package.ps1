@@ -78,6 +78,13 @@ New-Item -ItemType Directory -Force (Join-Path $goPlugin 'bin') | Out-Null
 Copy-Item (Join-Path $root 'plugins/go/plugin.json') $goPlugin -Force
 Copy-Item (Join-Path $build 'go-launch.exe'), (Join-Path $build 'go-targets.exe'), (Join-Path $tools 'gopls/gopls.exe'), (Join-Path $tools 'delve/dlv.exe') (Join-Path $goPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/go/licenses/gopls.txt'), (Join-Path $root 'plugins/go/licenses/delve.txt') $lic -Force
+# 同梱プラグイン zig: zls (言語サーバー)、zig-launch.exe (Zig を探して起動)、zig-targets.exe (実行の対象)。デバッガーは本体の tools/codelldb を使う
+$zigPlugin = Join-Path $build 'plugins/zig'
+if (Test-Path $zigPlugin) { Remove-Item -Recurse -Force $zigPlugin }
+New-Item -ItemType Directory -Force (Join-Path $zigPlugin 'bin') | Out-Null
+Copy-Item (Join-Path $root 'plugins/zig/plugin.json') $zigPlugin -Force
+Copy-Item (Join-Path $build 'zig-launch.exe'), (Join-Path $build 'zig-targets.exe'), (Join-Path $tools 'zls/zls.exe') (Join-Path $zigPlugin 'bin') -Force
+Copy-Item (Join-Path $root 'plugins/zig/licenses/zls.txt') $lic -Force
 # 同梱プラグイン vtune: presto-vtune.exe (Intel VTune Profiler は同梱しない。インストール済みのものを探して使う)
 $vtunePlugin = Join-Path $build 'plugins/vtune'
 if (Test-Path $vtunePlugin) { Remove-Item -Recurse -Force $vtunePlugin }

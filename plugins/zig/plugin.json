@@ -1,0 +1,31 @@
+{
+  "name": "zig",
+  "title": "Zig",
+  "languages": [
+    {
+      "id": "zig",
+      "extensions": [".zig", ".zon"],
+      "lexer": "cpp",
+      "keywords": ["addrspace align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable var volatile while true false null undefined anyerror anyopaque bool comptime_float comptime_int f16 f32 f64 f80 f128 i8 i16 i32 i64 i128 isize noreturn type u8 u16 u32 u64 u128 usize void c_char c_short c_ushort c_int c_uint c_long c_ulong c_longlong c_ulonglong c_longdouble"]
+    }
+  ],
+  "languageServers": [
+    {
+      "languages": ["zig"],
+      "command": ["{plugin}/bin/zig-launch.exe", "--run", "{plugin}/bin/zls.exe"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "lldb-zig",
+      "languages": ["zig"],
+      "transport": "tcp",
+      "command": ["{plugin}/../../tools/codelldb/extension/adapter/codelldb.exe", "--port", "{port}"],
+      "launch": { "type": "lldb-zig", "request": "launch", "name": "{file}", "program": "{file}", "cwd": "{folder}", "terminal": "console" }
+    }
+  ],
+  "targets": {
+    "when": ["build.zig", "main.zig"],
+    "command": ["{plugin}/bin/zig-targets.exe", "{folder}"]
+  }
+}

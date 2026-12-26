@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -219,6 +219,31 @@ Open the folder that has the `go.mod`. A folder with only a `go.work` gets the l
 You need Go. `bin/go-launch.exe` finds `go.exe` (on `PATH`, in `GOROOT`, in `%ProgramFiles%\Go`, or in `%LOCALAPPDATA%\Programs\Go`) and says so when it cannot.
 
 `gopls` has no official Windows binary, so `scripts/fetch-tools.ps1` builds a pinned version from source.
+
+### Zig
+
+Located in `plugins/zig/`, with the `name` `zig`. It lets you write, build, run, test, and debug Zig in the folder you open:
+
+- Syntax highlighting for `.zig` and `.zon` files.
+- ZLS (`zls`) as the language server: completion, hover, go to definition, formatting and syntax errors as you type. Type errors come from the compiler, so they show when you build.
+- CodeLLDB, the debugger that PrestoIDE uses for C and C++: breakpoints, the call stack, and variables in the Debug panel.
+- Targets: if the folder has a `build.zig`, the plugin lists **zig build** and one target for each step, such as **zig build run** and **zig build test**. If it only has a `main.zig`, it lists **zig run**, **zig test** and **zig build-exe** for that file. Compiler errors from a build show in the Problems panel.
+
+To debug, build first, then pick **zig build run** (or **zig build-exe main.zig**) and start debugging. It starts `zig-out\bin\<name>.exe`, with the name of the first `addExecutable` in `build.zig`. **Debug Current File** does not work for Zig.
+
+On Windows, Zig writes a `.pdb` by default, and CodeLLDB reads only line numbers from it: breakpoints work, but variables do not show. To see variables, ask for DWARF in the module of your program in `build.zig`. **zig build-exe main.zig** already does this for you.
+
+```zig
+.root_module = b.createModule(.{
+    .root_source_file = b.path("src/main.zig"),
+    .dwarf_format = .@"32",
+    // ...
+}),
+```
+
+The plugin reads step names from the text of `build.zig`. It does not find a step whose name is not written as a string there, or one that another file adds.
+
+You need Zig. `bin/zig-launch.exe` finds `zig.exe` (on `PATH`, in `%ProgramFiles%\Zig`, or in `%LOCALAPPDATA%\Programs\Zig`) and says so when it cannot. The bundled ZLS is 0.17.1 and is meant for Zig 0.17.
 
 ### VTune
 

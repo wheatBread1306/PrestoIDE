@@ -218,6 +218,14 @@ add_executable(go_targets plugins/go/targets.cpp)
 set_target_properties(go_targets PROPERTIES OUTPUT_NAME "go-targets")
 target_compile_options(go_targets PRIVATE /utf-8 /W4 /WX /permissive-)
 
+# zig プラグインが plugins/zig/bin/zig-launch.exe として同梱する Zig の起動役と、実行の対象を返す zig-targets.exe
+add_executable(zig_launch plugins/runtime-launcher/zig_launch.cpp plugins/runtime-launcher/launcher.cpp)
+set_target_properties(zig_launch PROPERTIES OUTPUT_NAME "zig-launch")
+target_compile_options(zig_launch PRIVATE /utf-8 /W4 /WX /permissive-)
+add_executable(zig_targets plugins/zig/targets.cpp)
+set_target_properties(zig_targets PROPERTIES OUTPUT_NAME "zig-targets")
+target_compile_options(zig_targets PRIVATE /utf-8 /W4 /WX /permissive-)
+
 # vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
 add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
 set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")
