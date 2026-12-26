@@ -66,6 +66,7 @@ Download `PrestoIDE-Setup-<version>.exe` from [GitHub Releases](https://github.c
 
 The installer is not code signed, so Windows SmartScreen may show a warning.
 
+- Lets you choose which language plugins to install. To add or remove one later, run the installer again. Updates keep your choice.
 - Installs per-user into `%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` (no administrator privileges required, `PATH` is untouched).
 - Bundles **CMake**, **Ninja**, **clangd**, **CodeLLDB**, **TypeScript** (`tsgo`), **vscode-js-debug**, **ty**, **Ruff**, **debugpy**, **glslang**, **wgsl-analyzer**, **csharp-ls**, **netcoredbg**, **gopls**, **Delve**, **ZLS**, **DXC**, **Eclipse JDT Language Server**, and **java-debug**.
 - **Requirement**: Install a C++ compiler separately (**Visual Studio Build Tools** / MSVC).

@@ -66,6 +66,7 @@ PrestoIDE.exe [フォルダかファイル]
 
 インストーラーはコード署名していないため、Windows SmartScreen の警告が出ることがあります。
 
+- 言語ごとのプラグインは、インストーラーの画面で選べます。後から足したり外したりするときは、インストーラーをもう一度実行してください。次の更新でも、選択は引き継がれます。
 - 管理者権限は不要で、`%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` にインストールされます（`PATH` は変更しません）。
 - **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy**、**glslang**、**wgsl-analyzer**、**csharp-ls**、**netcoredbg**、**gopls**、**Delve**、**ZLS**、**DXC**、**Eclipse JDT Language Server**、**java-debug** はインストーラーに同梱されています。
 - **別途必要なもの**: C++ コンパイラ（**Visual Studio Build Tools** / MSVC）をインストールしてください。

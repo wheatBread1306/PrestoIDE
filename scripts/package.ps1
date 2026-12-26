@@ -115,6 +115,11 @@ Copy-Item (Join-Path $build 'presto-vtune.exe') (Join-Path $vtunePlugin 'bin') -
 Copy-Item (Join-Path $root 'plugins/vtune/web') $vtunePlugin -Recurse -Force
 Copy-Item (Join-Path $root 'plugins/vtune/licenses/htm.txt') (Join-Path $lic 'htm.txt') -Force
 Copy-Item (Join-Path $root 'plugins/vtune/licenses/preact.txt') (Join-Path $lic 'preact.txt') -Force
+# インストーラーの項目に入れ忘れたプラグインがあれば止める (足したら、installer/prestoide.nsi の Section と EachPlugin に書く)
+$nsi = Get-Content -Raw (Join-Path $root 'installer/prestoide.nsi')
+foreach ($p in (Get-ChildItem (Join-Path $build 'plugins') -Directory).Name) {
+  if ($nsi -notmatch "!insertmacro (Plugin|Files) `"$([regex]::Escape($p))`"") { throw "installer/prestoide.nsi に $p の項目がありません" }
+}
 $out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
 if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }
