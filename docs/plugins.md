@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -202,6 +202,23 @@ Located in `plugins/csharp/`, with the `name` `csharp`. It lets you write, build
 You need the .NET SDK. `bin/csharp-launch.exe` finds `dotnet.exe` (on `PATH`, in `DOTNET_ROOT`, or in `%ProgramFiles%\dotnet`) and says so when it cannot. It also sets the console code page to UTF-8, so program output with Japanese text is not garbled in the debug output.
 
 The language server and the debugger are `csharp-ls` and `netcoredbg`, both MIT-licensed.
+
+### Go
+
+Located in `plugins/go/`, with the `name` `go`. It lets you write, build, run, test, and debug Go in the folder you open:
+
+- Syntax highlighting for `.go` files.
+- `gopls` as the language server: completion, hover, go to definition, formatting and diagnostics as you type.
+- Delve (`dlv`) as the debugger: breakpoints, the call stack, and variables in the Debug panel. Delve builds the program itself, so you do not have to build first.
+- Targets: if the folder has a `go.mod`, the plugin lists **go build**, **go test**, **go vet**, and one **go run** for each `main` package. Compiler errors, vet messages and the lines of failed tests show in the Problems panel.
+
+To debug one package, pick its **go run** target and start debugging. **Debug Current File** debugs the package that the open file belongs to.
+
+Open the folder that has the `go.mod`. A folder with only a `go.work` gets the language server but no targets.
+
+You need Go. `bin/go-launch.exe` finds `go.exe` (on `PATH`, in `GOROOT`, in `%ProgramFiles%\Go`, or in `%LOCALAPPDATA%\Programs\Go`) and says so when it cannot.
+
+`gopls` has no official Windows binary, so `scripts/fetch-tools.ps1` builds a pinned version from source.
 
 ### VTune
 

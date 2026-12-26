@@ -1,0 +1,32 @@
+{
+  "name": "go",
+  "title": "Go",
+  "languages": [
+    {
+      "id": "go",
+      "extensions": [".go"],
+      "lexer": "cpp",
+      "keywords": ["break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil iota any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr append cap clear close complex copy delete imag len make max min new panic print println real recover"],
+      "properties": { "lexer.cpp.backquoted.strings": "1" }
+    }
+  ],
+  "languageServers": [
+    {
+      "languages": ["go"],
+      "command": ["{plugin}/bin/go-launch.exe", "--run", "{plugin}/bin/gopls.exe"]
+    }
+  ],
+  "debuggers": [
+    {
+      "type": "go",
+      "languages": ["go"],
+      "transport": "tcp",
+      "command": ["{plugin}/bin/go-launch.exe", "--run", "{plugin}/bin/dlv.exe", "dap", "--listen=127.0.0.1:{port}"],
+      "launch": { "type": "go", "request": "launch", "name": "{file}", "mode": "debug", "program": "{file}/..", "dlvCwd": "{folder}", "cwd": "{folder}", "outputMode": "remote" }
+    }
+  ],
+  "targets": {
+    "when": ["go.mod"],
+    "command": ["{plugin}/bin/go-targets.exe", "{folder}"]
+  }
+}
