@@ -56,7 +56,7 @@ PrestoIDE.exe [フォルダかファイル]
 - **内蔵 MCP サーバー (`PrestoIDE.exe --mcp`)**: Claude Code lock ファイルおよび名前付きパイプ経由で、選択範囲・診断・ファイル操作・`openDiff` 差分タブを提供
 - **エージェントワークスペース**: タスクごとの `git worktree` と内蔵ターミナルを並列管理し、入力待ちバッジ表示、読み取り専用の差分比較、`--no-ff` マージ、Claude Code の会話の途中からの分岐に対応
 - **別プロセスプラグイン SDK (`sdk/presto_plugin.h`)**: stdio JSON-RPC で動作し、エディタータブへ自分のウィンドウを埋め込み可能。同梱の **DSP スコープ** プラグイン（`sdk/presto_dsp.h`）を含む
-- **同梱プラグイン**: JavaScript / TypeScript（Web）、Python、C#、Go、GLSL、WGSL の言語サポートをプラグインとして同梱しています。詳細は[プラグインのドキュメント](https://prestoide.wheatbread.dev/docs/plugins/)を参照してください
+- **同梱プラグイン**: JavaScript / TypeScript（Web）、Python、C#、Go、Zig、GLSL、WGSL の言語サポートをプラグインとして同梱しています。詳細は[プラグインのドキュメント](https://prestoide.wheatbread.dev/docs/plugins/)を参照してください
 - **シェーダープレビュー**: **≡ → 表示 → シェーダーをプレビュー** で、GLSL フラグメントシェーダー（`.frag` または `.glsl`）を、WebGL2 と Shadertoy 形式のユニフォーム（`iResolution`、`iTime`、`iFrame`、`iMouse`）を使って読み取り専用のエディタータブで実行します。入力するたびに再実行し、WebGL のコンパイルエラーを自分のファイルの行番号で表示します。一時停止/再生、時間のリセット、解像度と fps の表示もあります。`void main()` か、Shadertoy 形式の `mainImage` を書きます。プレビューは WebGL2 の GLSL ES で、デスクトップ向け GLSL ではないため、`glslang` を通る `#version 450` のシェーダーでも動かないことがあります。`@fragment` 関数のある `.wgsl` ファイルも WebGPU で同じように実行できます（全画面三角形の頂点ステージとユニフォームは自動で追加されます。自分で `@vertex` を書くこともできます）。`@compute` シェーダーはプレビューできません
 - **Discord Rich Presence**: オフ / アプリ名のみ / プロジェクトとファイル名の 3 段階で表示設定可能
 
@@ -67,7 +67,7 @@ PrestoIDE.exe [フォルダかファイル]
 インストーラーはコード署名していないため、Windows SmartScreen の警告が出ることがあります。
 
 - 管理者権限は不要で、`%LOCALAPPDATA%\Programs\wheatBread1306\PrestoIDE` にインストールされます（`PATH` は変更しません）。
-- **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy**、**glslang**、**wgsl-analyzer**、**csharp-ls**、**netcoredbg**、**gopls**、**Delve** はインストーラーに同梱されています。
+- **CMake**、**Ninja**、**clangd**、**CodeLLDB**、**TypeScript**（`tsgo`）、**vscode-js-debug**、**ty**、**Ruff**、**debugpy**、**glslang**、**wgsl-analyzer**、**csharp-ls**、**netcoredbg**、**gopls**、**Delve**、**ZLS** はインストーラーに同梱されています。
 - **別途必要なもの**: C++ コンパイラ（**Visual Studio Build Tools** / MSVC）をインストールしてください。
 
 ## 主なショートカットキー
@@ -157,6 +157,7 @@ pwsh -File scripts/package.ps1          # dist/ にインストーラーを作�
 | netcoredbg | 3.2.0-1092 | MIT（`licenses/netcoredbg.txt` を参照） |
 | gopls | 0.25.0 | BSD-3-Clause ほか（`licenses/gopls.txt` を参照） |
 | Delve | 1.28.0 | MIT ほか（`licenses/delve.txt` を参照） |
+| ZLS | 0.17.1 | MIT |
 
 ## ライセンス
 
