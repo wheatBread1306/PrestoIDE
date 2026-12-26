@@ -1,4 +1,4 @@
-# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer / csharp-ls / netcoredbg) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
+# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer / csharp-ls / netcoredbg / Delve / gopls) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
 # PATH やシステム設定は変えない。 pwsh -File scripts/fetch-tools.ps1
 param([string]$Only = '')
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
@@ -19,6 +19,8 @@ $items = @(
   @{ name='wgsl-analyzer'; file='wgsl-analyzer-x86_64-pc-windows-msvc-2026-11-02.zip'; sha='95052fcac2b6448780ee6e1543cacfcc56e7e0817bcdb50b79c1a22c317fc2fb'; url='https://github.com/wgsl-analyzer/wgsl-analyzer/releases/download/2026-11-02/wgsl-analyzer-x86_64-pc-windows-msvc.zip' }
   @{ name='csharp-ls'; file='csharp-ls.0.28.0.nupkg'; sha='8f815e4f22674106a8244beba07e4b4b062e31528e404aa8489312effb8c0e0c'; url='https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg' }
   @{ name='netcoredbg'; file='netcoredbg-win64-3.2.0-1092.zip'; sha='3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a'; url='https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-win64.zip' }
+  @{ name='delve'; file='dlv_1.28.0_windows_amd64.zip'; sha='d08e8555482175234a65e0f43a680045827037082cf3e5619e6e665d2120ed14'; url='https://github.com/go-delve/delve/releases/download/v1.28.0/dlv_1.28.0_windows_amd64.zip' }
+  @{ name='go'; file='go1.27.5.windows-amd64.zip'; sha='d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'; url='https://go.dev/dl/go1.27.5.windows-amd64.zip' }  # gopls を作るためだけに使う (同梱しない)
 )
 foreach ($i in $items) {
   if ($Only -and $i.name -ne $Only) { continue }
@@ -35,4 +37,23 @@ foreach ($i in $items) {
   $kids = @(Get-ChildItem $tmp)
   if ($kids.Count -eq 1 -and $kids[0].PSIsContainer) { Move-Item $kids[0].FullName $dst; Remove-Item $tmp } else { Move-Item $tmp $dst }
   Write-Host "$($i.name): ok"
+}
+# gopls は公式のビルド済みがないので、上の Go で版を固定してソースから作る (中身は Go のチェックサム データベース sum.golang.org で照合される)
+$goplsVersion = 'v0.25.0'
+if (-not $Only -or $Only -eq 'gopls') {
+  $dst = Join-Path $tools 'gopls'
+  if (Test-Path $dst) { Write-Host 'gopls: exists' }
+  else {
+    $go = Join-Path $tools 'go/bin/go.exe'
+    if (-not (Test-Path $go)) { throw 'gopls を作るには Go が要ります: pwsh -File scripts/fetch-tools.ps1 -Only go' }
+    $tmp = "$dst.tmp"; if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    $keep = @{}
+    $vars = @{ GOROOT=(Join-Path $tools 'go'); GOBIN=$tmp; GOPATH=(Join-Path $dl 'gopath'); GOCACHE=(Join-Path $dl 'gocache'); GOENV='off'; GOTOOLCHAIN='local'
+      GOFLAGS='-modcacherw'; GOPROXY='https://proxy.golang.org'; GOSUMDB='sum.golang.org'; GONOSUMDB=''; GONOSUMCHECK=''; GOPRIVATE=''; GOOS='windows'; GOARCH='amd64'; CGO_ENABLED='0' }
+    foreach ($k in $vars.Keys) { $keep[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
+    try { & $go install -trimpath '-ldflags=-s -w' "golang.org/x/tools/gopls@$goplsVersion"; if ($LASTEXITCODE) { throw 'build failed: gopls' } }
+    finally { foreach ($k in $keep.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k]) } }
+    Move-Item $tmp $dst
+    Write-Host 'gopls: ok'
+  }
 }

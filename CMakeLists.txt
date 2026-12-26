@@ -210,6 +210,14 @@ add_executable(csharp_targets plugins/csharp/targets.cpp)
 set_target_properties(csharp_targets PROPERTIES OUTPUT_NAME "csharp-targets")
 target_compile_options(csharp_targets PRIVATE /utf-8 /W4 /WX /permissive-)
 
+# go プラグインが plugins/go/bin/go-launch.exe として同梱する Go の起動役と、実行の対象を返す go-targets.exe
+add_executable(go_launch plugins/runtime-launcher/go_launch.cpp plugins/runtime-launcher/launcher.cpp)
+set_target_properties(go_launch PROPERTIES OUTPUT_NAME "go-launch")
+target_compile_options(go_launch PRIVATE /utf-8 /W4 /WX /permissive-)
+add_executable(go_targets plugins/go/targets.cpp)
+set_target_properties(go_targets PROPERTIES OUTPUT_NAME "go-targets")
+target_compile_options(go_targets PRIVATE /utf-8 /W4 /WX /permissive-)
+
 # vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
 add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
 set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")

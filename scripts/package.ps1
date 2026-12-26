@@ -71,6 +71,13 @@ Copy-Item (Join-Path $tools 'csharp-ls/tools/net10.0/any') (Join-Path $csPlugin 
 Copy-Item (Join-Path $tools 'netcoredbg') (Join-Path $csPlugin 'bin/netcoredbg') -Recurse -Force
 Copy-Item (Join-Path $root 'plugins/csharp/licenses/csharp-ls.txt') (Join-Path $lic 'csharp-ls.txt') -Force
 Copy-Item (Join-Path $root 'plugins/csharp/licenses/netcoredbg.txt') (Join-Path $lic 'netcoredbg.txt') -Force
+# 同梱プラグイン go: gopls (言語サーバー)、dlv (デバッガー)、go-launch.exe (Go を探して起動)、go-targets.exe (実行の対象)
+$goPlugin = Join-Path $build 'plugins/go'
+if (Test-Path $goPlugin) { Remove-Item -Recurse -Force $goPlugin }
+New-Item -ItemType Directory -Force (Join-Path $goPlugin 'bin') | Out-Null
+Copy-Item (Join-Path $root 'plugins/go/plugin.json') $goPlugin -Force
+Copy-Item (Join-Path $build 'go-launch.exe'), (Join-Path $build 'go-targets.exe'), (Join-Path $tools 'gopls/gopls.exe'), (Join-Path $tools 'delve/dlv.exe') (Join-Path $goPlugin 'bin') -Force
+Copy-Item (Join-Path $root 'plugins/go/licenses/gopls.txt'), (Join-Path $root 'plugins/go/licenses/delve.txt') $lic -Force
 # 同梱プラグイン vtune: presto-vtune.exe (Intel VTune Profiler は同梱しない。インストール済みのものを探して使う)
 $vtunePlugin = Join-Path $build 'plugins/vtune'
 if (Test-Path $vtunePlugin) { Remove-Item -Recurse -Force $vtunePlugin }
