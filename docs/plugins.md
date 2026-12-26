@@ -9,7 +9,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 - react to builds, and find the files each build makes.
 - show messages to the user in the notification bar.
 
-These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), HLSL support (highlighting, compile errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
+These plugins ship with PrestoIDE: Python support (language server, debugger, tests), C# support (language server, debugger, build and run), Go support (highlighting, language server, debugger, build, run and test), Zig support (highlighting, language server, debugger, build steps), Java support (language server, debugger, Gradle and Maven), GLSL support (highlighting, language server, compile errors), WGSL support (highlighting, language server, errors), HLSL support (highlighting, compile errors), DSP Scope (measures audio processing code), and VTune (profiles the program you build with Intel VTune Profiler). See [Plugins that ship with PrestoIDE](#plugins-that-ship-with-prestoide).
 
 ## How a plugin works
 
@@ -270,6 +270,28 @@ On Windows, Zig writes a `.pdb` by default, and CodeLLDB reads only line numbers
 The plugin reads step names from the text of `build.zig`. It does not find a step whose name is not written as a string there, or one that another file adds.
 
 You need Zig. `bin/zig-launch.exe` finds `zig.exe` (on `PATH`, in `%ProgramFiles%\Zig`, or in `%LOCALAPPDATA%\Programs\Zig`) and says so when it cannot. The bundled ZLS is 0.17.1 and is meant for Zig 0.17.
+
+### Java
+
+Located in `plugins/java/`, with the `name` `java`. It lets you write, build, run, test, and debug Java in the folder you open:
+
+- Syntax highlighting for `.java` files.
+- Eclipse JDT Language Server as the language server: completion, hover, go to definition, formatting and compile errors as you type.
+- Microsoft's `java-debug` as the debugger: breakpoints, the call stack, and variables in the Debug panel.
+- Targets, which depend on the files in the folder:
+  - Gradle (`build.gradle`, `settings.gradle`, or their `.kts` forms): **gradle build**, **gradle test**, and **gradle run** if a module uses the `application` plugin. `gradlew.bat` is used if the folder has one.
+  - Maven (`pom.xml`): **mvn compile**, **mvn test** and **mvn package**. `mvnw.cmd` is used if the folder has one.
+  - Neither: **java Main.java**, if the folder has a `Main.java` or `src/Main.java`. Other files that it uses are compiled too.
+
+Compiler errors from a build show in the Problems panel.
+
+To debug, pick **gradle run**, **mvn compile** or **java Main.java** and start debugging. The debugger starts the first class with a `main` method that it finds. To choose the class yourself, open its file and use **Debug Current File**. The program does not start if its file has compile errors. Debugging does not run Gradle or Maven, and options set there, such as `applicationDefaultJvmArgs`, are not used.
+
+When you open a Gradle or Maven project for the first time, the language server downloads what the project needs, which can take a few minutes. If you start debugging before it is ready, the Debug panel asks you to try again.
+
+You need a JDK, version 21 or later, even if your project targets an older version. PrestoIDE looks in `JAVA_HOME`, on `PATH`, and in the usual install folders. If the project has no `gradlew.bat` or `mvnw.cmd`, you also need Gradle or Maven on `PATH`.
+
+`bin/java-bridge.exe` starts the language server and passes debugging requests to it, because `java-debug` runs inside the language server. The language server keeps its data in `%LOCALAPPDATA%\wheatBread1306\PrestoIDE\java`, one folder for each project. You can delete it while PrestoIDE is closed.
 
 ### VTune
 
