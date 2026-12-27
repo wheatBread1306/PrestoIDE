@@ -1136,7 +1136,7 @@ TEST_CASE("MCP: initialize、一覧、通知、知らないメソッド、壊れ
     CHECK(s.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})").empty());
     REQUIRE(presto::parseJson(s.handle(R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})"), r));
     CHECK(r["id"].asString() == "a");
-    CHECK(r["result"]["tools"].array.size() == 4);
+    CHECK(r["result"]["tools"].array.size() == 5);
     REQUIRE(presto::parseJson(s.handle(R"({"jsonrpc":"2.0","id":2,"method":"nope"})"), r));
     CHECK(r["error"]["code"].asNumber() == -32601.0);
     REQUIRE(presto::parseJson(s.handle("{"), r));
@@ -1183,4 +1183,92 @@ TEST_CASE("MCP: VST3 を読み、パラメーターを変えて測る。間違�
     }
     callMcp(s, "measure", Json::makeObject().set("kind", "nope"), err);
     CHECK_FALSE(err.empty());
+}
+
+TEST_CASE("音量: 997 Hz のサインで LUFS、サンプルの間のピーク、オクターブの音量") {
+    for (const double sr : {44100.0, 48000.0, 96000.0}) {
+        const auto x = makeSine(static_cast<int>(sr * 5), sr, 997.0, std::pow(10.0, -20.0 / 20.0));
+        CHECK(measureLoudness({x, x}, sr).integratedLufs == doctest::Approx(-20.0).epsilon(0.003));
+        const auto one = measureLoudness({x, std::vector<float>(x.size(), 0.0f)}, sr);
+        CHECK(one.integratedLufs == doctest::Approx(-23.01).epsilon(0.003));
+        CHECK(one.shortTermMaxLufs == doctest::Approx(-23.01).epsilon(0.003));
+        const auto both = measureLoudness({x, x}, sr);
+        REQUIRE(both.bandHz.size() > 5);
+        CHECK(both.bandDb[5] == doctest::Approx(-23.01).epsilon(0.003));  // 1 kHz の帯域に全部入る
+    }
+    // fs/4 で位相 45 度: サンプルは ±0.707 だが、本当のピークは 1
+    std::vector<float> y(48000);
+    for (size_t i = 0; i < y.size(); ++i) y[i] = static_cast<float>(std::sin(kPi * 0.5 * static_cast<double>(i) + kPi * 0.25));
+    const auto r = measureLoudness({y}, 48000.0);
+    CHECK(r.samplePeakDb == doctest::Approx(-3.01).epsilon(0.01));
+    CHECK(std::abs(r.truePeakDb) < 0.3);
+}
+
+TEST_CASE("音量: 静かな区間は、積分の LUFS に入らない") {
+    auto x = makeSine(48000 * 10, 48000.0, 997.0, 0.1);
+    std::fill(x.begin() + 48000 * 5, x.end(), 0.0f);
+    CHECK(measureLoudness({x, x}, 48000.0).integratedLufs == doctest::Approx(-20.0).epsilon(0.01));
+}
+
+TEST_CASE("段差と連動: 固定ゲインでは動かない。全帯域のコンプは、離れた周波数の小さい音も下げる") {
+    std::string err;
+    MatrixProcessor m(0.5, 0.0, 0.0, 0.5, 0);
+    REQUIRE(m.prepare(48000.0, 512, 2, err));
+    CouplingOptions co;
+    co.loudHz = 1000.0;
+    const auto c0 = measureCoupling(m, co);
+    REQUIRE_MESSAGE(c0.ok, c0.error);
+    REQUIRE(c0.rows.size() >= 8);
+    for (const auto& row : c0.rows) CHECK(std::abs(row.changeDb[0]) < 0.05);
+    const auto s0 = measureStep(m, StepOptions{});
+    REQUIRE_MESSAGE(s0.ok, s0.error);
+    for (const double g : s0.ch[0].attackGainDb) CHECK(g == doctest::Approx(-6.0206).epsilon(0.002));
+    CHECK(std::isnan(s0.ch[0].release90Ms));
+
+    DllProcessor comp;
+    REQUIRE_MESSAGE(comp.load(FIXTURE_ABI2_COMP_DLL, err), err);
+    REQUIRE_MESSAGE(comp.prepare(48000.0, 512, 2, err), err);
+    const auto c1 = measureCoupling(comp, co);
+    REQUIRE_MESSAGE(c1.ok, c1.error);
+    for (const auto& row : c1.rows) CHECK(row.changeDb[0] < -1.0);
+    const auto s1 = measureStep(comp, StepOptions{});
+    REQUIRE_MESSAGE(s1.ok, s1.error);
+    CHECK(s1.ch[0].release63Ms <= s1.ch[0].release90Ms);
+    CHECK(s1.ch[0].releaseGainDb.back() > s1.ch[0].attackGainDb.back() + 1.0);
+}
+
+TEST_CASE("MCP: WAV を通して音量を出し、書き出す。既にあるファイルには書かない。処理時間も測れる") {
+    using presto::Json;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / (L"presto_dsp_wav_test_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    scope::Wav w;
+    w.sampleRate = 44100;
+    w.ch.assign(2, makeSine(44100 * 4, 44100.0, 997.0, 0.1));
+    std::string err;
+    REQUIRE_MESSAGE(scope::writeWav(dir / L"in.wav", w, err), err);
+
+    scope::McpSession s;
+    callMcp(s, "load", Json::makeObject().set("path", FIXTURE_VST3_GAIN), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 0.375)), err);
+    const Json args = Json::makeObject().set("input", (dir / L"in.wav").string()).set("output", (dir / L"out.wav").string());
+    const Json r = callMcp(s, "render_wav", args, err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    CHECK(r["before"]["integratedLufs"].asNumber() == doctest::Approx(-20.0).epsilon(0.003));
+    CHECK(r["after"]["integratedLufs"].asNumber() == doctest::Approx(-26.0).epsilon(0.003));
+    scope::Wav o;
+    REQUIRE_MESSAGE(scope::readWav(dir / L"out.wav", o, err), err);
+    CHECK(o.sampleRate == 44100);
+    REQUIRE(o.ch.size() == 2);
+    CHECK(o.ch[0].size() == w.ch[0].size());
+    callMcp(s, "render_wav", args, err);
+    CHECK(err.find("exists") != std::string::npos);
+
+    const Json c = callMcp(s, "measure", Json::makeObject().set("kind", "cost"), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    CHECK(c["rows"].array.size() == 10);
+    for (const Json& row : c["rows"].array) CHECK(row["loadPercent"].asNumber() < 100.0);
+    fs::remove_all(dir, ec);
 }

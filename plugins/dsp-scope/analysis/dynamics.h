@@ -24,6 +24,7 @@ struct DynamicsOptions {
     double stepDb = 1.0;
     double lowLevelDb = -30.0;
     double highLevelDb = 0.0;
+    double settleMs = 200.0;  // 静特性で、1 段ごとに落ち着くのを待つ時間
     Wiring wiring = Wiring::Both;
     int block = 512;
 };
@@ -83,7 +84,7 @@ inline DynamicsResult measureDynamics(Processor& proc, const DynamicsOptions& op
     // ---- 1. 静特性 ----
     for (double db = opt.minLevelDb; db <= opt.maxLevelDb + 1e-9; db += opt.stepDb) r.staticInDb.push_back(db);
     const size_t nSteps = r.staticInDb.size();
-    const size_t settleN = static_cast<size_t>(std::max<long long>(1, std::llround(0.20 * opt.sampleRate)));
+    const size_t settleN = static_cast<size_t>(std::max<long long>(1, std::llround(opt.settleMs / 1000.0 * opt.sampleRate)));
     const size_t measN = static_cast<size_t>(std::max<long long>(1, std::llround(0.05 * opt.sampleRate)));
     const size_t stepN = settleN + measN;
     std::vector<double> stepAmp(nSteps);

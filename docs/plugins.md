@@ -364,11 +364,12 @@ You can also measure without the screen or the IDE. Run the plugin's program wit
 plugin-dsp-scope.exe --mcp
 ```
 
-It has four tools:
+It has five tools:
 
 - `load`: load a VST3 plugin or DLL.
 - `params`: list the parameters and their values.
 - `set_param`: change parameters. The values stay until the next `load`.
-- `measure`: measure the frequency response, harmonics, intermodulation or dynamics. The answer is a short list of numbers.
+- `measure`: measure the frequency response, harmonics, intermodulation, dynamics, slow release, how one frequency range affects the others, or the processing time for each block size. The answer is a short list of numbers.
+- `render_wav`: run a WAV file through the plugin. It tells you the loudness (LUFS), the true peak and the level of each octave before and after. It can also write the result to a new file. It never replaces an existing file.
 
 The frequency response uses a quiet signal (-40 dBFS) by default, so that a compressor or limiter does not change the result. Set `levelDb` to use another level.

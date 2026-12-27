@@ -23,6 +23,7 @@
 #include "backend.h"
 #include "measure.h"
 #include "presto_plugin.h"
+#include "wav.h"
 
 namespace scope {
 
@@ -112,19 +113,31 @@ private:
             "measure",
             "Measure the loaded plugin. The plugin is reset first. "
             "response: frequency response at levelDb. harmonic: THD and harmonics of a sine. imd: intermodulation. "
-            "dynamics: steady output level for each input level, and attack and release of a level step.",
+            "dynamics: steady output level for each input level, and attack and release of a level step. "
+            "step: how the gain moves over seconds after the level jumps from stepLowDb to stepHighDb and back. "
+            "coupling: how much a loud tone (freqHz, levelDb) changes the level of quiet tones at other frequencies. "
+            "cost: processing time as a percentage of real time, for fixed and uneven block sizes. Do not run other work at the same time.",
             Json::makeObject()
-                .set("kind", choice({"response", "harmonic", "imd", "dynamics"}, "What to measure"))
+                .set("kind", choice({"response", "harmonic", "imd", "dynamics", "step", "coupling", "cost"}, "What to measure"))
                 .set("wiring", choice({"both", "left", "right", "mid", "side"}, "Where the test signal goes. Default both"))
-                .set("levelDb", prop("number", "Peak level in dBFS. Default -40 for response, -6 for harmonic and imd"))
-                .set("freqHz", prop("number", "Sine frequency for harmonic and dynamics. Default 1000"))
+                .set("levelDb", prop("number", "Peak level in dBFS. Default -40 for response, -6 for harmonic, imd and coupling"))
+                .set("freqHz", prop("number", "Sine frequency for harmonic, dynamics, step and coupling. Default 1000"))
                 .set("imdKind", choice({"smpte", "ccif"}, "Default smpte"))
                 .set("minLevelDb", prop("number", "dynamics: lowest input level. Default -60"))
                 .set("maxLevelDb", prop("number", "dynamics: highest input level. Default 0"))
                 .set("stepDb", prop("number", "dynamics: 0.5 or more. Default 3"))
-                .set("stepLowDb", prop("number", "dynamics: level before and after the step. Default -30"))
-                .set("stepHighDb", prop("number", "dynamics: level during the step. Default 0")),
+                .set("stepLowDb", prop("number", "dynamics, step: level before and after the step. Default -30"))
+                .set("stepHighDb", prop("number", "dynamics, step: level during the step. Default 0"))
+                .set("settleMs", prop("number", "dynamics: wait at each input level, 10 to 5000. Default 200"))
+                .set("holdMs", prop("number", "step: length of the loud part and of the quiet part, 100 to 10000. Default 3000")),
             {"kind"}));
+        tools.push(tool("render_wav",
+                        "Run a WAV file through the loaded plugin. Returns LUFS, peaks and octave band levels before and after. "
+                        "The plugin runs at the file's sample rate, and its latency is removed.",
+                        Json::makeObject()
+                            .set("input", prop("string", "Full path of a mono or stereo WAV (16, 24, 32 bit or float)"))
+                            .set("output", prop("string", "Optional. Full path of the 32 bit float WAV to write. An existing file is never replaced")),
+                        {"input"}));
         return tools;
     }
 
@@ -133,10 +146,11 @@ private:
         std::string err;
         Json out;
         if (name == "load") out = load(args, err);
-        else if (name == "params" || name == "set_param" || name == "measure") {
+        else if (name == "params" || name == "set_param" || name == "measure" || name == "render_wav") {
             if (!proc_.cur) err = "Nothing is loaded. Call load first.";
             else if (name == "params") out = listParams(args["filter"].asString());
             else if (name == "set_param") out = setParams(args["values"], err);
+            else if (name == "render_wav") out = renderWav(args, err);
             else out = measure(args, err);
         } else {
             err = "Unknown tool: " + name;
@@ -269,7 +283,10 @@ private:
         if (kind == "harmonic") return harmonic(args, wiring, freq, err);
         if (kind == "imd") return imd(args, wiring, err);
         if (kind == "dynamics") return dynamics(args, wiring, freq, err);
-        err = "Unknown kind. Use response, harmonic, imd or dynamics";
+        if (kind == "step") return step(args, freq, err);
+        if (kind == "coupling") return coupling(args, freq, err);
+        if (kind == "cost") return cost(err);
+        err = "Unknown kind. Use response, harmonic, imd, dynamics, step, coupling or cost";
         return {};
     }
 
@@ -374,6 +391,11 @@ private:
         o.stepDb = args["stepDb"].asNumber(3.0);
         o.lowLevelDb = args["stepLowDb"].asNumber(-30.0);
         o.highLevelDb = args["stepHighDb"].asNumber(0.0);
+        o.settleMs = args["settleMs"].asNumber(200.0);
+        if (!(o.settleMs >= 10.0 && o.settleMs <= 5000.0)) {
+            err = "settleMs must be 10 to 5000";
+            return {};
+        }
         if (!(o.stepDb >= 0.5) || o.maxLevelDb < o.minLevelDb) {
             err = "stepDb must be 0.5 or more, and maxLevelDb must not be below minLevelDb";
             return {};
@@ -393,6 +415,146 @@ private:
                                     .set("releaseMs", num(r.ch[c].releaseMs)));
         }
         return out;
+    }
+
+    static Json numList(const std::vector<double>& v) {
+        Json a = Json::makeArray();
+        for (const double x : v) a.push(num(x));
+        return a;
+    }
+
+    Json step(const Json& args, double freq, std::string& err) {
+        dsp_scope::StepOptions o;
+        o.sampleRate = sampleRate_;
+        o.block = block_;
+        o.freqHz = freq;
+        o.lowDb = args["stepLowDb"].asNumber(-30.0);
+        o.highDb = args["stepHighDb"].asNumber(0.0);
+        const double hold = args["holdMs"].asNumber(3000.0);
+        if (!(hold >= 100.0 && hold <= 10000.0)) {
+            err = "holdMs must be 100 to 10000";
+            return {};
+        }
+        o.highMs = o.lowMs = hold;
+        const auto r = dsp_scope::measureStep(*proc_.cur, o);
+        if (failed(r.ok, r.error, err)) return {};
+        Json out = Json::makeObject().set("kind", "step").set("freqHz", freq).set("windowMs", num(r.windowMs)).set("timesMs", numList(r.timesMs));
+        for (int c = 0; c < r.outCh; ++c) {
+            out.set(kChName[c], Json::makeObject()
+                                    .set("gainAfterUpDb", numList(r.ch[c].attackGainDb))
+                                    .set("gainAfterDownDb", numList(r.ch[c].releaseGainDb))
+                                    .set("release63Ms", num(r.ch[c].release63Ms))
+                                    .set("release90Ms", num(r.ch[c].release90Ms)));
+        }
+        return out;
+    }
+
+    Json coupling(const Json& args, double freq, std::string& err) {
+        dsp_scope::CouplingOptions o;
+        o.sampleRate = sampleRate_;
+        o.block = block_;
+        o.loudHz = freq;
+        o.loudDb = args["levelDb"].asNumber(-6.0);
+        const auto r = dsp_scope::measureCoupling(*proc_.cur, o);
+        if (failed(r.ok, r.error, err)) return {};
+        std::vector<double> hz, change[2];
+        for (const auto& row : r.rows) {
+            hz.push_back(row.probeHz);
+            for (int c = 0; c < r.outCh; ++c) change[c].push_back(row.changeDb[c]);
+        }
+        Json out = Json::makeObject().set("kind", "coupling").set("loudHz", num(r.loudHz)).set("loudDb", o.loudDb).set("probeHz", numList(hz));
+        for (int c = 0; c < r.outCh; ++c) out.set(kChName[c], Json::makeObject().set("changeDb", numList(change[c])));
+        return out;
+    }
+
+    bool prepareAgain(std::string& err) {
+        const int ch = std::max(proc_.cur->inputChannels(), proc_.cur->outputChannels());
+        return proc_.cur->prepare(sampleRate_, block_, ch, err);
+    }
+
+    Json cost(std::string& err) {
+        dsp_scope::CostOptions o;
+        o.sampleRate = sampleRate_;
+        const auto r = dsp_scope::measureCost(
+            *proc_.cur, o, {{16, false}, {64, false}, {128, false}, {256, false}, {512, false}, {1024, false}, {2048, false}, {64, true}, {512, true}, {2048, true}});
+        std::string again;
+        const bool back = prepareAgain(again);
+        if (failed(r.ok, r.error, err) || failed(back, again, err)) return {};
+        Json rows = Json::makeArray();
+        for (const auto& row : r.rows) {
+            rows.push(Json::makeObject()
+                          .set("block", row.maxBlock)
+                          .set("uneven", row.variable)
+                          .set("loadPercent", num(row.loadPercent, 1000.0))
+                          .set("p99Percent", num(row.p99Percent, 1000.0))
+                          .set("usPerCall", num(row.usPerCall)));
+        }
+        return Json::makeObject().set("kind", "cost").set("sampleRate", sampleRate_).set("rows", std::move(rows));
+    }
+
+    static Json loudnessJson(const Wav& w) {
+        const auto r = dsp_scope::measureLoudness(w.ch, w.sampleRate);
+        return Json::makeObject()
+            .set("integratedLufs", num(r.integratedLufs))
+            .set("shortTermMaxLufs", num(r.shortTermMaxLufs))
+            .set("samplePeakDb", num(r.samplePeakDb))
+            .set("truePeakDb", num(r.truePeakDb))
+            .set("octaveHz", numList(r.bandHz))
+            .set("octaveDb", numList(r.bandDb));
+    }
+
+    Json renderWav(const Json& args, std::string& err) {
+        Wav in;
+        const fs::path outPath(widen(args["output"].asString()));
+        std::error_code ec;
+        if (!outPath.empty() && fs::exists(outPath, ec)) {
+            err = "The output file already exists";
+            return {};
+        }
+        if (!readWav(fs::path(widen(args["input"].asString())), in, err)) return {};
+        auto& p = *proc_.cur;
+        const int inCh = p.inputChannels(), outCh = p.outputChannels();
+        std::string again;
+        Wav out;
+        out.sampleRate = in.sampleRate;
+        const bool ok = p.prepare(in.sampleRate, block_, std::max(inCh, outCh), err) && p.reset(err) && runWav(p, in, out, err);
+        const bool back = prepareAgain(again);
+        if (failed(ok, err, err) || failed(back, again, err)) return {};
+        if (!outPath.empty() && !writeWav(outPath, out, err)) return {};
+        return Json::makeObject()
+            .set("sampleRate", in.sampleRate)
+            .set("seconds", num(static_cast<double>(in.ch[0].size()) / in.sampleRate))
+            .set("before", loudnessJson(in))
+            .set("after", loudnessJson(out));
+    }
+
+    bool runWav(dsp_scope::Processor& p, const Wav& in, Wav& out, std::string& err) const {
+        const size_t ch = static_cast<size_t>(std::max({p.inputChannels(), p.outputChannels(), 1}));
+        const size_t frames = in.ch[0].size();
+        const size_t lat = static_cast<size_t>(std::max(0, p.latency()));
+        const size_t blk = static_cast<size_t>(block_);
+        out.ch.assign(static_cast<size_t>(p.outputChannels()), std::vector<float>(frames, 0.0f));
+        std::vector<std::vector<float>> a(ch, std::vector<float>(blk)), b(ch, std::vector<float>(blk));
+        std::vector<const float*> ap(ch);
+        std::vector<float*> bp(ch);
+        for (size_t c = 0; c < ch; ++c) {
+            ap[c] = a[c].data();
+            bp[c] = b[c].data();
+        }
+        for (size_t at = 0; at < frames + lat; at += blk) {
+            const size_t n = std::min(blk, frames + lat - at);
+            for (size_t c = 0; c < ch; ++c) {
+                const auto& src = in.ch[std::min(c, in.ch.size() - 1)];
+                for (size_t i = 0; i < n; ++i) a[c][i] = at + i < frames ? src[at + i] : 0.0f;
+            }
+            if (!p.process(ap.data(), bp.data(), static_cast<int>(n), err)) return false;
+            for (size_t c = 0; c < out.ch.size(); ++c) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (at + i >= lat) out.ch[c][at + i - lat] = b[c][i];
+                }
+            }
+        }
+        return true;
     }
 
     Backend proc_;
