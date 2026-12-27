@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "mcp_stdio.h"
 #include "measure.h"
 #include "vst3_processor.h"
 
@@ -1097,3 +1098,89 @@ TEST_CASE("VST3: 起動チェックで不合格が 0。読み込みの項目は�
     }
 }
 
+TEST_CASE("線形: 入力レベルを下げても、線形な処理の結果は同じ") {
+    MatrixProcessor p(0.5, 0.0, 0.0, 0.5, 0);
+    MeasureOptions o;
+    o.levelDb = -40.0;
+    std::string err;
+    REQUIRE(p.prepare(o.sampleRate, o.block, 2, err));
+    const auto r = measureLinear(p, o);
+    REQUIRE(r.ok);
+    const auto v = makeView(r, Wiring::Both);
+    CHECK(at(v, v.h[0][0], 1000.0) == doctest::Approx(-6.0206).epsilon(1e-4));
+}
+
+namespace {
+// ツールを呼び、中身の JSON を返す (失敗なら、文をそのまま err に入れる)
+presto::Json callMcp(scope::McpSession& s, const std::string& name, presto::Json args, std::string& err) {
+    using presto::Json;
+    err.clear();
+    const std::string line = presto::dumpJson(Json::makeObject().set("jsonrpc", "2.0").set("id", 7).set("method", "tools/call").set(
+        "params", Json::makeObject().set("name", name).set("arguments", std::move(args))));
+    Json res;
+    REQUIRE(presto::parseJson(s.handle(line), res));
+    CHECK(res["id"].asNumber() == 7.0);
+    const std::string text = res["result"]["content"].array.at(0)["text"].asString();
+    Json out;
+    if (res["result"]["isError"].asBool()) err = text;
+    else REQUIRE(presto::parseJson(text, out));
+    return out;
+}
+}  // namespace
+
+TEST_CASE("MCP: initialize、一覧、通知、知らないメソッド、壊れた JSON") {
+    scope::McpSession s;
+    presto::Json r;
+    REQUIRE(presto::parseJson(s.handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})"), r));
+    CHECK(r["result"]["protocolVersion"].asString() == "2025-03-26");
+    CHECK(s.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})").empty());
+    REQUIRE(presto::parseJson(s.handle(R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})"), r));
+    CHECK(r["id"].asString() == "a");
+    CHECK(r["result"]["tools"].array.size() == 4);
+    REQUIRE(presto::parseJson(s.handle(R"({"jsonrpc":"2.0","id":2,"method":"nope"})"), r));
+    CHECK(r["error"]["code"].asNumber() == -32601.0);
+    REQUIRE(presto::parseJson(s.handle("{"), r));
+    CHECK(r["error"]["code"].asNumber() == -32700.0);
+}
+
+TEST_CASE("MCP: VST3 を読み、パラメーターを変えて測る。間違った引数はエラーになる") {
+    using presto::Json;
+    scope::McpSession s;
+    std::string err;
+    callMcp(s, "measure", Json::makeObject().set("kind", "response"), err);
+    CHECK(err.find("load") != std::string::npos);
+
+    const Json info = callMcp(s, "load", Json::makeObject().set("path", FIXTURE_VST3_GAIN), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    CHECK(info["paramCount"].asNumber() == 2.0);
+
+    // 1 つでも間違っていれば、何も変えない
+    callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 0.375).set("None", 0.0)), err);
+    CHECK_FALSE(err.empty());
+    callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 2.0)), err);
+    CHECK_FALSE(err.empty());
+    Json p = callMcp(s, "params", Json::makeObject().set("filter", "Gain"), err);
+    REQUIRE(p["params"].array.size() == 1);
+    CHECK(p["params"].array[0]["value"].asNumber() == doctest::Approx(0.5));
+
+    callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 0.375)), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    const Json r = callMcp(s, "measure", Json::makeObject().set("kind", "response"), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    for (const Json& v : r["left"]["magDb"].array) CHECK(v.asNumber() == doctest::Approx(-6.0).epsilon(0.01));
+
+    for (const char* kind : {"harmonic", "imd", "dynamics"}) {
+        const Json m = callMcp(s, "measure", Json::makeObject().set("kind", kind), err);
+        CHECK_MESSAGE(err.empty(), err);
+        CHECK(m["left"].isObject());
+        CHECK(m["badSamples"].asNumber() == 0.0);
+        if (std::string(kind) == "dynamics") {
+            const auto& in = m["inDb"].array;
+            const auto& out = m["left"]["outDb"].array;
+            REQUIRE(in.size() == out.size());
+            CHECK(out.back().asNumber() - in.back().asNumber() == doctest::Approx(-6.0).epsilon(0.02));
+        }
+    }
+    callMcp(s, "measure", Json::makeObject().set("kind", "nope"), err);
+    CHECK_FALSE(err.empty());
+}

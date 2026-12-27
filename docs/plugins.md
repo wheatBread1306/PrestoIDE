@@ -357,3 +357,18 @@ The list shows these VST3 plugins:
 VST3 parameters are values from 0 to 1. The screen shows each value as the VST3 plugin formats it.
 
 To open the VST3 plugin's own editor in a separate window, click **プラグインの画面を開く** (Open plugin editor). This plugin's screen is in Japanese only.
+
+You can also measure without the screen or the IDE. Run the plugin's program with `--mcp` and it becomes an MCP server on standard input and output, so scripts and AI tools can use it:
+
+```
+plugin-dsp-scope.exe --mcp
+```
+
+It has four tools:
+
+- `load`: load a VST3 plugin or DLL.
+- `params`: list the parameters and their values.
+- `set_param`: change parameters. The values stay until the next `load`.
+- `measure`: measure the frequency response, harmonics, intermodulation or dynamics. The answer is a short list of numbers.
+
+The frequency response uses a quiet signal (-40 dBFS) by default, so that a compressor or limiter does not change the result. Set `levelDb` to use another level.
