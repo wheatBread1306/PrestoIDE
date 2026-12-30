@@ -1,4 +1,4 @@
-// プラグインが提供する言語サーバーの起動と再起動、文書の送信、届いた診断
+// プラグインが提供する言語サーバーの起動と再起動、文書の送信、届いた診断と意味の色分け
 #pragma once
 #include <filesystem>
 #include <map>
@@ -48,6 +48,8 @@ private:
         std::string serverKey;
         bool pending = false;
         bool analyzed = false;
+        bool recolor = false;  // 色分けを取り直す
+        int retries = 0;       // 色分けに空が返って、頼み直した回数
     };
 
     void rebuild();
@@ -59,6 +61,10 @@ private:
     void refresh(editor::Document* d);  // 言語サーバーと検査の診断を合わせて、波線と一覧を更新する
     void send(editor::Document* d, bool open);
     void publishProblems();
+    void requestColors(editor::Document* d);
+    void recolorPending();
+    void retryColors(editor::Document* d);
+    void clearColors(const Server& s);
     void updateStatus();
     Server* serverForDoc(const editor::Document* d) const;
 
@@ -69,7 +75,7 @@ private:
     std::map<std::wstring, FileDiagnostics> diagnostics_;  // 合わせたもの。キーは core::pathKey
     std::map<std::wstring, std::vector<lsp::Diagnostic>> lsp_;
     std::map<std::wstring, std::map<std::string, std::vector<lsp::Diagnostic>>> external_;  // ファイル → source → 診断
-    Timer sendTimer_;
+    Timer sendTimer_, colorTimer_, retryTimer_;
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };
 

@@ -1,12 +1,14 @@
 // 補完などの、ウィンドウのない部分 (code_logic.cpp、tests/ui_code_test.cpp)
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "editor/editor_area.h"
 #include "lsp/client.h"
 #include "project/project.h"
 #include "ui/theme.h"
@@ -25,6 +27,10 @@ std::optional<char> completionTrigger(std::string_view before);
 
 // semantic token の type ("function" "method" "property" "class" ...) を色に。lexer の色のままでよいものは nullopt
 std::optional<ui::Color> tokenColor(const lsp::SemanticToken& t);
+
+// 文書に塗る色の一覧。cppLine (行の内容) を渡すと、C++ の auto はキーワードの色のままにする
+std::vector<editor::TextColor> semanticColors(const std::vector<lsp::SemanticToken>& tokens,
+                                              const std::function<std::string(int)>& cppLine = {});
 
 // Markdown を画面用の普通の文に: コードの囲みの行と ` と **、見出しの #、--- だけの行を除き、続く空行は 1 行に。前後の空行も除く
 std::string plainText(std::string_view markdown);

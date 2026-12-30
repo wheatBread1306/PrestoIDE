@@ -104,6 +104,23 @@ std::optional<ui::Color> tokenColor(const lsp::SemanticToken& t) {
     return std::nullopt;
 }
 
+std::vector<editor::TextColor> semanticColors(const std::vector<lsp::SemanticToken>& tokens,
+                                              const std::function<std::string(int)>& cppLine) {
+    std::vector<editor::TextColor> colors;
+    colors.reserve(tokens.size());
+    for (const auto& t : tokens) {
+        const auto color = tokenColor(t);
+        if (!color || *color == theme::code) continue;  // 地の文字と同じ色は塗らなくてよい
+        // auto は型として届くが、キーワードの色のままにする
+        if (cppLine && t.length == 4 && *color == theme::type) {
+            const std::string line = cppLine(t.line);
+            if (static_cast<size_t>(t.col) < line.size() && line.compare(static_cast<size_t>(t.col), 4, "auto") == 0) continue;
+        }
+        colors.push_back({t.line, t.col, t.length, *color});
+    }
+    return colors;
+}
+
 std::string plainText(std::string_view markdown) {
     std::string out;
     bool code = false, blank = false;

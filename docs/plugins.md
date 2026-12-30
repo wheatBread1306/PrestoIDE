@@ -113,6 +113,12 @@ These tools are only for plugins:
 
 PrestoIDE keeps the last 200 lines that each plugin writes to `stderr`. To see them, choose **≡ → Plugins → Show Plugin Output**.
 
+## Language servers
+
+A plugin can name language servers in `plugin.json` (`languageServers`). PrestoIDE uses what each server says it can do, such as completion, hover, go to definition and diagnostics.
+
+**Semantic coloring**: If a server has `semanticTokensProvider` with `full`, PrestoIDE colors the text from its answers, on top of the syntax highlighting. It asks again after you edit. These token types get their own color: `function`, `method`, `property`, `enumMember`, `class`, `struct`, `interface`, `enum`, `type`, `typeParameter`, `concept`, `namespace`, `macro`, `parameter` and `comment`. All other types, such as `variable` and `keyword`, keep the color of the syntax highlighting. Token modifiers do not change the color. C and C++ files are always colored by clangd.
+
 ## SDK and samples
 
 - **SDK**: `sdk/presto_plugin.h`. A single header in C++20. It needs nothing but the Win32 headers.
