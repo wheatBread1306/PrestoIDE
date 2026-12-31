@@ -53,7 +53,6 @@ private:
     void send(editor::Document* d, bool open);
     void received(const std::filesystem::path& file, std::vector<lsp::Diagnostic> list);
     void requestColors(editor::Document* d);
-    void applyColors(editor::Document* d, const std::vector<lsp::SemanticToken>& tokens);
     void requestHints(editor::Document* d);
     void applyHints(editor::Document* d, const std::vector<lsp::InlayHint>& hints);
     void updateStatus();

@@ -82,3 +82,16 @@ TEST_CASE("parseSignature の UTF-16 変換") {
     CHECK(utf8Parsed.activeStart == 6);
     CHECK(utf8Parsed.activeEnd == 7);
 }
+
+TEST_CASE("tokensToByte") {
+    std::vector<lsp::SemanticToken> t{{0, 0, 3, "a", false, false}, {2, 3, 2, "b", false, false}, {2, 5, 1, "c", false, false},
+                                      {9, 1, 1, "d", false, false}};
+    lsp::detail::tokensToByte(t, "int\r\n\r\nあい うえ");
+    CHECK(t[0].col == 0);
+    CHECK(t[0].length == 3);
+    CHECK(t[1].col == 7);  // "あい " の後
+    CHECK(t[1].length == 6);
+    CHECK(t[2].col == 13);  // 行末より先は行末に丸める
+    CHECK(t[2].length == 0);
+    CHECK(t[3].length == 0);  // 無い行は塗らない
+}
