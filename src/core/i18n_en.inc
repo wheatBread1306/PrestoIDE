@@ -47,6 +47,7 @@
 {"不正なエスケープです", "Invalid escape sequence"},
 {"起動できません: {}: {}", "Cannot start: {}: {}"},
 {"絶対パスではありません", "Not an absolute path"},
+{"バッチファイルの引数に改行や NUL は使えません", "Batch file arguments cannot contain line breaks or NUL"},
 {"Job を作れません", "Cannot create Job object"},
 {"ファイルがありません", "File not found"},
 
@@ -889,6 +890,9 @@
 {"つながっている道具はありません", "No connected tools"},
 {"接続中のクライアント", "Connected Client"},
 {"AI の接続状態", "AI Connection Status"},
+{"AI がフォルダーの外のファイルを開こうとしています", "The AI wants to open a file outside the folder"},
+{"開かない", "Don't Open"},
+{"開く", "Open"},
 {"登録できる AI の道具 (claude / codex / agy) が PATH に見つかりませんでした", "No supported AI tools (claude / codex / agy) were found on PATH"},
 {"MCP を登録する道具を選択", "Select an AI tool to register MCP"},
 {"次のコマンドを実行して PrestoIDE を MCP サーバーとして登録します。", "Run the following command to register PrestoIDE as an MCP server."},

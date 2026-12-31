@@ -128,6 +128,50 @@ std::string languageIdForPath(const fs::path& path) {
     return "plaintext";
 }
 
+bool isNetworkOrDevicePath(std::wstring_view path) {
+    const auto sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    if (path.size() >= 2 && sep(path[0]) && sep(path[1])) return true;
+    return path.size() >= 4 && sep(path[0]) && path[1] == L'?' && path[2] == L'?' && sep(path[3]);
+}
+
+bool isInsideFolders(const fs::path& file, const std::vector<fs::path>& folders) {
+    const std::wstring key = core::pathKey(file);
+    for (const fs::path& folder : folders) {
+        std::wstring base = core::pathKey(folder);
+        if (base.empty()) continue;
+        if (key == base) return true;
+        if (base.back() != L'\\') base.push_back(L'\\');  // C:\a は C:\ab を含まない
+        if (key.starts_with(base)) return true;
+    }
+    return false;
+}
+
+std::optional<fs::path> resolveToolPath(std::string_view raw, const fs::path& root,
+                                        const std::vector<fs::path>& folders, bool fromAi,
+                                        const std::function<fs::path(const fs::path&)>& canonicalize) {
+    if (raw.empty()) return fs::path();
+    fs::path p = core::pathFromUtf8(raw);
+    if (p.is_relative() && !root.empty()) {
+        p = root / p;
+    }
+    if (!fromAi) return canonicalize(p);
+
+    // 途中の NUL より後は Windows が捨てるので、調べた文字列と開くファイルがずれる
+    if (raw.find('\0') != std::string_view::npos) return std::nullopt;
+    const auto outsideNetwork = [&](const fs::path& x) {
+        return isNetworkOrDevicePath(x.native()) && !isInsideFolders(x, folders);
+    };
+    // ".." を先に畳み、調べたものと同じ文字列をファイルシステムに渡す
+    const fs::path normal = p.lexically_normal();
+    if ((isNetworkOrDevicePath(p.native()) || isNetworkOrDevicePath(normal.native())) &&
+        !isInsideFolders(normal, folders)) {
+        return std::nullopt;
+    }
+    fs::path result = canonicalize(normal);
+    if (outsideNetwork(result)) return std::nullopt;
+    return result;
+}
+
 json::Value makeSelectionChangedParams(const fs::path& filePath, std::string_view text, int startLine, int startChar,
                                        int endLine, int endChar, bool isEmpty) {
     auto start = json::Value::makeObject().set("line", startLine).set("character", startChar);
@@ -198,7 +242,7 @@ std::optional<AiRegisterCommand> buildAiRegisterCommand(std::string_view toolId,
     if (isBatchFile(toolPath)) {
         cmd.exe = cmdExe.empty() ? defaultCmdExe() : cmdExe;
         // cmd /c " "<tool.cmd>" args... " の形にしてパス中の空白も安全に扱う
-        cmd.rawArgs = L"/c \"" + core::buildCommandLine(toolPath, innerArgs) + L"\"";
+        cmd.rawArgs = L"/e:ON /v:OFF /d /s /c \"" + core::buildCommandLine(toolPath, innerArgs) + L"\"";
     } else {
         cmd.exe = toolPath;
         cmd.args = std::move(innerArgs);

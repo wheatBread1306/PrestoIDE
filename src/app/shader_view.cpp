@@ -184,11 +184,6 @@ bool isGlslPreviewable(const std::filesystem::path& path, std::string_view text)
     return glslStageOf(path, text) == "frag";
 }
 
-bool isGlslCheckable(std::string_view text) {
-    const std::string code = stripComments(text);
-    return hasMainFunction(code) || hasMainImage(code);
-}
-
 // ---- プレビュー用のソース ----
 
 ShaderSource composeGlslPreview(std::string_view user) {
@@ -323,43 +318,6 @@ ShaderSource composeWgslPreview(std::string_view user) {
     }
     r.text = std::move(out);
     return r;
-}
-
-// ---- コンパイラの出力 ----
-
-std::vector<ShaderMessage> parseShaderLog(std::string_view log) {
-    static const std::regex located(R"(^(ERROR|WARNING):\s*([^:\s]+):(\d+):\s*(.*)$)");
-    static const std::regex other(R"(^(ERROR|WARNING):\s*(.*)$)");
-    std::vector<ShaderMessage> out;
-    std::set<std::string> seen;
-    const std::string all(log);
-    size_t at = 0;
-    while (at <= all.size()) {
-        size_t eol = all.find('\n', at);
-        if (eol == std::string::npos) eol = all.size();
-        std::string line = all.substr(at, eol - at);
-        at = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        std::smatch m;
-        ShaderMessage msg;
-        if (std::regex_match(line, m, located)) {
-            msg.error = m[1].str() == "ERROR";
-            msg.line = std::max(1, std::atoi(m[3].str().c_str()));
-            msg.text = m[4].str();
-            if (msg.text == "'' : compilation terminated") continue;  // 直前のエラーの繰り返し
-        } else if (std::regex_match(line, m, other)) {
-            const std::string rest = m[2].str();
-            if (rest.find("compilation error") != std::string::npos || rest.find("No code generated") != std::string::npos ||
-                rest.find("SPIR-V") != std::string::npos || rest.empty())
-                continue;
-            msg.error = m[1].str() == "ERROR";
-            msg.text = rest;
-        } else {
-            continue;
-        }
-        if (seen.insert(std::to_string(msg.line) + (msg.error ? "E" : "W") + msg.text).second) out.push_back(std::move(msg));
-    }
-    return out;
 }
 
 // ---- プレビューのページ ----

@@ -202,6 +202,14 @@ std::unique_ptr<Pty> Pty::start(const project::LaunchSpec& spec, int cols, int r
     };
 
     auto s = std::make_shared<Shared>();
+    auto command = core::createCommand(spec.exe, spec.args);
+    if (!command) {
+        if (error) *error = core::tr("バッチファイルの引数に改行や NUL は使えません");
+        return nullptr;
+    }
+    // バッチは cmd を挟むので、無いことに CreateProcess が気付かない
+    if (command->application != spec.exe && GetFileAttributesW(spec.exe.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return fail(ERROR_FILE_NOT_FOUND);
     s->wake = std::move(wake);
     s->size = consoleSize(cols, rows);
 
@@ -238,7 +246,6 @@ std::unique_ptr<Pty> Pty::start(const project::LaunchSpec& spec, int cols, int r
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;  // NULL を渡す。ないと、自分の標準出力へ漏れることがある
     startup.lpAttributeList = attributes;
 
-    std::wstring command = core::buildCommandLine(spec.exe, spec.args);
     std::wstring environment;
     if (!spec.env.empty()) environment = core::environmentBlock(spec.env);
 
@@ -246,7 +253,7 @@ std::unique_ptr<Pty> Pty::start(const project::LaunchSpec& spec, int cols, int r
     SetConsoleCtrlHandler(nullptr, FALSE);
 
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(spec.exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessW(command->application.c_str(), command->commandLine.data(), nullptr, nullptr, FALSE,
                         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                         environment.empty() ? nullptr : environment.data(),
                         spec.cwd.empty() ? nullptr : spec.cwd.c_str(), &startup.StartupInfo, &info))

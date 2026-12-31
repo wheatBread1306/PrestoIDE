@@ -1,30 +1,23 @@
-// シェーダー (GLSL と WGSL) のプレビューと、GLSL の検査。
+// シェーダー (GLSL と WGSL) のプレビュー。コンパイルの検査はプラグインの言語サーバーがする。
 // プレビュー: 「シェーダーをプレビュー」でエディターのタブに WebView2 (GLSL は WebGL2、WGSL は WebGPU) のページを開く。読み取り専用で、
 //   ソースは開いている文書 (打つたびに少し待って反映) か、開いていなければディスクのファイルから読む。
-// 検査: 保存と編集の少し後に glslang を stdin で動かし、結果を言語サーバーの診断と並べて波線と「問題」に出す (WGSL の診断は言語サーバーの wgsl-analyzer が naga の検査まで出す)。
 #include <windows.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <map>
 #include <memory>
-#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "app/code_timer.h"
 #include "app/features.h"
-#include "app/lang_service.h"
-#include "app/plugin_service.h"
 #include "app/shader_view.h"
 #include "app/web_view.h"
 #include "core/files.h"
 #include "core/i18n.h"
-#include "core/process.h"
 #include "core/text.h"
 
 namespace app {
@@ -36,8 +29,6 @@ namespace {
 
 constexpr UINT_PTR kSourceTimer = 1;
 constexpr UINT kSourceMs = 150;   // ソースの変化を見る周期 (打っている間は、止まってから反映される)
-constexpr UINT kCheckDelay = 700; // 編集から検査までの待ち
-constexpr size_t kMaxCheckBytes = 1024 * 1024;
 // WGSL のページは、https の仮のホストから出す。NavigateToString のページは出所が null で、安全なコンテキストではないため WebGPU が使えない
 constexpr const char* kWgslHost = "shader.prestoide.invalid";
 
@@ -176,7 +167,7 @@ private:
 
 class ShaderFeature final : public Feature {
 public:
-    explicit ShaderFeature(Shell& shell) : shell_(shell), checkTimer_([this] { runPending(); }) {
+    explicit ShaderFeature(Shell& shell) : shell_(shell) {
         Command c;
         c.id = "shader.preview";
         c.title = core::tr("シェーダーをプレビュー");
@@ -189,32 +180,12 @@ public:
         c.group = Group::View;
         shell_.commands().add(std::move(c));
 
-        auto& e = shell_.editor();
-        e.opened.connect([this](editor::Document* d) { schedule(d, 100); });
-        e.saved.connect([this](editor::Document* d) { schedule(d, 50); });
-        e.changed.connect([this](editor::Document* d) { schedule(d, kCheckDelay); });
-        e.closing.connect([this](editor::Document* d) {
-            pending_.erase(core::pathKey(d->path()));
-            runs_.erase(core::pathKey(d->path()));
-        });
-        // PluginFeature は後に作られる。メッセージを 1 周させてからつなぐ
-        shell_.post()([this, weak = std::weak_ptr<bool>(alive_)] {
-            if (weak.expired() || !shell_.plugins) return;
-            shell_.plugins->manifestsChanged.connect([this] {
-                glslang_.clear();
-                for (auto* d : shell_.editor().documents()) schedule(d, 100);
-            });
-            for (auto* d : shell_.editor().documents()) schedule(d, 100);
-        });
-
         shell_.addTestState("shader", [this] { return testState(); });
         shell_.addTestOp("shader", [this](const json::Value& v) { return testOp(v); });
     }
 
     ~ShaderFeature() override {
         alive_.reset();
-        checkTimer_.stop();
-        runs_.clear();
         for (auto& p : panes_) {
             shell_.removeTab(tabId(p->path()));
             p.reset();  // flushCleanup の前に WebView を確実に破棄する
@@ -302,108 +273,6 @@ private:
                 }};
     }
 
-    // ---- 検査 ----
-
-    struct Run {
-        int seq = 0;
-        std::unique_ptr<core::Process> process;
-    };
-
-    fs::path glslangPath() const {
-        if (!glslang_.empty() && fs::exists(glslang_)) return glslang_;
-        glslang_.clear();
-        if (!shell_.plugins) return {};
-        const fs::path dir = shell_.plugins->pluginDir("glsl");  // 言語サーバーを持たないプラグインなので、フォルダーで探す
-        if (dir.empty()) return {};
-        const fs::path exe = dir / L"bin" / L"glslang.exe";
-        std::error_code ec;
-        if (fs::is_regular_file(exe, ec)) return glslang_ = exe;
-        return {};
-    }
-
-    void schedule(editor::Document* d, UINT delay) {
-        if (!d || d->languageId() != "glsl") return;
-        pending_[core::pathKey(d->path())] = d->path();
-        checkTimer_.start(delay);
-    }
-
-    void runPending() {
-        const auto list = std::move(pending_);
-        pending_.clear();
-        for (const auto& [_, path] : list) {
-            if (editor::Document* d = shell_.editor().find(path)) check(d);
-        }
-    }
-
-    void check(editor::Document* d) {
-        const fs::path path = d->path();
-        const std::wstring key = core::pathKey(path);
-        const std::string text = d->text();
-        const std::string stage = glslStageOf(path, text);
-        const fs::path exe = glslangPath();
-        if (exe.empty() || stage.empty() || !isGlslCheckable(text) || text.size() > kMaxCheckBytes) {
-            runs_.erase(key);
-            if (shell_.lang) shell_.lang->setCheckDiagnostics(path, "glslang", {});
-            return;
-        }
-        // mainImage だけの Shadertoy 形式は、プレビューと同じ補い方で検査する。それ以外は書いたままを渡す
-        const ShaderSource composed = composeGlslPreview(text);
-        const std::string& input = composed.mode == ShaderMode::MainImage ? composed.text : text;
-
-        core::ProcessOptions o;
-        o.exe = exe;
-        o.args = {L"--stdin", L"-S", core::toWide(stage), L"-d"};
-        o.mergeStderr = true;
-        auto out = std::make_shared<std::string>();
-        const int seq = ++checkSeq_;
-        std::string error;
-        auto process = core::Process::start(
-            o, [out](std::string_view s) { out->append(s); }, [out](std::string_view s) { out->append(s); },
-            [this, post = shell_.post(), weak = std::weak_ptr<bool>(alive_), out, seq, key](int) {
-                post([this, weak, out, seq, key] {
-                    if (weak.expired()) return;
-                    finish(key, seq, *out);
-                });
-            },
-            &error);
-        if (!process) return;
-        process->write(input);
-        process->closeStdin();
-        runs_[key] = Run{seq, std::move(process)};  // 前の実行は、ここで終了させる
-    }
-
-    void finish(const std::wstring& key, int seq, const std::string& log) {
-        const auto it = runs_.find(key);
-        if (it == runs_.end() || it->second.seq != seq) return;  // 新しい検査に置き換わった
-        runs_.erase(it);
-        editor::Document* found = nullptr;
-        for (auto* d : shell_.editor().documents()) {
-            if (core::pathKey(d->path()) == key) found = d;
-        }
-        if (!found || !shell_.lang) return;
-        const std::string text = found->text();
-        std::vector<size_t> lengths;
-        for (size_t at = 0;;) {
-            const size_t eol = text.find('\n', at);
-            size_t len = (eol == std::string::npos ? text.size() : eol) - at;
-            if (len && text[at + len - 1] == '\r') --len;
-            lengths.push_back(len);
-            if (eol == std::string::npos) break;
-            at = eol + 1;
-        }
-        std::vector<lsp::Diagnostic> list;
-        for (const auto& m : parseShaderLog(log)) {
-            lsp::Diagnostic x;
-            const int line = std::clamp(m.line - 1, 0, static_cast<int>(lengths.size()) - 1);
-            x.range = {{line, 0}, {line, static_cast<int>(lengths[static_cast<size_t>(line)])}};
-            x.severity = m.error ? lsp::Severity::Error : lsp::Severity::Warning;
-            x.source = "glslang";
-            x.message = m.text;
-            list.push_back(std::move(x));
-        }
-        shell_.lang->setCheckDiagnostics(found->path(), "glslang", std::move(list));
-    }
-
     // ---- テスト ----
 
     json::Value testState() const {
@@ -419,8 +288,6 @@ private:
         }
         return json::Value::makeObject()
             .set("tabs", std::move(tabs))
-            .set("checks", checkSeq_)
-            .set("glslang", core::pathUtf8(glslangPath()))
             .set("scriptSeq", scriptSeq_)
             .set("scriptOk", scriptOk_)
             .set("scriptResult", scriptResult_);
@@ -451,11 +318,6 @@ private:
     Shell& shell_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     std::vector<std::unique_ptr<ShaderPane>> panes_;
-    Timer checkTimer_;
-    std::map<std::wstring, fs::path> pending_;
-    std::map<std::wstring, Run> runs_;
-    mutable fs::path glslang_;
-    int checkSeq_ = 0;
     int scriptIssued_ = 0;
     int scriptSeq_ = 0;
     bool scriptOk_ = false;

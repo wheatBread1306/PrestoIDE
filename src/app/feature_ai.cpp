@@ -163,7 +163,8 @@ public:
         }
     }
 
-    void registerIdeTools(mcp::Server& server) override { registerTools(server); }
+    // プラグインは利用者の権限で動くネイティブのプログラムなので、AI のようなパスの制限はしない
+    void registerIdeTools(mcp::Server& server) override { registerTools(server, false); }
 
     void setExtraWorkspaceFolders(std::vector<fs::path> folders) override {
         extraWorkspaceFolders_ = std::move(folders);
@@ -198,7 +199,7 @@ private:
 
     void startHost() {
         host_ = std::make_unique<mcp::Host>(shell_.post(), appVersionString());
-        registerTools(host_->server());
+        registerTools(host_->server(), true);
         host_->server().setOnClientsChanged([this] { updateStatus(); });
 
         const auto res = host_->start(allWorkspaceFolders());
@@ -234,15 +235,27 @@ private:
         }
     }
 
-    fs::path resolvePath(const std::string& raw) const {
-        if (raw.empty()) return {};
-        fs::path p = core::pathFromUtf8(raw);
-        if (p.is_relative() && !shell_.root().empty()) {
-            p = shell_.root() / p;
-        }
+    static fs::path canonicalPath(const fs::path& p) {
         std::error_code ec;
         const fs::path norm = fs::weakly_canonical(p, ec);
         return ec ? p.lexically_normal() : norm;
+    }
+
+    // nullopt は AI には開かせないパス
+    std::optional<fs::path> resolvePath(const std::string& raw, bool fromAi) const {
+        std::vector<fs::path> folders;
+        if (fromAi) {
+            folders = allWorkspaceFolders();
+            // 解決する前の書き方でも中とみなす (ネットワークドライブのフォルダーは、解決すると UNC になる)
+            folders.push_back(shell_.root());
+            folders.insert(folders.end(), extraWorkspaceFolders_.begin(), extraWorkspaceFolders_.end());
+        }
+        return resolveToolPath(raw, shell_.root(), folders, fromAi, canonicalPath);
+    }
+
+    static mcp::ToolResult refusedPathResult() {
+        return mcp::ToolResult::errorText(
+            "Network and device paths outside the workspace folders are not allowed");
     }
 
     std::optional<SelectionSnapshot> captureSelection() const {
@@ -327,9 +340,7 @@ private:
         std::vector<fs::path> out;
         auto addUnique = [&](const fs::path& p) {
             if (p.empty()) return;
-            std::error_code ec;
-            const fs::path norm = fs::weakly_canonical(p, ec);
-            const fs::path candidate = ec ? p.lexically_normal() : norm;
+            const fs::path candidate = canonicalPath(p);
             const std::wstring key = candidate.wstring();
             for (const auto& existing : out) {
                 if (_wcsicmp(existing.c_str(), key.c_str()) == 0) return;
@@ -343,7 +354,8 @@ private:
 
     // ---- MCP ツール登録 ----
 
-    void registerTools(mcp::Server& server) {
+    // fromAi: AI の道具からの呼び出し (パスを制限する)。false はプラグイン
+    void registerTools(mcp::Server& server, bool fromAi) {
         // 1. getWorkspaceFolders
         server.registerTool({
             .name = "getWorkspaceFolders",
@@ -433,7 +445,9 @@ private:
                                              propBool("Extend selection to the end of the matched endText line"))
                                         .set("makeFrontmost", propBool("Bring the opened editor tab to front")))
                                .set("required", makeArray({"filePath"})),
-            .call = [this](const json::Value& args, mcp::Respond respond) { handleOpenFile(args, std::move(respond)); },
+            .call = [this, fromAi](const json::Value& args, mcp::Respond respond) {
+                handleOpenFile(args, std::move(respond), fromAi);
+            },
         });
 
         // 6. getDiagnostics
@@ -459,8 +473,13 @@ private:
                                .set("properties",
                                     json::Value::makeObject().set("filePath", propString("Path to the file to check")))
                                .set("required", makeArray({"filePath"})),
-            .call = [this](const json::Value& args, mcp::Respond respond) {
-                const fs::path path = resolvePath(args["filePath"].str());
+            .call = [this, fromAi](const json::Value& args, mcp::Respond respond) {
+                const auto resolved = resolvePath(args["filePath"].str(), fromAi);
+                if (!resolved) {
+                    respond(refusedPathResult());
+                    return;
+                }
+                const fs::path& path = *resolved;
                 if (path.empty()) {
                     respond(mcp::ToolResult::errorText("filePath is required"));
                     return;
@@ -484,8 +503,13 @@ private:
                                .set("properties",
                                     json::Value::makeObject().set("filePath", propString("Path to the file to save")))
                                .set("required", makeArray({"filePath"})),
-            .call = [this](const json::Value& args, mcp::Respond respond) {
-                const fs::path path = resolvePath(args["filePath"].str());
+            .call = [this, fromAi](const json::Value& args, mcp::Respond respond) {
+                const auto resolved = resolvePath(args["filePath"].str(), fromAi);
+                if (!resolved) {
+                    respond(refusedPathResult());
+                    return;
+                }
+                const fs::path& path = *resolved;
                 if (path.empty()) {
                     respond(mcp::ToolResult::errorText("filePath is required"));
                     return;
@@ -525,7 +549,9 @@ private:
                              .set("new_file_contents", propString("Proposed new full file contents"))
                              .set("tab_name", propString("Unique identifier and title for the diff tab")))
                     .set("required", makeArray({"old_file_path", "new_file_path", "new_file_contents", "tab_name"})),
-            .call = [this](const json::Value& args, mcp::Respond respond) { handleOpenDiff(args, std::move(respond)); },
+            .call = [this, fromAi](const json::Value& args, mcp::Respond respond) {
+                handleOpenDiff(args, std::move(respond), fromAi);
+            },
         });
 
         // 10. close_tab
@@ -564,11 +590,30 @@ private:
         });
     }
 
-    void handleOpenFile(const json::Value& args, mcp::Respond respond) {
-        const fs::path path = resolvePath(args["filePath"].str());
+    void handleOpenFile(const json::Value& args, mcp::Respond respond, bool fromAi) {
+        const auto resolved = resolvePath(args["filePath"].str(), fromAi);
+        if (!resolved) {
+            respond(refusedPathResult());
+            return;
+        }
+        const fs::path& path = *resolved;
         if (path.empty()) {
             respond(mcp::ToolResult::errorText("filePath is required"));
             return;
+        }
+        if (fromAi && !isInsideFolders(path, allWorkspaceFolders()) && !shell_.editor().find(path)) {
+            // 確認の中でもツールの呼び出しは届くので、ウィンドウを重ねない
+            if (ui::activeDialog()) {
+                respond(mcp::ToolResult::errorText("Another dialog is open in PrestoIDE; try again after it is closed"));
+                return;
+            }
+            const auto alive = alive_;
+            const int choice = ui::confirm(shell_.hwnd(), core::tr("AI がフォルダーの外のファイルを開こうとしています"),
+                                           core::pathUtf8(path), {core::tr("開かない"), core::tr("開く")});
+            if (!*alive || choice != 1) {  // 確認の間に閉じられたら、this には触らない
+                respond(mcp::ToolResult::errorText("The user did not allow opening a file outside the workspace"));
+                return;
+            }
         }
         const bool makeFrontmost = args["makeFrontmost"].truthy(true);
         const json::Value* lineArg = args.find("line");
@@ -699,7 +744,7 @@ private:
         respond(mcp::ToolResult::okText(json::dump(out)));
     }
 
-    void handleOpenDiff(const json::Value& args, mcp::Respond respond) {
+    void handleOpenDiff(const json::Value& args, mcp::Respond respond, bool fromAi) {
         const std::string oldRaw = args["old_file_path"].str();
         const std::string newContents = args["new_file_contents"].str();
         const std::string tabName = args["tab_name"].str();
@@ -707,7 +752,13 @@ private:
             respond(mcp::ToolResult::errorText("tab_name is required"));
             return;
         }
-        const fs::path oldPath = resolvePath(oldRaw);
+        // フォルダーの外でも確認はしない (利用者が差分を見て決め、元の内容は返さない)
+        const auto resolved = resolvePath(oldRaw, fromAi);
+        if (!resolved) {
+            respond(refusedPathResult());
+            return;
+        }
+        const fs::path& oldPath = *resolved;
 
         // 同じ tab_name が既に開いていれば、前のものを拒否で終わらせてから開き直す
         if (diffTabs_.contains(tabName)) {

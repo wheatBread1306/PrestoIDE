@@ -133,7 +133,7 @@ TEST_CASE("buildAiRegisterCommand: 各ツールのコマンド行と .cmd の cm
         REQUIRE(r.has_value());
         CHECK(r->exe == fakeCmd);
         CHECK(r->args.empty());
-        CHECK(r->rawArgs.starts_with(L"/c \""));
+        CHECK(r->rawArgs.starts_with(L"/e:ON /v:OFF /d /s /c \""));
         CHECK(r->rawArgs.find(L"codex.cmd") != std::wstring::npos);
         CHECK(r->rawArgs.find(L"mcp add presto-ide --") != std::wstring::npos);
     }
@@ -175,6 +175,79 @@ TEST_CASE("detectAiTools: PATH から .exe と .cmd を検出する") {
     CHECK(found[0].path == dir.path / L"claude.exe");
     CHECK(found[1].id == "agy");
     CHECK(found[1].path == dir.path / L"agy.cmd");
+}
+
+TEST_CASE("isNetworkOrDevicePath") {
+    for (const wchar_t* p : {LR"(\\server\share\a)", L"//server/share/a", LR"(\/server)", LR"(/\server)",
+                             LR"(\\?\C:\a)", LR"(\\.\pipe\x)", LR"(\??\UNC\server\a)"}) {
+        CHECK_MESSAGE(app::isNetworkOrDevicePath(p), core::toUtf8(p));
+    }
+    for (const wchar_t* p : {LR"(C:\a)", LR"(\a)", L"/a", L"a\\b", L""}) {
+        CHECK_MESSAGE(!app::isNetworkOrDevicePath(p), core::toUtf8(p));
+    }
+}
+
+TEST_CASE("isInsideFolders: 大文字小文字を無視し、区切りの単位で比べる") {
+    const std::vector<fs::path> folders{L"C:\\a", LR"(\\server\share\ws\)", fs::path()};
+    CHECK(app::isInsideFolders(L"C:\\a", folders));
+    CHECK(app::isInsideFolders(L"c:/A/b.txt", folders));
+    CHECK(app::isInsideFolders(LR"(\\?\C:\a\b.txt)", folders));
+    CHECK(app::isInsideFolders(LR"(\\SERVER\share\ws\x)", folders));
+    CHECK_FALSE(app::isInsideFolders(L"C:\\ab", folders));
+    CHECK_FALSE(app::isInsideFolders(L"C:\\a\\..\\b", folders));
+    CHECK_FALSE(app::isInsideFolders(LR"(\\server\share\ws2\x)", folders));
+    CHECK_FALSE(app::isInsideFolders(L"C:\\x", {}));
+    CHECK(app::isInsideFolders(L"C:\\x", {fs::path(L"C:\\")}));
+}
+
+TEST_CASE("resolveToolPath: AI からのネットワークパスは、ファイルに触る前に断る") {
+    std::vector<fs::path> touched;
+    const auto same = [&](const fs::path& p) {
+        touched.push_back(p);
+        return p;
+    };
+    const fs::path root = L"C:\\work\\proj";
+    const std::vector<fs::path> local{root};
+
+    for (const char* raw : {R"(\\127.0.0.1\none\x.txt)", "//127.0.0.1/none/x.txt", R"(\\?\C:\Windows\win.ini)",
+                            R"(\\.\pipe\x)", R"(\??\UNC\127.0.0.1\none)",
+                            R"(\\?\C:\work\proj\..\other\a)"}) {
+        CHECK_MESSAGE(!app::resolveToolPath(raw, root, local, true, same).has_value(), raw);
+    }
+    CHECK_FALSE(app::resolveToolPath(std::string_view("C:\\a\0b", 6), root, local, true, same).has_value());
+    CHECK(touched.empty());
+
+    // 相対パス、フォルダーの外のローカルのパス (確認は呼び出し側) は通す
+    CHECK(app::resolveToolPath("src/a.cpp", root, local, true, same) == root / L"src\\a.cpp");
+    CHECK(app::resolveToolPath("..\\b.txt", root, local, true, same) == fs::path(L"C:\\work\\b.txt"));
+    CHECK(app::resolveToolPath("", root, local, true, same) == fs::path());
+
+    // プラグインは制限しない
+    CHECK(app::resolveToolPath(R"(\\127.0.0.1\none\x.txt)", root, local, false, same).has_value());
+
+    // 共有フォルダーを開いているときは、その中だけ通す
+    const fs::path share = LR"(\\server\share\proj)";
+    touched.clear();
+    CHECK(app::resolveToolPath("a.txt", share, {share}, true, same).has_value());
+    CHECK(app::resolveToolPath(R"(\\SERVER\share\proj\a.txt)", share, {share}, true, same).has_value());
+    touched.clear();
+    CHECK_FALSE(app::resolveToolPath(R"(..\other\a.txt)", share, {share}, true, same).has_value());
+    CHECK_FALSE(app::resolveToolPath(R"(\\server\share\proj\..\other)", share, {share}, true, same).has_value());
+    CHECK(touched.empty());
+}
+
+TEST_CASE("resolveToolPath: 解決した結果も調べ直す (リンク、ネットワークドライブ)") {
+    // Z: は \\server\share に割り当てたドライブのつもり
+    const auto mapped = [](const fs::path& p) {
+        std::wstring s = p.wstring();
+        if (s.starts_with(L"Z:")) s.replace(0, 2, LR"(\\server\share)");
+        return fs::path(s);
+    };
+    const fs::path root = L"Z:\\proj";
+    const std::vector<fs::path> folders{mapped(root), root};
+    CHECK(app::resolveToolPath("a.txt", root, folders, true, mapped) == fs::path(LR"(\\server\share\proj\a.txt)"));
+    CHECK(app::resolveToolPath(R"(\\server\share\proj\a.txt)", root, folders, true, mapped).has_value());
+    CHECK_FALSE(app::resolveToolPath(R"(Z:\other\a.txt)", root, folders, true, mapped).has_value());
 }
 
 TEST_CASE("languageIdForPath: 主な拡張子") {

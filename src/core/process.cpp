@@ -69,7 +69,10 @@ DWORD makePipe(bool childReads, Handle& parent, Handle& child) {
 }
 
 bool isBatch(const fs::path& exe) {
-    const std::wstring e = exe.extension().wstring();
+    // Windows は末尾の '.' と空白を無視して開くので、"a.bat." もバッチ
+    std::wstring name = exe.filename().wstring();
+    name.erase(name.find_last_not_of(L". ") + 1);
+    const std::wstring e = fs::path(name).extension().wstring();
     return _wcsicmp(e.c_str(), L".bat") == 0 || _wcsicmp(e.c_str(), L".cmd") == 0;
 }
 
@@ -89,6 +92,55 @@ std::wstring quoteAlways(std::wstring_view arg) {
     out.append(slashes * 2, L'\\');
     out += L'"';
     return out;
+}
+
+// バッチの引数は cmd.exe が読む。'"' は '""' にして引用符を閉じさせない。
+// '%' は引用符の中でも展開されるので、空になる %cd:~,% を挟んで変数名にならないようにする
+std::wstring quoteBatch(std::wstring_view arg, bool escapePercent, bool always = false) {
+    if (!always && !arg.empty() && arg.back() != L'\\' &&
+        arg.find_first_of(L" \t\v\f&|<>^()@!,;=%\"'`+~[]{}") == std::wstring_view::npos)
+        return std::wstring(arg);
+    std::wstring out = L"\"";
+    size_t slashes = 0;
+    for (const wchar_t c : arg) {
+        if (c == L'\\') {
+            ++slashes;
+        } else {
+            if (c == L'"') {
+                out.append(slashes, L'\\');
+                out += L'"';
+            } else if (c == L'%' && escapePercent) {
+                out += L"%%cd:~,";
+            }
+            slashes = 0;
+        }
+        out += c;
+    }
+    out.append(slashes, L'\\');
+    out += L'"';
+    return out;
+}
+
+// バッチの行。'%' の打ち消しは、cmd のコマンド行に直接書くときだけ要る (環境変数の値はもう一度展開されない)
+std::wstring batchLine(const fs::path& exe, const std::vector<std::wstring>& args, bool escapePercent) {
+    std::wstring out = quoteBatch(fs::path(exe).make_preferred().wstring(), escapePercent, true);
+    for (const auto& a : args) out += L' ' + quoteBatch(a, escapePercent);
+    return out;
+}
+
+// 改行と NUL は cmd に渡す方法がない
+bool hasLineBreak(const std::vector<std::wstring>& args) {
+    for (const auto& a : args)
+        if (a.find_first_of(std::wstring_view(L"\r\n\0", 3)) != std::wstring::npos) return true;
+    return false;
+}
+
+// CreateProcess に任せると、引数にも引用符があるときに cmd が外側の引用符を取り違える。/s と全体の引用符で防ぐ
+Command throughCmd(const std::wstring& line) {
+    wchar_t system[MAX_PATH]{};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const fs::path cmd = fs::path(system) / L"cmd.exe";
+    return {cmd, L'"' + cmd.wstring() + L"\" /e:ON /v:OFF /d /s /c \"" + line + L'"'};
 }
 
 template <class F, class... A>
@@ -211,15 +263,36 @@ std::wstring quoteArg(std::wstring_view arg) {
 }
 
 std::wstring buildCommandLine(const fs::path& exe, const std::vector<std::wstring>& args) {
+    if (isBatch(exe)) return batchLine(exe, args, true);
     // 先頭だけは '\' を特別扱いしない規則なので、単に囲む
     // 区切りは '\' に揃える。cmd.exe は自分のコマンド行から /c を探すので、"System32/cmd.exe" のままだと読み違える
     std::wstring out = L'"' + fs::path(exe).make_preferred().wstring() + L'"';
-    const bool batch = isBatch(exe);
-    for (const auto& a : args) {
-        out += L' ';
-        // バッチは cmd.exe が解釈するので、"a&b" などが別のコマンドにならないよう囲む
-        out += batch && a.find_first_of(L"&|<>^()@!,;=") != std::wstring::npos ? quoteAlways(a) : quoteArg(a);
+    for (const auto& a : args) out += L' ' + quoteArg(a);
+    return out;
+}
+
+std::optional<Command> createCommand(const fs::path& exe, const std::vector<std::wstring>& args) {
+    if (!isBatch(exe)) return Command{exe, buildCommandLine(exe, args)};
+    if (hasLineBreak(args)) return std::nullopt;
+    return throughCmd(buildCommandLine(exe, args));
+}
+
+std::wstring cmdEscape(std::wstring_view text) {
+    std::wstring out;
+    for (const wchar_t c : text) {
+        if (std::wstring_view(L"()!^\"<>&|").find(c) != std::wstring_view::npos) out += L'^';
+        out += c;
     }
+    return out;
+}
+
+std::optional<std::wstring> cmdExpandedLine(const fs::path& exe, const std::vector<std::wstring>& args) {
+    if (hasLineBreak(args)) return std::nullopt;  // cmd は改行から後ろを捨てる
+    if (isBatch(exe)) return batchLine(exe, args, false);
+    // cmd に引用符の中と思わせないよう '"' ごと '^' で打ち消す。'^' を cmd が外すと、CRT の規則の行が残る。
+    // 先頭のパスは '"' を含めないので、普通に囲めば足りる
+    std::wstring out = buildCommandLine(exe, {});
+    for (const auto& a : args) out += L' ' + cmdEscape(quoteArg(a));
     return out;
 }
 
@@ -458,20 +531,19 @@ std::unique_ptr<Process> Process::start(const ProcessOptions& o, OnData onStdout
     si.StartupInfo.hStdError = childErr ? childErr.get() : childOut.get();
     si.lpAttributeList = attributes.get();
 
-    std::wstring commandLine = buildCommandLine(o.exe, o.rawArgs.empty() ? o.args : std::vector<std::wstring>());
-    if (!o.rawArgs.empty()) commandLine += L' ' + o.rawArgs;
-    fs::path application = o.exe;
-    if (isBatch(o.exe)) {
-        // CreateProcess に任せると、引数にも引用符があるときに cmd が外側の引用符を取り違える。/s と全体の引用符で防ぐ
-        wchar_t system[MAX_PATH]{};
-        GetSystemDirectoryW(system, MAX_PATH);
-        application = fs::path(system) / L"cmd.exe";
-        if (std::error_code ec; !fs::is_regular_file(o.exe, ec)) return fail(core::tr("ファイルがありません"));
-        commandLine = L'"' + application.wstring() + L"\" /d /s /c \"" + commandLine + L'"';
+    Command command{o.exe, {}};
+    if (o.rawArgs.empty()) {
+        auto built = createCommand(o.exe, o.args);
+        if (!built) return fail(core::tr("バッチファイルの引数に改行や NUL は使えません"));
+        command = std::move(*built);
+    } else {
+        command.commandLine = buildCommandLine(o.exe, {}) + L' ' + o.rawArgs;
+        if (isBatch(o.exe)) command = throughCmd(command.commandLine);
     }
+    if (std::error_code ec; isBatch(o.exe) && !fs::is_regular_file(o.exe, ec)) return fail(core::tr("ファイルがありません"));
     std::wstring environment = o.env ? environmentBlock(*o.env) : std::wstring();
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(application.c_str(), commandLine.data(), nullptr, nullptr, TRUE,
+    if (!CreateProcessW(command.application.c_str(), command.commandLine.data(), nullptr, nullptr, TRUE,
                         CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                         o.env ? environment.data() : nullptr, o.cwd.empty() ? nullptr : o.cwd.c_str(), &si.StartupInfo, &pi))
         return fail(errorText(GetLastError()));

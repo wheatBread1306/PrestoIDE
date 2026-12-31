@@ -7,6 +7,7 @@
 
 #include "app/plugin_manifest.cpp"
 #include "app/project_template.cpp"
+#include "../plugins/glsl/glsl_check.h"
 #include "editor/file_text.cpp"
 
 using namespace app;
@@ -57,8 +58,7 @@ TEST_CASE("同梱プラグイン glsl の定義") {
     // 変数名によく使う語は色を付けない
     for (const char* w : {"location", "binding", "index", "offset", "set", "input", "output"}) CHECK_MESSAGE(set.count(w) == 0, w);
 
-    // GLSL には言語サーバーを付けない (診断は glslang、ハイライトは字句の解析)
-    CHECK(m->languageServers.empty());
+    REQUIRE(m->languageServers.size() == 1);  // 診断は glsl-check.exe
 }
 
 TEST_CASE("同梱プラグイン glsl を重ねると、.frag などが glsl として認識される") {
@@ -75,4 +75,37 @@ TEST_CASE("同梱プラグイン glsl を重ねると、.frag などが glsl と
     REQUIRE(spec.keywords.size() == 1);
     CHECK(spec.keywords[0].find("smoothstep") != std::string::npos);
     editor::setPluginLanguages({});
+}
+
+TEST_CASE("glsl-check: URI、区切り、ログ、検査の対象") {
+    CHECK(glsl::uriToUtf8Path("file:///c%3A/a%20b/%E3%81%82.frag") == "c:\\a b\\\xE3\x81\x82.frag");
+    CHECK(glsl::uriToUtf8Path("untitled:x").empty());
+
+    glsl::FrameDecoder d;
+    const std::string frame = glsl::encodeFrame("{}");
+    CHECK(d.feed(frame.substr(0, 5)).empty());
+    CHECK(d.feed(frame.substr(5) + frame).size() == 2);
+    glsl::FrameDecoder big;
+    CHECK(big.feed("Content-Length: 999999999999\r\n\r\n").empty());
+    CHECK(big.broken());
+
+    const auto list = glsl::parseLog("ERROR: stdin:5: 'x' : undeclared identifier \nERROR: stdin:5: '' : compilation terminated \n"
+                                     "ERROR: 1 compilation errors.  No code generated.\n");
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].line == 5);
+
+    CHECK_FALSE(glsl::isCheckable("/* void main() {} */"));
+    CHECK(glsl::stageOf(fs::path(L"a.glsl"), "#pragma shader_stage(vertex)") == "vert");
+    CHECK(glsl::checkSource("void mainImage(out vec4 c, vec2 p){}").find("#line 1\nvoid mainImage") != std::string::npos);
+}
+
+TEST_CASE("glsl-check: 長い行のログでも行が取れる") {
+    const std::string name(200000, 'a');
+    const auto list = glsl::parseLog("ERROR: stdin:3: '" + name + "' : undeclared identifier\nWARNING: " + name + "\n");
+    REQUIRE(list.size() == 2);
+    CHECK(list[0].line == 3);
+    CHECK(list[0].error);
+    CHECK(list[0].text.size() > name.size());
+    CHECK(list[1].line == 1);
+    CHECK_FALSE(list[1].error);
 }

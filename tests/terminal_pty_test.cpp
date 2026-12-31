@@ -8,6 +8,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -98,6 +100,29 @@ TEST_CASE("cmd: 出力、日本語、終了コード") {
     s.ended = false;
     s.pump();
     CHECK(s.ended);  // 以後もずっと終了のまま
+}
+
+TEST_CASE("バッチは cmd を挟み、引数がコマンドにならない") {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     (L"pty a&b " + std::to_wstring(GetCurrentProcessId()));
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / L"t.bat") << "@echo [%1][%2]\r\n@exit /b 4\r\n";
+    auto spec = cmdSpec({L"a\"&echo INJECTED&\"", L"%OS%"});
+    spec.exe = dir / L"t.bat";
+    {
+        Session s(spec);
+        CHECK(s.until([&] { return s.ended; }));
+        CHECK(s.has("[\"a\"\"&echo INJECTED&\"\"\"][\"%OS%\"]"));
+        CHECK(s.exitCode == 4);
+    }
+    std::string error;
+    spec.args = {L"a\nb"};
+    CHECK_FALSE(Pty::start(spec, 80, 25, [] {}, &error));
+    CHECK_FALSE(error.empty());
+    spec.args.clear();
+    spec.exe = dir / L"missing.bat";
+    CHECK_FALSE(Pty::start(spec, 80, 25, [] {}, &error));
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("終了の直前の出力を失わない") {

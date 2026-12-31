@@ -32,9 +32,14 @@ HANDLE tryOpenPipe(const std::wstring& pipeNameW) {
             0,
             nullptr,
             OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
+            // 相手には身元の確認だけを許す (なりすましたサーバーに権限を借りさせない)
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
             nullptr);
-        if (h != INVALID_HANDLE_VALUE) return h;
+        if (h != INVALID_HANDLE_VALUE) {
+            if (isTrustedPipe(h)) return h;
+            ::CloseHandle(h);  // 偽のサーバーには何も送らない
+            break;
+        }
         const DWORD err = ::GetLastError();
         if (err == ERROR_PIPE_BUSY && attempt == 0) {
             if (!::WaitNamedPipeW(pipeNameW.c_str(), 2000)) break;

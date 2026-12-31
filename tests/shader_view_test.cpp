@@ -1,4 +1,4 @@
-// シェーダーのプレビューと検査の純粋な部分 (ステージの判定、プレビュー用のソース、ログの読み取り、ページの HTML) の単体テスト
+// シェーダーのプレビューと検査の純粋な部分 (ステージの判定、プレビュー用のソース、ページの HTML) の単体テスト
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
@@ -46,14 +46,6 @@ TEST_CASE("プレビューできるのはフラグメントシェーダーだけ
     CHECK_FALSE(isGlslPreviewable(fs::path(L"a.comp"), ""));
     CHECK_FALSE(isGlslPreviewable(fs::path(L"a.glsl"), "#pragma shader_stage(vertex)"));
     CHECK_FALSE(isGlslPreviewable(fs::path(L"a.txt"), ""));
-}
-
-TEST_CASE("main も mainImage も無いファイルは検査しない") {
-    CHECK(isGlslCheckable("void main() { }"));
-    CHECK(isGlslCheckable("void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }"));
-    CHECK_FALSE(isGlslCheckable("float f(float x) { return x; }"));
-    CHECK_FALSE(isGlslCheckable("// void main() {}\nfloat f();"));
-    CHECK_FALSE(isGlslCheckable("/* void main() { } */"));
 }
 
 TEST_CASE("プレビューのソース: #version が無い void main は 300 es と精度を補い、行番号を保つ") {
@@ -112,36 +104,6 @@ TEST_CASE("プレビューのソース: main があれば、コメントの main
     CHECK(composeGlslPreview("").userLines == 0);
     CHECK(composeGlslPreview("a\n").userLines == 1);
     CHECK(composeGlslPreview("a\nb").userLines == 2);
-}
-
-TEST_CASE("コンパイラの出力: glslang") {
-    const std::string log =
-        "stdin\n"
-        "ERROR: stdin:5: 'undefinedThing' : undeclared identifier \n"
-        "WARNING: stdin:3: 'x' : unused\n"
-        "ERROR: stdin:5: '' : compilation terminated \n"
-        "ERROR: 2 compilation errors.  No code generated.\n"
-        "\n"
-        "SPIR-V is not generated for failed compile or link\n";
-    const auto list = parseShaderLog(log);
-    REQUIRE(list.size() == 2);  // "compilation terminated" は直前のエラーの繰り返しなので捨てる
-    CHECK(list[0].line == 5);
-    CHECK(list[0].error);
-    CHECK(list[0].text == "'undefinedThing' : undeclared identifier");
-    CHECK(list[1].line == 3);
-    CHECK_FALSE(list[1].error);
-}
-
-TEST_CASE("コンパイラの出力: ANGLE (WebGL) の形、重複、行の無いエラー") {
-    const auto list = parseShaderLog("ERROR: 0:7: 'foo' : undeclared identifier\r\nERROR: 0:7: 'foo' : undeclared identifier\r\n"
-                                     "ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point\r\n");
-    REQUIRE(list.size() == 2);
-    CHECK(list[0].line == 7);
-    CHECK(list[1].line == 1);
-    CHECK(contains(list[1].text, "Missing entry point"));
-    CHECK(parseShaderLog("").empty());
-    CHECK(parseShaderLog("nothing to see\n").empty());
-    CHECK(parseShaderLog("ERROR: 0:0: 'x' : bad")[0].line == 1);  // 行 0 は 1 行目に寄せる
 }
 
 TEST_CASE("setSource のスクリプトは文字列を壊さず閉じる") {

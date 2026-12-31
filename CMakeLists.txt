@@ -97,6 +97,9 @@ foreach(src ${TEST_SRC})
   add_executable(${t} ${src})
   target_include_directories(${t} PRIVATE third_party/doctest/doctest)
   target_compile_options(${t} PRIVATE /utf-8 /W4 /permissive-)
+  if(t STREQUAL "glsl_plugin_test")  # プラグインの純粋な部分も試す
+    target_include_directories(${t} PRIVATE sdk)
+  endif()
   target_compile_definitions(${t} PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
   target_link_libraries(${t} PRIVATE asm lsp dap terminal mcp md4c)
   add_test(NAME ${t} COMMAND ${t})
@@ -231,6 +234,14 @@ add_executable(hlsl_check plugins/hlsl/main.cpp)
 set_target_properties(hlsl_check PROPERTIES OUTPUT_NAME "hlsl-check")
 target_compile_options(hlsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
 target_link_libraries(hlsl_check PRIVATE rpc)
+
+# glsl プラグイン: glslang で調べた誤りを診断として返す言語サーバー。plugins/glsl/bin/glsl-check.exe として、glslang.exe の隣に同梱する
+if(EXISTS ${CMAKE_SOURCE_DIR}/plugins/glsl/main.cpp)
+  add_executable(glsl_check plugins/glsl/main.cpp)
+  set_target_properties(glsl_check PROPERTIES OUTPUT_NAME "glsl-check")
+  target_include_directories(glsl_check PRIVATE sdk)
+  target_compile_options(glsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
+endif()
 
 # java プラグイン: JDK の起動役 java-launch.exe、対象を返す java-targets.exe、JDT.LS と java-debug をつなぐ java-bridge.exe。plugins/java/bin に同梱する
 add_executable(java_launch plugins/runtime-launcher/java_launch.cpp plugins/runtime-launcher/launcher.cpp)

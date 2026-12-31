@@ -1,5 +1,5 @@
 // シェーダーのプレビューと検査の共通の部品 (純粋関数)。ステージの判定、プレビュー用のソースの組み立て (GLSL と WGSL)、
-// glslang の出力の読み取り、プレビューページの HTML。WGSL は描画とコンパイルだけを WebGPU にして、ページ・ユニフォーム・操作・エラー表示・状態の行は GLSL と同じ。
+// プレビューページの HTML。WGSL は描画とコンパイルだけを WebGPU にして、ページ・ユニフォーム・操作・エラー表示・状態の行は GLSL と同じ。
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -19,8 +19,6 @@ enum class ShaderLang { Glsl, Wgsl };
 std::string glslStageOf(const std::filesystem::path& path, std::string_view text);
 // プレビューできるファイルか (GLSL のフラグメントシェーダー: .frag と、ステージが frag の .glsl)
 bool isGlslPreviewable(const std::filesystem::path& path, std::string_view text);
-// glslang に検査させる価値があるか (main か mainImage が無い .glsl は、他のファイルから読まれる部品なので検査しない)
-bool isGlslCheckable(std::string_view text);
 
 // ---- プレビュー用のソース ----
 
@@ -38,7 +36,7 @@ enum class ShaderProblem {
 };
 
 struct ShaderSource {
-    std::string text;       // WebGL2 (または glslang) に渡す全文
+    std::string text;       // WebGL2 に渡す全文
     ShaderMode mode = ShaderMode::Main;
     int esVersion = 300;    // 300 (#version 300 es) か 100 (#version 100)。それ以外の #version は 0 (WebGL2 では通らない)
     std::string version;    // 利用者が書いた #version の行 (空なら足した)
@@ -60,14 +58,6 @@ bool isWgslPreviewable(const std::filesystem::path& path);
 ShaderSource composeWgslPreview(std::string_view user);
 
 // ---- コンパイラの出力 ----
-
-struct ShaderMessage {
-    int line = 1;         // 1 始まり。分からなければ 1
-    bool error = true;    // false なら警告
-    std::string text;     // "'foo' : undeclared identifier"
-};
-// glslang と WebGL (ANGLE) の "ERROR: <ファイル>:<行>: <文>" / "WARNING: ..." を読む。件数の要約の行は捨て、"compilation terminated" の繰り返しと同じ内容は捨てる
-std::vector<ShaderMessage> parseShaderLog(std::string_view log);
 
 // ---- プレビューのページ ----
 

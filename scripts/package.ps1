@@ -47,11 +47,12 @@ Copy-Item (Join-Path $root 'plugins/python/licenses/ty.txt') (Join-Path $lic 'ty
 Copy-Item (Join-Path $root 'plugins/python/licenses/ruff.txt') (Join-Path $lic 'ruff.txt') -Force
 Copy-Item (Join-Path $tools 'debugpy/debugpy-1.8.22.dist-info/licenses/LICENSE') (Join-Path $lic 'debugpy.txt') -Force
 Copy-Item (Join-Path $tools 'debugpy/debugpy/ThirdPartyNotices.txt') (Join-Path $lic 'debugpy-ThirdPartyNotices.txt') -Force
-# 同梱プラグイン glsl: glslang (コンパイルの検査。保存時に実行する)
+# 同梱プラグイン glsl: glsl-check.exe (言語サーバー) と glslang
 $glslPlugin = Join-Path $build 'plugins/glsl'
 if (Test-Path $glslPlugin) { Remove-Item -Recurse -Force $glslPlugin }
 New-Item -ItemType Directory -Force (Join-Path $glslPlugin 'bin') | Out-Null
-Get-ChildItem (Join-Path $root 'plugins/glsl') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $glslPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/glsl/plugin.json') $glslPlugin -Force
+Copy-Item (Join-Path $build 'glsl-check.exe') (Join-Path $glslPlugin 'bin') -Force
 Copy-Item (Join-Path $tools 'glslang/bin/glslang.exe') (Join-Path $glslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/glsl/licenses/glslang.txt') (Join-Path $lic 'glslang.txt') -Force
 # 同梱プラグイン wgsl: wgsl-analyzer (言語サーバー。診断は naga の検査を含む)

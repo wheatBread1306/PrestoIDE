@@ -247,13 +247,17 @@ int runInherited(const project::LaunchSpec& spec) {
         si.lpAttributeList = list;
     }
 
-    std::wstring commandLine = core::buildCommandLine(spec.exe, spec.args);
+    auto command = core::createCommand(spec.exe, spec.args);
+    if (!command) return fail(core::tr("バッチファイルの引数に改行や NUL は使えません"));
+    // バッチは cmd を挟むので、無いことに CreateProcess が気付かない
+    if (command->application != spec.exe && GetFileAttributesW(spec.exe.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return fail(core::trf("起動できません (エラー {}): {}", ERROR_FILE_NOT_FOUND, core::pathUtf8(spec.exe)));
     std::wstring environment = core::environmentBlock(spec.env);
     SetConsoleCtrlHandler(leaveCtrlToChild, TRUE);
     PROCESS_INFORMATION pi{};
     // Job に入れる前に孫を作られないよう、止めた状態で起動する
     const BOOL started = CreateProcessW(
-        spec.exe.c_str(), commandLine.data(), nullptr, nullptr, !inherited.empty(),
+        command->application.c_str(), command->commandLine.data(), nullptr, nullptr, !inherited.empty(),
         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, environment.data(),
         spec.cwd.empty() ? nullptr : spec.cwd.c_str(), &si.StartupInfo, &pi);
     const DWORD error = GetLastError();

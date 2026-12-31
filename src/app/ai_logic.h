@@ -1,6 +1,7 @@
 // AI 連携 (feature_ai.cpp) のうち、ウィンドウに依存しない純粋な処理 (tests/ui_ai_test.cpp で単体テストする)
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +19,19 @@ int utf16ColToByte(std::string_view line, int utf16Col);
 
 // 拡張子から LSP / VS Code 互換の languageId を返す
 std::string languageIdForPath(const std::filesystem::path& path);
+
+// 区切り 2 つで始まる (UNC、\\?\、\\.\) か \??\ で始まるパス。触るだけで資格情報が相手のサーバーに送られることがある
+bool isNetworkOrDevicePath(std::wstring_view path);
+
+// file がいずれかのフォルダー (そのものを含む) の中か。文字列だけで比べる (大文字小文字は無視、区切りの単位で一致)
+bool isInsideFolders(const std::filesystem::path& file, const std::vector<std::filesystem::path>& folders);
+
+// MCP ツールの引数のパスを絶対パスにする。raw が空なら空のパス。
+// fromAi のときは、folders の外を指すネットワークやデバイスのパスを nullopt で断る。canonicalize を呼ぶ前に調べ、
+// 解決した結果 (リンク、ネットワークドライブ) も調べ直す
+std::optional<std::filesystem::path> resolveToolPath(
+    std::string_view raw, const std::filesystem::path& root, const std::vector<std::filesystem::path>& folders,
+    bool fromAi, const std::function<std::filesystem::path(const std::filesystem::path&)>& canonicalize);
 
 // MCP 通知の params を組み立てる (位置はすべて 0 始まり、character は UTF-16)
 json::Value makeSelectionChangedParams(const std::filesystem::path& filePath, std::string_view text, int startLine,

@@ -98,6 +98,7 @@ glsl = data / "plugins" / "glsl"
 shutil.copytree(ROOT / "plugins/glsl", glsl, ignore=shutil.ignore_patterns("licenses"))
 (glsl / "bin").mkdir()
 shutil.copy2(glslang, glsl / "bin/glslang.exe")
+shutil.copy2(exe.parent / "glsl-check.exe", glsl / "bin/glsl-check.exe")
 
 
 def same(a, b):
@@ -164,22 +165,17 @@ with App(exe, data, proj, shots=work) as app:
             s = app.wait(f"{name} が前面", lambda st: same(st.get("active"), proj / name) and st, 10)
             c.ok(f"{name} の言語 ID は glsl", s.get("languageId") == "glsl", s.get("languageId"))
         app.shot("u42_glsl_highlight")
-        s = app.wait("glslang が見つかる", lambda st: st["shader"]["glslang"] and st, 15)
-        c.ok("glslang の場所", s["shader"]["glslang"].replace("\\", "/").endswith("plugins/glsl/bin/glslang.exe"), s["shader"]["glslang"])
 
-    def no_server():
-        # glsl は言語サーバーを持たない。診断は言語サーバーなしでも出る (次の diagnostics で確かめる)
+    def server():
         app.open(ok, 0, 0)
-        s = app.wait("ok.frag が前面", lambda st: same(st.get("active"), ok) and st, 10)
-        c.ok("言語サーバーは起動しない", not s["code"]["running"], s["code"]["running"])
+        s = app.wait("glsl の言語サーバー", lambda st: same(st.get("active"), ok) and st["code"]["running"] and st, 15)
+        c.ok("言語サーバーが起動する", s["code"]["running"], s["code"]["running"])
 
     def diagnostics():
-        n0 = app.state()["shader"]["checks"]
         app.open(bad, 0, 0)
         s = app.wait("glslang の診断", lambda st: [p for p in problems_of(st, "bad.frag") if "undeclared" in p["message"]] and st, 30)
         p = [p for p in problems_of(s, "bad.frag") if "undeclared" in p["message"]][0]
         c.ok("エラーの行", p["line"] == BAD_LINE, p)
-        c.ok("検査が走った", s["shader"]["checks"] > n0, s["shader"]["checks"])
         app.shot("u42_diagnostics")
         app.open(vert, 0, 0)
         s = app.wait(".vert も検査される", lambda st: [p for p in problems_of(st, "quad.vert") if "oops" in p["message"]] and st, 30)
@@ -318,7 +314,7 @@ with App(exe, data, proj, shots=work) as app:
         c.ok("プレビューのタブを閉じられる", not tab_for(s, ok))
 
     c.step("language", language)
-    c.step("no_server", no_server)
+    c.step("server", server)
     c.step("diagnostics", diagnostics)
     c.step("preview_ok", preview_ok)
     c.step("controls", controls)

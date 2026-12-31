@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <sddl.h>
 
 #include <atomic>
 #include <chrono>
@@ -131,6 +132,35 @@ struct ServerFrame {
     uint8_t opcode = 0;
     std::string payload;
 };
+
+// 低整合性のラベルを付けたパイプ (他人が先回りして作ったものの代わり)。DACL は現在のユーザーに全権
+HANDLE createLowLabelPipe(const std::string& name) {
+    HANDLE token = nullptr;
+    REQUIRE(::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token));
+    alignas(TOKEN_USER) BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD got = 0;
+    REQUIRE(::GetTokenInformation(token, TokenUser, buf, sizeof(buf), &got));
+    ::CloseHandle(token);
+    LPWSTR sid = nullptr;
+    REQUIRE(::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, &sid));
+    const std::wstring sddl = std::wstring(L"D:(A;;GA;;;") + sid + L")S:(ML;;NW;;;LW)";
+    ::LocalFree(sid);
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, FALSE};
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+                                                                   &sa.lpSecurityDescriptor, nullptr));
+    HANDLE h = ::CreateNamedPipeW(core::toWide(name).c_str(), PIPE_ACCESS_DUPLEX,
+                                  PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 4096,
+                                  4096, 0, &sa);
+    ::LocalFree(sa.lpSecurityDescriptor);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    return h;
+}
+
+HANDLE openClient(const std::string& name) {
+    return ::CreateFileW(core::toWide(name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0,
+                         nullptr);
+}
 
 ServerFrame recvServerFrame(SOCKET s) {
     ServerFrame f;
@@ -554,6 +584,83 @@ TEST_CASE("名前付きパイプと橋渡し: initialize 往復と未起動時�
         CHECK(msg.find("not open in PrestoIDE") != std::string::npos);
         CHECK(bridgeRc != 0);
     }
+}
+
+TEST_CASE("パイプの横取り: 自分のパイプは信頼し、同じ名前を 2 つのサーバーで使える") {
+    TempDir tmp(L"pipe_trust");
+    const std::string name = mcp::pipeNameForFolder(tmp.path);
+    mcp::PipeServer first;
+    mcp::PipeServer second;  // 同じフォルダーの 2 つ目のウィンドウ
+    std::string err;
+    REQUIRE(first.start(name, {}, &err));
+    REQUIRE(second.start(name, {}, &err));
+
+    HANDLE client = openClient(name);
+    REQUIRE(client != INVALID_HANDLE_VALUE);
+    CHECK(mcp::isTrustedPipe(client));
+    ::CloseHandle(client);
+    CHECK_FALSE(mcp::isTrustedPipe(INVALID_HANDLE_VALUE));
+}
+
+TEST_CASE("パイプの横取り: 低整合性のパイプには、サーバーは加わらず、橋渡しはつながない") {
+    TempDir tmp(L"pipe_squat");
+    const std::string name = mcp::pipeNameForFolder(tmp.path);
+    HANDLE squatter = createLowLabelPipe(name);
+
+    SUBCASE("信頼せず、サーバーは開始に失敗する") {
+        CHECK_FALSE(mcp::isTrustedPipe(squatter));
+        mcp::PipeServer server;
+        std::string err;
+        CHECK_FALSE(server.start(name, {}, &err));
+        CHECK(err.find("untrusted") != std::string::npos);
+        CHECK_FALSE(server.running());
+    }
+
+    SUBCASE("PRESTOIDE_MCP_PIPE で指されても、橋渡しは何も送らない") {
+        ScopedEnv pipeEnv(L"PRESTOIDE_MCP_PIPE", core::toWide(name));
+        HANDLE inRead = nullptr, inWrite = nullptr;
+        HANDLE outRead = nullptr, outWrite = nullptr;
+        REQUIRE(::CreatePipe(&inRead, &inWrite, nullptr, 0));
+        REQUIRE(::CreatePipe(&outRead, &outWrite, nullptr, 0));
+        const std::string req = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})" "\n";
+        DWORD written = 0;
+        REQUIRE(::WriteFile(inWrite, req.data(), static_cast<DWORD>(req.size()), &written, nullptr));
+        ::CloseHandle(inWrite);
+
+        // 応答は小さく匿名パイプのバッファに収まるので、同じスレッドで呼ぶ
+        CHECK(mcp::runBridgeWithHandles(tmp.path, inRead, outWrite) != 0);
+        ::CloseHandle(outWrite);
+
+        char buf[1024];
+        DWORD got = 0;
+        REQUIRE(::ReadFile(outRead, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr));
+        CHECK(std::string(buf, got).find("not open in PrestoIDE") != std::string::npos);
+        ::CloseHandle(outRead);
+        ::CloseHandle(inRead);
+
+        DWORD available = 0;
+        ::PeekNamedPipe(squatter, nullptr, 0, nullptr, &available, nullptr);
+        CHECK(available == 0);
+    }
+
+    SUBCASE("Host は別の名前で起動する") {
+        ScopedEnv env(L"CLAUDE_CONFIG_DIR", tmp.path.wstring());
+        core::EventQueue eq;
+        mcp::Host host(eq.poster(), "0.1.10");
+        const auto res = host.start({tmp.path});
+        REQUIRE(res.ok);
+        CHECK(res.pipeName.starts_with(name + "-"));
+        CHECK(res.pipeName.size() == name.size() + 33);
+        CHECK(host.terminalEnv().back().second == res.pipeName);
+
+        HANDLE client = openClient(res.pipeName);
+        REQUIRE(client != INVALID_HANDLE_VALUE);
+        CHECK(mcp::isTrustedPipe(client));
+        ::CloseHandle(client);
+        host.stop();
+    }
+
+    ::CloseHandle(squatter);
 }
 
 TEST_CASE("lock ファイル: 一時 CLAUDE_CONFIG_DIR への書き出し・更新・破棄時削除") {

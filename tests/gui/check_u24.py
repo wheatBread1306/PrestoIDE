@@ -354,6 +354,45 @@ def run_checks(app):
         r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(target_file), "line": 99999}})
         c.ok("パイプ: openFile の line が範囲外でも失敗しない", not r["result"].get("isError"), r)
 
+        # ネットワークのパスは、ファイルに触る前に断る (127.0.0.1 の無い共有なので、どこにもつながらない)
+        unc = "\\\\127.0.0.1\\none\\x.txt"
+        for tool, args in (("openFile", {"filePath": unc}),
+                           ("checkDocumentDirty", {"filePath": unc}),
+                           ("saveDocument", {"filePath": unc}),
+                           ("openDiff", {"old_file_path": unc, "new_file_path": unc,
+                                         "new_file_contents": "x", "tab_name": "unc"})):
+            r = pipe.request("tools/call", {"name": tool, "arguments": args})
+            c.ok(f"パイプ: {tool} は UNC のパスを断る",
+                 r["result"].get("isError") is True and "not allowed" in r["result"]["content"][0]["text"], r)
+
+        # フォルダーの外のファイルは、利用者が許したときだけ開く
+        outside = work / "outside.txt"
+        outside.write_text("secret\n", "utf-8")
+
+        def open_outside(button):
+            got = []
+            t = threading.Thread(target=lambda: got.append(pipe.request(
+                "tools/call", {"name": "openFile", "arguments": {"filePath": str(outside), "startText": "secret"}})))
+            t.start()
+            d = app.wait("フォルダーの外を開く確認", lambda st: st["dialog"], 10)
+            c.ok("確認にファイルのパスが出る", "outside.txt" in d["detail"], d)
+            app.ask("dialog", button=button)
+            t.join(10)
+            app.wait("確認が閉じる", lambda st: st["dialog"] is None, 5)
+            return got[0]["result"] if got else {}
+
+        def outside_open():
+            r = pipe.request("tools/call", {"name": "getOpenEditors", "arguments": {}})
+            return "outside.txt" in r["result"]["content"][0]["text"]
+
+        for button, how in ((-1, "閉じる"), (0, "開かない")):
+            r = open_outside(button)
+            c.ok(f"確認を「{how}」にすると開かない", r.get("isError") is True and not outside_open(), r)
+        r = open_outside(1)
+        c.ok("確認を「開く」にすると開く", r.get("isError") is False and outside_open(), r)
+        r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(outside)}})
+        c.ok("開いているファイルは確認しない", not r["result"].get("isError"), r)
+
         diag_res = pipe.request("tools/call", {"name": "getDiagnostics", "arguments": {}})
         diag_json = json.loads(diag_res["result"]["content"][0]["text"])
         c.ok("パイプ: getDiagnostics が JSON 配列を返す", isinstance(diag_json, list), diag_json)
