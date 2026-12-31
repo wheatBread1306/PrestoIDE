@@ -8,7 +8,7 @@
 #include <thread>
 
 #include "app_state.h"
-#include "vst3_processor.h"
+#include "backend.h"
 
 namespace scope {
 
@@ -47,9 +47,6 @@ inline uint64_t getFileWriteTime64(const fs::path& p) {
            static_cast<uint64_t>(data.ftLastWriteTime.dwLowDateTime);
 }
 
-// .vst3 か (ファイル、またはバンドルの中の DLL)
-inline bool isVst3Path(const fs::path& p) { return !dsp_scope::vst3::bundleRootOf(p).empty() || dsp_scope::vst3::hasVst3Ext(p); }
-
 // 標準のフォルダー %CommonProgramFiles%\VST3 にあるもの。ファイル名だけで並べる (ここではプラグインを読まない)
 inline std::vector<fs::path> installedVst3() {
     std::vector<fs::path> out;
@@ -74,34 +71,6 @@ inline std::vector<fs::path> installedVst3() {
     std::sort(out.begin(), out.end());
     return out;
 }
-
-// DLL と VST3 を同じように扱うための入れ物。測るときは cur を使う
-struct Backend {
-    dsp_scope::DllProcessor dll;
-    dsp_scope::vst3::Vst3Processor vst;
-    dsp_scope::Processor* cur = nullptr;
-
-    bool load(const fs::path& path, int classIndex, std::string& err) {
-        unload();
-        if (isVst3Path(path)) {
-            if (!vst.load(path, err)) return false;
-            if (!vst.instantiate(classIndex, err)) {
-                vst.unload();
-                return false;
-            }
-            cur = &vst;
-            return true;
-        }
-        if (!dll.load(path, err)) return false;
-        cur = &dll;
-        return true;
-    }
-    void unload() {
-        dll.unload();
-        vst.unload();
-        cur = nullptr;
-    }
-};
 
 constexpr int kFftSize = 32768;
 constexpr int kBlockSize = 512;

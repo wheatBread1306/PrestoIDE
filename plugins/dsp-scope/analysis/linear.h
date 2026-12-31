@@ -75,6 +75,7 @@ struct MeasureOptions {
     double sampleRate = 48000.0;
     int fftSize = 32768;
     int block = 512;
+    double levelDb = 0.0;  // インパルスのピーク [dBFS]。コンプやリミッターを働かせずに測るときは下げる (結果は 0 dB に直して返す)
 };
 
 // proc は prepare 済み (パラメーターも設定済み) であること。入力ごとに reset してから測る
@@ -103,6 +104,7 @@ inline LinearResult measureLinear(Processor& proc, const MeasureOptions& opt = {
         outPtrs[c] = outBuf[c].data();
     }
 
+    const double amp = std::pow(10.0, opt.levelDb / 20.0);
     std::string err;
     for (int in = 0; in < inCh; ++in) {
         if (!proc.reset(err)) {
@@ -117,7 +119,7 @@ inline LinearResult measureLinear(Processor& proc, const MeasureOptions& opt = {
                 std::fill(inBuf[c].begin(), inBuf[c].end(), 0.0f);
                 std::fill(outBuf[c].begin(), outBuf[c].end(), 0.0f);
             }
-            if (done == 0) inBuf[static_cast<size_t>(in)][0] = 1.0f;
+            if (done == 0) inBuf[static_cast<size_t>(in)][0] = static_cast<float>(amp);
             if (!proc.process(inPtrs.data(), outPtrs.data(), static_cast<int>(frames), err)) {
                 r.error = err.empty() ? "process に失敗しました" : err;
                 return r;
@@ -126,7 +128,7 @@ inline LinearResult measureLinear(Processor& proc, const MeasureOptions& opt = {
                 for (size_t i = 0; i < frames; ++i) {
                     const float v = outBuf[c][i];
                     if (std::isfinite(v)) {
-                        ir[c][done + i] = static_cast<double>(v);
+                        ir[c][done + i] = static_cast<double>(v) / amp;
                     } else {
                         ++r.nanCount;
                     }

@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <string>
 
+#include "mcp_stdio.h"
 #include "view_modes.h"
 
 namespace {
@@ -791,7 +792,10 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
+    // --mcp: 窓も IDE も使わず、標準入出力の MCP サーバーとして動く
+    if (cmdLine && std::wstring_view(cmdLine).find(L"--mcp") != std::wstring_view::npos) return scope::runMcpStdio();
+
     // IDE 本体と同じ、モニターごとの DPI に合わせる (描画は GetDpiForWindow の拡大率をかける)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
