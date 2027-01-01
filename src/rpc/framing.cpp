@@ -25,7 +25,7 @@ bool equalsIgnoreCase(std::string_view a, std::string_view lower) {
 }
 
 // ヘッダ全体から本文の長さを読む。無い・数字でない・大きすぎるなら false
-bool parseLength(std::string_view header, size_t& length) {
+bool parseLength(std::string_view header, size_t& length, bool& tooLarge) {
     bool found = false;
     while (!header.empty()) {
         const size_t eol = header.find("\r\n");
@@ -35,7 +35,12 @@ bool parseLength(std::string_view header, size_t& length) {
         if (colon == std::string_view::npos || !equalsIgnoreCase(trim(line.substr(0, colon)), "content-length")) continue;
         const std::string_view text = trim(line.substr(colon + 1));
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), length);
-        if (error != std::errc{} || end != text.data() + text.size() || length > FrameDecoder::kMaxBody) return false;
+        const bool number = end == text.data() + text.size() && !text.empty();
+        if (number && (error == std::errc::result_out_of_range || (error == std::errc{} && length > FrameDecoder::kMaxBody))) {
+            tooLarge = true;
+            return false;
+        }
+        if (error != std::errc{} || !number) return false;
         found = true;
     }
     return found;
@@ -63,7 +68,7 @@ std::vector<std::string> FrameDecoder::feed(std::string_view bytes) {
                 broken_ = buffer_.size() - pos > kMaxHeader + kEnd.size();
                 break;
             }
-            if (!parseLength(std::string_view(buffer_).substr(pos, end), need_)) {
+            if (!parseLength(std::string_view(buffer_).substr(pos, end), need_, tooLarge_)) {
                 broken_ = true;
                 break;
             }

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -17,7 +18,10 @@ std::filesystem::path findTool(const std::filesystem::path& relative);
 // %LOCALAPPDATA%\wheatBread1306\PrestoIDE (環境変数 CPP_EDITOR_DATA があればそちら。テスト用)。無ければ作る
 std::filesystem::path dataDir();
 
-std::optional<std::string> readFile(const std::filesystem::path& p);
+// これより大きいファイルは、readFile では読まない (一度にメモリーへ載せない)
+inline constexpr uint64_t kMaxReadBytes = 1ull << 30;
+// 無い、読めない、maxBytes より大きい、メモリーが足りないときは nullopt
+std::optional<std::string> readFile(const std::filesystem::path& p, uint64_t maxBytes = kMaxReadBytes);
 // 同じフォルダの一時ファイルに書いてから置き換える。途中で落ちても元の内容は壊れない。既存ファイルの属性は保つ
 bool writeFileAtomic(const std::filesystem::path& p, std::string_view bytes, std::string* error = nullptr);
 

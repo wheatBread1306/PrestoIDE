@@ -82,8 +82,10 @@ struct RunResult {
     int exitCode = -1;
     std::string out;  // 標準出力 (mergeStderr なら両方)
     std::string err;  // 標準エラー、または起動失敗の理由
+    bool tooLarge = false;  // 出力が maxOutput を超えたので止めた。out と err は途中まで
 };
-// 終わるまで待つ。UI スレッドからは呼ばないこと
-RunResult run(const ProcessOptions& o, DWORD timeoutMs = 60000, std::string_view input = {});
+// 終わるまで待つ。UI スレッドからは呼ばないこと。標準出力と標準エラーは、それぞれ maxOutput までしか溜めない
+inline constexpr size_t kMaxRunOutput = 64u * 1024 * 1024;
+RunResult run(const ProcessOptions& o, DWORD timeoutMs = 60000, std::string_view input = {}, size_t maxOutput = kMaxRunOutput);
 
 }  // namespace core

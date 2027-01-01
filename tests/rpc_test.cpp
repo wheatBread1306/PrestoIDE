@@ -48,6 +48,33 @@ TEST_CASE("区切り: 壊れた入力は broken になり、以後は返さな�
     CHECK(endless.broken());
 }
 
+TEST_CASE("区切り: 上限を超える長さは、本文を受け取る前に大きすぎるとする。大きな答えは入る") {
+    for (const std::string length : {std::to_string(rpc::FrameDecoder::kMaxBody + 1), std::string("99999999999999999999999")}) {
+        rpc::FrameDecoder d;
+        d.feed("Content-Length: " + length + "\r\n\r\n");
+        CHECK(d.broken());
+        CHECK(d.tooLarge());
+    }
+    rpc::FrameDecoder bad;
+    bad.feed("Content-Length: abc\r\n\r\n");
+    CHECK_FALSE(bad.tooLarge());
+    // semantic token の大きな答えほど (16 MB) は、そのまま通る
+    rpc::FrameDecoder ok;
+    const std::string body(16u * 1024 * 1024, '1');
+    const auto got = ok.feed(rpc::encodeFrame(body));
+    REQUIRE(got.size() == 1);
+    CHECK(got[0].size() == body.size());
+}
+
+TEST_CASE("大きすぎるメッセージは、理由を付けて接続を終わらせる") {
+    std::string reason;
+    rpc::Handlers h;
+    h.onBroken = [&](std::string r) { reason = std::move(r); };
+    rpc::Channel ch(rpc::Dialect::JsonRpc, [](std::string_view) { return true; }, std::move(h));
+    ch.receive("Content-Length: 900000000\r\n\r\n");
+    CHECK(reason.find("64 MB") != std::string::npos);
+}
+
 namespace {
 
 // 書かれたものを溜めて、JSON に戻す

@@ -3,6 +3,7 @@ python tests/gui/check_u11.py --dir build-dev
 """
 import http.server
 import json
+import subprocess
 import tempfile
 import threading
 import time
@@ -51,13 +52,20 @@ def run_script(app, code, timeout=10):
 class LocalServer:
     def __init__(self):
         self.counter = 0
+        self.hits = []  # 届いた要求のパス
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, format, *args):
                 pass
 
+            def do_POST(self):
+                outer.hits.append(self.path)
+                self.send_response(204)
+                self.end_headers()
+
             def do_GET(self):
+                outer.hits.append(self.path)
                 if self.path == "/page1":
                     body = (
                         "<!doctype html><html><head><meta charset='utf-8'><title>Page One</title></head>"
@@ -252,12 +260,111 @@ def check_wasm_virtual_host(app, wasm_html):
          temp_dirs_for(pid))
 
 
+# 自分のフォルダーの中身を読んで外へ送ろうとするページ。window.__r に結果を残す
+PROBE_HTML = """<!doctype html><meta charset="utf-8"><title>Probe</title><body><script>
+const out = "OUT";
+const r = {};
+const status = u => fetch(u).then(x => x.status, () => "error");
+window.addEventListener("load", async () => {
+  r.inline = true;
+  r.sibling = await status("data.txt");
+  for (const p of [".env", ".git/config", "linked/secret.txt", "./data.txt::$DATA", "%2eenv"]) r[p] = await status(p);
+  r.data = await status("data:text/plain,x");
+  r.external = await status(out + "/fetch");
+  await new Promise(done => { const i = new Image(); i.onload = i.onerror = done; i.src = out + "/img"; });
+  try { new WebSocket(out.replace("http", "ws") + "/ws"); } catch (e) {}
+  navigator.sendBeacon(out + "/beacon", "x");
+  const link = document.createElement("link"); link.rel = "preconnect"; link.href = out; document.head.append(link);
+  window.__r = r;
+});
+</script></body>"""
+
+
+def prepare_probe_dir(work, out_url):
+    base = work / "probe"
+    (base / ".git").mkdir(parents=True, exist_ok=True)
+    (work / "probe-outside").mkdir(exist_ok=True)
+    (work / "probe-outside" / "secret.txt").write_text("secret", "utf-8")
+    (base / ".env").write_text("KEY=1", "utf-8")
+    (base / ".git" / "config").write_text("[core]", "utf-8")
+    (base / "data.txt").write_text("data", "utf-8")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(base / "linked"), str(work / "probe-outside")], check=True,
+                   stdout=subprocess.DEVNULL)
+    (base / "index.html").write_text(PROBE_HTML.replace('"OUT"', json.dumps(out_url)), "utf-8")
+    return base / "index.html"
+
+
+def open_probe(app, html):
+    app.ask("browser", action="openHtml", path=str(html))
+    app.wait("Probe の読み込み", lambda st: st["browser"]["ready"] and st["browser"]["title"] == "Probe" and st, 25)
+    end = time.time() + 20
+    while time.time() < end:
+        ok, res = run_script(app, "window.__r || null")
+        if ok and res != "null":
+            return json.loads(res)
+        time.sleep(0.2)
+    return {}
+
+
+def check_local_files(r):
+    c.ok("ページのスクリプトは動き、同じフォルダーは読める", r.get("inline") is True and r.get("sibling") == 200, r)
+    for name in [".env", ".git/config", "linked/secret.txt", "./data.txt::$DATA", "%2eenv"]:
+        c.ok(f"{name} は読めない", r.get(name) in (403, 404), (name, r.get(name)))
+
+
+def check_trusted_page(app, html, hits):
+    r = open_probe(app, html)
+    check_local_files(r)
+    c.ok("信頼したフォルダーでは通信を止めない", not app.state()["browser"]["offline"])
+    c.ok("信頼したフォルダーでは外の API を呼べる", wait_until(lambda: "/fetch" in hits, 10), (r, hits))
+    # 外のページからは、仮のホストを読めない
+    app.ask("browser", action="navigate", url=f"{srv.base_url}/page1")
+    app.wait("外のページ", lambda st: st["browser"]["ready"] and st["browser"]["title"] == "Page One" and st, 25)
+    run_script(app, "window.__v = null; fetch('https://app.prestoide.invalid/data.txt')"
+                    ".then(x => x.text()).then(t => window.__v = 'read:' + t, () => window.__v = 'blocked')")
+    got = wait_until(lambda: run_script(app, "window.__v")[1] != "null", 15)
+    c.ok("外のページから仮のホストは読めない", got and run_script(app, "window.__v")[1] == '"blocked"', run_script(app, "window.__v"))
+    app.ask("browser", action="close")
+
+
+def check_restricted_page(app, html, out_url, hits):
+    app.wait("信頼の確認が出る", lambda s: s["dialog"] and s, 30)
+    app.ask("dialog", button=0)
+    app.wait("確認が閉じる", lambda st: not st["dialog"], 10)
+    r = open_probe(app, html)
+    check_local_files(r)
+    c.ok("制限モードでは通信を止めた WebView を使う", app.state()["browser"]["offline"], app.state()["browser"])
+    c.ok("data: は使える", r.get("data") == 200, r)
+    c.ok("外への fetch は失敗する", r.get("external") == "error", r)
+    for code in [f"window.open('{out_url}/popup')",
+                 f"var f=document.createElement('form');f.method='post';f.action='{out_url}/form';document.body.append(f);f.submit()",
+                 f"var i=document.createElement('iframe');i.src='{out_url}/frame';document.body.append(i)",
+                 f"location.href='{out_url}/navigate'"]:
+        run_script(app, code + ";1")
+        time.sleep(1)
+    c.ok("外へは何も届かない", not hits, hits)
+    s = app.state()["browser"]
+    c.ok("ページは移動していない", s["url"].startswith("https://app.prestoide.invalid/"), s)
+    # 利用者がアドレスバーから移るのは止めない
+    app.ask("browser", action="navigate", url=f"{out_url}/page1")
+    app.wait("利用者の移動", lambda st: st["browser"]["ready"] and st["browser"]["title"] == "Page One" and st, 25)
+    c.ok("利用者が移るときは通信を止めない", not app.state()["browser"]["offline"] and "/page1" in hits, hits)
+    app.ask("browser", action="close")
+
+
 srv = LocalServer()
 wasm_html = prepare_wasm_dir(work)
+probe_html = prepare_probe_dir(work, srv.base_url)
 try:
     with App(exe, work / "data", proj, shots=work) as app:
         c.step("navigation_and_session", lambda: check_navigation_and_session(app, srv))
         c.step("wasm_virtual_host", lambda: check_wasm_virtual_host(app, wasm_html))
+        srv.hits.clear()
+        c.step("trusted_page", lambda: check_trusted_page(app, probe_html, srv.hits))
+        app.close()
+    srv.hits.clear()
+    with App(exe, work / "data-restricted", proj, shots=work, trust=False) as app:
+        c.step("restricted_page", lambda: check_restricted_page(app, probe_html, srv.base_url, srv.hits))
         app.close()
 finally:
     srv.close()

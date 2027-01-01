@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../sdk/presto_plugin.h"
@@ -463,4 +464,116 @@ TEST_CASE("plugin.json の languageServers") {
         CHECK(res.plugins[1].languageServers[0].languages == std::vector<std::string>{"python"});
         CHECK(res.problems.size() == 3);
     }
+}
+
+// ---- previews ----
+
+TEST_CASE("plugin.json の previews: 読み込みと、使う文書の判定") {
+    TempDir tmp(L"previews");
+    const fs::path dir = tmp.path / L"demo";
+    writeText(dir / L"preview" / L"index.html", "<!DOCTYPE html>");
+    writeText(dir / L"plugin.json", R"({
+        "name": "demo", "title": "Demo",
+        "previews": [
+            { "id": "a", "title": "図を表示", "titleEn": "Show diagram", "languages": ["demo"], "extensions": [".DMO"], "page": "preview/index.html" },
+            { "id": "b", "title": "B", "extensions": [".txt"], "contains": ["@startuml", "@startmindmap"], "page": "preview/index.html" }
+        ]
+    })");
+    project::Problem prob;
+    const auto m = app::loadPluginManifest(dir / L"plugin.json", &prob);
+    REQUIRE(m.has_value());  // previews だけのプラグインも読める
+    CHECK(m->warnings.empty());
+    REQUIRE(m->previews.size() == 2);
+    CHECK(m->previews[0].titleEn == "Show diagram");
+    CHECK(core::samePath(m->previews[0].page, dir / L"preview" / L"index.html"));
+
+    const auto never = []() -> std::string { FAIL("contains が無ければ本文は読まない"); return {}; };
+    CHECK(app::previewApplies(m->previews[0], L"x.dmo", "demo", never));
+    CHECK(app::previewApplies(m->previews[0], L"X.Dmo", "demo", never));
+    CHECK_FALSE(app::previewApplies(m->previews[0], L"x.dmo", "cpp", never));  // languages と extensions の両方が合うときだけ
+    CHECK_FALSE(app::previewApplies(m->previews[0], L"x.txt", "demo", never));
+    const auto text = [](std::string s) { return [s] { return s; }; };
+    CHECK(app::previewApplies(m->previews[1], L"x.txt", "plaintext", text("a\n@startmindmap\n")));
+    CHECK_FALSE(app::previewApplies(m->previews[1], L"x.txt", "plaintext", text("@start")));
+    CHECK_FALSE(app::previewApplies(m->previews[1], L"x.md", "plaintext", text("@startuml")));
+}
+
+TEST_CASE("同梱の glsl と wgsl の previews: 使う拡張子") {
+    const fs::path plugins = fs::path(TEST_DATA_DIR).parent_path().parent_path() / L"plugins";
+    const auto none = [] { return std::string(); };
+    for (const auto& [name, yes, no] : {std::tuple<const wchar_t*, std::vector<const wchar_t*>, std::vector<const wchar_t*>>{
+                                            L"glsl", {L"a.frag", L"a.glsl", L"A.FRAG", L"a.frag.glsl"}, {L"a.vert", L"a.comp", L"a.txt"}},
+                                        {L"wgsl", {L"a.wgsl", L"dir/A.WGSL"}, {L"a.frag", L"a.wgsl.txt", L"wgsl"}}}) {
+        // exe を持たない定義なので、そのまま読める。ページは配布前の置き場にもある
+        project::Problem prob;
+        const auto m = app::loadPluginManifest(plugins / name / L"plugin.json", &prob);
+        REQUIRE(m.has_value());
+        CHECK(m->warnings.empty());
+        REQUIRE(m->previews.size() == 1);
+        const std::string lang = core::toUtf8(name);
+        for (const auto* f : yes) CHECK(app::previewApplies(m->previews[0], f, lang, none));
+        for (const auto* f : no) CHECK_FALSE(app::previewApplies(m->previews[0], f, lang, none));
+    }
+}
+
+TEST_CASE("plugin.json の previews: 不正な項目は理由を知らせて捨て、ほかは使う") {
+    TempDir tmp(L"previews_bad");
+    const fs::path dir = tmp.path / L"demo";
+    writeText(dir / L"preview" / L"index.html", "<!DOCTYPE html>");
+    writeText(dir / L"preview" / L"page.js", "");
+    writeText(tmp.path / L"outside" / L"index.html", "<!DOCTYPE html>");
+    // プラグインの外へ出るジャンクション (管理者でなくても作れる)
+    const std::wstring link = L"cmd /c mklink /J \"" + (dir / L"linked").wstring() + L"\" \"" + (tmp.path / L"outside").wstring() + L"\" >nul";
+    REQUIRE(_wsystem(link.c_str()) == 0);
+
+    std::string abs = core::pathUtf8(dir / L"preview" / L"index.html");
+    std::ranges::replace(abs, '\\', '/');  // JSON の中に入れる
+    const auto entry = [](std::string id, std::string rest) {
+        return "{\"id\":\"" + id + "\",\"title\":\"T\",\"extensions\":[\".a\"]," + rest + "}";
+    };
+    const std::vector<std::string> bad = {
+        "1",
+        entry("bad id", R"("page":"preview/index.html")"),
+        R"({"id":"notitle","extensions":[".a"],"page":"preview/index.html"})",
+        R"({"id":"nofilter","title":"T","page":"preview/index.html"})",
+        R"({"id":"ext","title":"T","extensions":["a"],"page":"preview/index.html"})",
+        R"({"id":"lang","title":"T","languages":["A B"],"page":"preview/index.html"})",
+        entry("contains", R"("contains":[""],"page":"preview/index.html")"),
+        entry("containsType", R"("contains":"x","page":"preview/index.html")"),
+        entry("nopage", R"("x":1)"),
+        entry("missing", R"("page":"preview/none.html")"),
+        entry("js", R"("page":"preview/page.js")"),
+        entry("up", R"("page":"../outside/index.html")"),
+        entry("upInside", R"("page":"preview/../preview/index.html")"),
+        entry("absolute", "\"page\":\"" + abs + "\""),
+        entry("rooted", R"("page":"/preview/index.html")"),
+        entry("unc", R"("page":"\\\\server.invalid\\share\\index.html")"),
+        entry("stream", R"("page":"preview/index.html:x.html")"),
+        entry("link", R"("page":"linked/index.html")"),
+    };
+    std::string list;
+    for (const auto& b : bad) list += b + ",";
+    list += entry("good", R"("page":"preview/index.html")") + "," + entry("good", R"("page":"preview/index.html")");  // 2 つめは id の重複
+    writeText(dir / L"plugin.json", "{\"name\":\"demo\",\"title\":\"Demo\",\"previews\":[" + list + "]}");
+
+    const auto loaded = app::loadPlugins(tmp.path);
+    for (const auto& p : loaded.problems) INFO(p.title, " / ", p.detail);
+    if (loaded.plugins.empty() && !loaded.problems.empty()) FAIL(loaded.problems[0].title, " / ", loaded.problems[0].detail);
+    REQUIRE(loaded.plugins.size() == 1);
+    REQUIRE(loaded.plugins[0].previews.size() == 1);
+    CHECK(loaded.plugins[0].previews[0].id == "good");
+    CHECK(loaded.problems.size() == bad.size() + 1);
+
+    // 配列でない / 使える宣言が 1 つも残らない
+    writeText(dir / L"plugin.json", R"({"name":"demo","title":"Demo","previews":{},"languages":[{"id":"demo","extensions":[".a"],"lexer":"cpp"}]})");
+    auto again = app::loadPlugins(tmp.path);
+    REQUIRE(again.plugins.size() == 1);
+    CHECK(again.plugins[0].previews.empty());
+    CHECK(again.problems.size() == 1);
+    writeText(dir / L"plugin.json", R"({"name":"demo","title":"Demo","previews":[1]})");
+    again = app::loadPlugins(tmp.path);
+    CHECK(again.plugins.empty());
+    CHECK(again.problems.size() == 1);
+    std::error_code ec;
+    fs::remove(dir / L"linked", ec);  // 先に外す (中身はたどらない)
 }

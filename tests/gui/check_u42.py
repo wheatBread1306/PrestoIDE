@@ -96,6 +96,8 @@ VERT_LINE = line_of(vert.read_text("utf-8"), "oops") + 1
 data = work / "data"
 glsl = data / "plugins" / "glsl"
 shutil.copytree(ROOT / "plugins/glsl", glsl, ignore=shutil.ignore_patterns("licenses"))
+for f in (ROOT / "sdk/preview").glob("shader_player.*"):
+    shutil.copy2(f, glsl / "preview")
 (glsl / "bin").mkdir()
 shutil.copy2(glslang, glsl / "bin/glslang.exe")
 shutil.copy2(exe.parent / "glsl-check.exe", glsl / "bin/glsl-check.exe")
@@ -118,9 +120,9 @@ def run_js(app, code, path=None, timeout=10):
     args = dict(action="script", code=code)
     if path:
         args["path"] = str(path)
-    seq = app.ask("shader", **args)["seq"]
-    s = app.wait("シェーダーのスクリプト完了", lambda st: st["shader"]["scriptSeq"] >= seq and st, timeout)
-    return s["shader"]["scriptOk"], s["shader"]["scriptResult"]
+    seq = app.ask("preview", **args)["seq"]
+    s = app.wait("シェーダーのスクリプト完了", lambda st: st["preview"]["scriptSeq"] >= seq and st, timeout)
+    return s["preview"]["scriptOk"], s["preview"]["scriptResult"]
 
 
 def page_state(app, path=None):
@@ -134,7 +136,7 @@ def pixel(app, x, y, path=None):
 
 
 def tab_for(s, path):
-    return next((t for t in s["shader"]["tabs"] if same(t["path"], path)), None)
+    return next((t for t in s["preview"]["tabs"] if same(t["path"], path)), None)
 
 
 def problems_of(s, name):
@@ -144,7 +146,7 @@ def problems_of(s, name):
 def open_preview(app, path, expect_ok=True):
     app.open(path, 0, 0)
     app.wait("エディターで前面", lambda st: same(st.get("active"), path) and st, 10)
-    app.command("shader.preview")
+    app.command("preview.open")
     app.wait("プレビューのタブ", lambda st: tab_for(st, path) and tab_for(st, path)["visible"] and st, 10)
     app.wait("ページの準備", lambda st: (tab_for(st, path)["ready"] or tab_for(st, path)["failed"]) and st, 25)
     wait_until(lambda: page_state(app, path).get("compiles", 0) >= 1, 15)
@@ -194,6 +196,15 @@ with App(exe, data, proj, shots=work) as app:
         s = app.wait("Shadertoy 形式の誤りも行が合う", lambda st: [p for p in problems_of(st, "toybad.frag") if "missing" in p["message"]] and st, 30)
         c.ok("mainImage の補った分を行番号に含めない", [p for p in problems_of(s, "toybad.frag") if "missing" in p["message"]][0]["line"] == TOYBAD_LINE,
              problems_of(s, "toybad.frag"))
+
+    def network():
+        net = proj / "net.frag"
+        # .invalid は決してつながらない名前。glslang に渡す前に断る
+        net.write_text('#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include "//nowhere.invalid/s/a.h"\nvoid main() {}\n', "utf-8")
+        app.open(net, 0, 0)
+        s = app.wait("ネットワークの取り込みを断る", lambda st: problems_of(st, "net.frag") and st, 30)
+        p = problems_of(s, "net.frag")
+        c.ok("#include の行に断りが出る", p[0]["line"] == 3 and "取り込めません" in p[0]["message"], p)
 
     def preview_ok():
         open_preview(app, ok)
@@ -281,7 +292,7 @@ with App(exe, data, proj, shots=work) as app:
         time.sleep(0.5)
         c.ok("文書は未保存のまま", "vec4(0.0, 1.0, 0.0, 1.0)" in app.text() and "vec4(0.0, 1.0, 0.0" not in ok.read_text("utf-8"))
         before = tab_for(app.state(), ok)["pushes"]
-        app.command("shader.preview")
+        app.command("preview.open")
         app.wait("プレビューが前面", lambda st: tab_for(st, ok)["visible"] and st, 10)
         app.wait("ソースが届く", lambda st: tab_for(st, ok)["pushes"] > before and st, 10)
         got = wait_until(lambda: near(pixel(app, 4, 4, ok), (0, 255, 0, 255)), 10)
@@ -290,7 +301,7 @@ with App(exe, data, proj, shots=work) as app:
         app.open(ok, line_of(OK_FRAG, "PLACEHOLDER"), 4)
         app.type(" nonsense")
         time.sleep(0.3)
-        app.command("shader.preview")
+        app.command("preview.open")
         app.wait("プレビューが前面", lambda st: tab_for(st, ok)["visible"] and st, 10)
         wait_until(lambda: page_state(app, ok).get("errors"), 10)
         ps = page_state(app, ok)
@@ -309,13 +320,14 @@ with App(exe, data, proj, shots=work) as app:
         app.shot("u42_after_save")
 
     def close_tab():
-        app.ask("shader", action="close", path=str(ok))
+        app.ask("preview", action="close", path=str(ok))
         s = app.wait("タブが閉じる", lambda st: not tab_for(st, ok) and st, 10)
         c.ok("プレビューのタブを閉じられる", not tab_for(s, ok))
 
     c.step("language", language)
     c.step("server", server)
     c.step("diagnostics", diagnostics)
+    c.step("network", network)
     c.step("preview_ok", preview_ok)
     c.step("controls", controls)
     c.step("preview_anim", preview_anim)

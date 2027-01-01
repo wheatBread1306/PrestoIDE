@@ -1,4 +1,4 @@
-# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer / csharp-ls / netcoredbg / Delve / gopls / ZLS / DXC / JDT.LS / java-debug) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
+# 同梱ツール (CMake / Ninja / clangd / CodeLLDB / WebView2 SDK / TypeScript 7 の tsc.exe / vscode-js-debug / ty / Ruff / debugpy / glslang / wgsl-analyzer / csharp-ls / netcoredbg / Delve / gopls / ZLS / DXC / JDT.LS / java-debug / NSIS) を公式配布元から版固定で取得し、SHA-256 を照合して tools/ に展開する。
 # PATH やシステム設定は変えない。 pwsh -File scripts/fetch-tools.ps1
 param([string]$Only = '')
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
@@ -24,6 +24,8 @@ $items = @(
   @{ name='dxc'; file='dxc_2026_11_26.zip'; sha='c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'; url='https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip' }
   @{ name='jdtls'; file='jdt-language-server-1.61.0-202609031315.tar.gz'; sha='338e7e73d61836651ba2453919a0d34fa763eb4e7c03342092309bffb8934c64'; url='https://download.eclipse.org/jdtls/milestones/1.61.0/jdt-language-server-1.61.0-202609031315.tar.gz' }  # 1.62 からは Java 25 が要る
   @{ name='java-debug'; as='com.microsoft.java.debug.plugin.jar'; file='com.microsoft.java.debug.plugin-0.53.1.jar'; sha='4f4778d452a6a0665536f43ce4e32403a24be6593336b80dc85a322912859e24'; url='https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar' }
+  # インストーラーを作るためだけに使う (同梱しない)。SHA-256 は SourceForge の公開値と Homebrew の makensis の定義の両方と一致
+  @{ name='nsis'; file='nsis-3.13.zip'; sha='ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'; url='https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' }
   @{ name='go'; file='go1.27.5.windows-amd64.zip'; sha='d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'; url='https://go.dev/dl/go1.27.5.windows-amd64.zip' }  # gopls を作るためだけに使う (同梱しない)
 )
 foreach ($i in $items) {

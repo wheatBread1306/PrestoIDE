@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "../runtime-launcher/targets.h"
+#include "launcher/targets.h"
 
 namespace fs = std::filesystem;
 

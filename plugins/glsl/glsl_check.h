@@ -1,4 +1,4 @@
-// glsl-check.exe の純粋な部分。本体や他のプラグインに頼らず、SDK の JSON だけを使う
+// glsl-check.exe の純粋な部分。本体や他のプラグインに頼らず、SDK だけを使う
 #pragma once
 
 #include <algorithm>
@@ -18,59 +18,6 @@ namespace glsl {
 
 constexpr size_t kMaxCheckBytes = 1024 * 1024;
 constexpr size_t kMaxFrame = 16 * 1024 * 1024;  // 壊れた長さで際限なく溜めない
-
-// Content-Length の区切り。壊れたら broken() が真になり、以後は何も返さない
-class FrameDecoder {
-public:
-    std::vector<std::string> feed(std::string_view chunk) {
-        std::vector<std::string> out;
-        if (broken_) return out;
-        buf_.append(chunk);
-        for (;;) {
-            const size_t head = buf_.find("\r\n\r\n");
-            if (head == std::string::npos) {
-                if (buf_.size() > 8192) broken_ = true;
-                return out;
-            }
-            const size_t key = buf_.find("Content-Length:");
-            const size_t len = key < head ? std::strtoull(buf_.c_str() + key + 15, nullptr, 10) : 0;
-            if (head > 8192 || len == 0 || len > kMaxFrame) {
-                broken_ = true;
-                return out;
-            }
-            if (buf_.size() < head + 4 + len) return out;
-            out.push_back(buf_.substr(head + 4, len));
-            buf_.erase(0, head + 4 + len);
-        }
-    }
-    bool broken() const { return broken_; }
-
-private:
-    std::string buf_;
-    bool broken_ = false;
-};
-
-inline std::string encodeFrame(const std::string& body) { return "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body; }
-
-// file URI のパス部分をパーセント復号した UTF-8 (区切りは \)。file でなければ空
-inline std::string uriToUtf8Path(std::string_view uri) {
-    if (!uri.starts_with("file://")) return {};
-    uri.remove_prefix(7);
-    std::string s;
-    for (size_t i = 0; i < uri.size(); ++i) {
-        const auto hex = [&](size_t k) { return std::isxdigit(static_cast<unsigned char>(uri[k])) != 0; };
-        if (uri[i] == '%' && i + 2 < uri.size() && hex(i + 1) && hex(i + 2)) {
-            s += static_cast<char>(std::strtol(std::string(uri.substr(i + 1, 2)).c_str(), nullptr, 16));
-            i += 2;
-        } else {
-            s += uri[i];
-        }
-    }
-    if (s.size() >= 3 && s[0] == '/' && s[2] == ':') s.erase(0, 1);  // /C:/x
-    else if (!s.empty() && s[0] != '/') s = "//" + s;                // file://server/share
-    std::replace(s.begin(), s.end(), '/', '\\');
-    return s;
-}
 
 // コメントを空白にする (改行は残す)
 inline std::string stripComments(std::string_view s) {
@@ -175,6 +122,105 @@ struct Message {
     bool error = true;
     std::string text;
 };
+
+// ネットワークやデバイスを指す #include (開くだけで利用者の資格情報が相手に送られる)。1 つでもあれば glslang に渡さない。
+// 今の使い方の glslang は取り込みを開かないが、版や引数が変わっても漏れないように、渡す前に断る。
+// glslang と同じく、行の継ぎ (\ と改行) とコメントをまたいで読む。マクロで書いた名前は glslang が受け付けない
+inline std::vector<Message> remoteIncludes(std::string_view text) {
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
+    // 改行を '\n' に揃え、行の継ぎを外す。外した改行は次の改行の後に足して、行番号を保つ
+    std::string joined;
+    size_t owed = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const auto newline = [&](size_t at) -> size_t {
+            if (at >= text.size() || (text[at] != '\n' && text[at] != '\r')) return 0;
+            return text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n' ? 2 : 1;
+        };
+        if (const size_t n = text[i] == '\\' ? newline(i + 1) : 0) {
+            ++owed;
+            i += n;
+        } else if (const size_t end = newline(i)) {
+            joined.append(1 + owed, '\n');
+            owed = 0;
+            i += end - 1;
+        } else {
+            joined += text[i];
+        }
+    }
+
+    const auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; };
+    // line の先頭が "# include" なら、その後ろ (名前の始まり)。違えば npos
+    const auto afterInclude = [&](std::string_view line) {
+        size_t i = 0;
+        const auto skip = [&] {
+            while (i < line.size() && isSpace(line[i])) ++i;
+        };
+        skip();
+        if (i >= line.size() || line[i] != '#') return std::string_view::npos;
+        ++i;
+        skip();
+        if (line.compare(i, 7, "include") != 0) return std::string_view::npos;
+        i += 7;
+        skip();
+        return i;
+    };
+
+    std::vector<Message> out;
+    std::string line;  // コメントを空白にした 1 行
+    int number = 1;
+    int hash = 0;  // この行の '#' より前にコメントがまたいだ行の数 (診断は '#' のある行に付ける)
+    owed = 0;
+    const auto finish = [&] {
+        if (size_t i = afterInclude(line); i != std::string_view::npos && i < line.size() && (line[i] == '"' || line[i] == '<')) {
+            const size_t close = line.find(line[i] == '<' ? '>' : '"', i + 1);
+            std::string name = line.substr(i + 1, close == std::string::npos ? std::string::npos : close - i - 1);
+            std::string_view s = name;
+            while (!s.empty() && isSpace(s.front())) s.remove_prefix(1);
+            const auto sep = [](char c) { return c == '\\' || c == '/'; };
+            if ((s.size() >= 2 && sep(s[0]) && sep(s[1])) || (s.size() >= 3 && sep(s[0]) && s[1] == '?' && s[2] == '?'))
+                out.push_back({number + hash, true, "ネットワークやデバイスのパスは取り込めません: " + name});
+        }
+        line.clear();
+        number += 1 + static_cast<int>(owed);
+        owed = 0;
+        hash = 0;
+    };
+    for (size_t i = 0; i < joined.size();) {
+        const char c = joined[i];
+        if (joined.compare(i, 2, "//") == 0) {
+            while (i < joined.size() && joined[i] != '\n') ++i;
+        } else if (joined.compare(i, 2, "/*") == 0) {
+            const size_t close = joined.find("*/", i + 2);
+            const size_t end = close == std::string::npos ? joined.size() : close + 2;
+            owed += static_cast<size_t>(std::count(joined.begin() + i, joined.begin() + end, '\n'));  // コメントは 1 つの空白
+            line += ' ';
+            i = end;
+        } else if (c == '"' || (c == '<' && afterInclude(line) == line.size())) {
+            // 名前の中の // はコメントではない
+            const char close = c == '<' ? '>' : '"';
+            line += c;
+            for (++i; i < joined.size() && joined[i] != '\n'; ++i) {
+                line += joined[i];
+                if (joined[i] == close) {
+                    ++i;
+                    break;
+                }
+            }
+        } else if (c == '#' && std::ranges::all_of(line, isSpace)) {
+            hash = static_cast<int>(owed);
+            line += c;
+            ++i;
+        } else if (c == '\n') {
+            finish();
+            ++i;
+        } else {
+            line += c;
+            ++i;
+        }
+    }
+    finish();
+    return out;
+}
 
 // "ERROR: <ファイル>:<行>: <文>" を読む。要約の行と重複は捨てる。
 // 長い識別子を引用した行で std::regex が例外を投げるので、手で読む

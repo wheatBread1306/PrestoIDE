@@ -1,10 +1,14 @@
 #include "app/session_store.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <set>
 
 #include "core/files.h"
+#include "core/safe_path.h"
 #include "core/text.h"
 
 namespace app {
@@ -115,17 +119,41 @@ std::vector<fs::path> recentProjects(const json::Value& state) {
     return r;
 }
 
+namespace {
+
+// .git (フォルダーかファイル) があるか。リンクはたどらない。調べられないときは、あることにする
+bool hasOwnRepository(const fs::path& dir) {
+    if (GetFileAttributesW((dir / L".git").c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    const DWORD error = GetLastError();
+    return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
+}
+
+}  // namespace
+
 bool isTrusted(const json::Value& state, const fs::path& folder) {
     const std::wstring key = core::pathKey(folder);
     if (key.empty()) return false;
+    std::set<std::wstring> named, real;  // 信頼した書き方と、そのリンクの先
     for (const auto& v : state["trusted"].array) {
         if (!v.isString() || v.string.empty()) continue;
-        const std::wstring base = core::pathKey(core::pathFromUtf8(v.string));
-        if (base.empty() || !key.starts_with(base)) continue;
-        // "C:\a" は "C:\ab" を含まない
-        if (key.size() == base.size() || base.back() == L'\\' || key[base.size()] == L'\\') return true;
+        const fs::path base = core::pathFromUtf8(v.string);
+        if (const std::wstring k = core::pathKey(base); !k.empty()) named.insert(k);
+        if (core::isNetworkPath(base)) continue;  // ネットワークの先は調べに行かない
+        if (const auto resolved = core::followLinks(base); resolved && !resolved->network) real.insert(core::pathKey(resolved->path));
     }
-    return false;
+    if (named.contains(key)) return true;  // このフォルダー自体を信頼した
+    // 配下は信頼する。ただし名前でなく本当の場所で決める (ジャンクションで別の場所を指していることがある)
+    const auto opened = core::followLinks(folder);
+    if (!opened || opened->network) return false;
+    for (fs::path d = opened->path;;) {
+        const std::wstring k = core::pathKey(d);
+        if (named.contains(k) || real.contains(k)) return true;
+        // 後から中に置かれたリポジトリ (clone など) は、上のフォルダーの信頼を受け継がない
+        if (hasOwnRepository(d)) return false;
+        const fs::path parent = d.parent_path();
+        if (parent == d || d == d.root_path()) return false;
+        d = parent;
+    }
 }
 
 void addTrusted(json::Value& state, const fs::path& folder) {

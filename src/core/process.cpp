@@ -595,15 +595,24 @@ void Process::kill() { impl_->terminate(); }
 bool Process::running() const { return !impl_->exited(); }
 DWORD Process::pid() const { return impl_->pid; }
 
-RunResult run(const ProcessOptions& o, DWORD timeoutMs, std::string_view input) {
+RunResult run(const ProcessOptions& o, DWORD timeoutMs, std::string_view input, size_t maxOutput) {
     RunResult r;
     std::mutex m;
     std::condition_variable cv;
     bool done = false;
     int code = -1;
     std::string error;
+    bool overflow = false;  // m で守る
+    const auto append = [&](std::string& to, std::string_view s) {
+        const size_t room = maxOutput - std::min(to.size(), maxOutput);
+        to += s.substr(0, room);
+        if (s.size() <= room) return;
+        std::lock_guard lock(m);
+        overflow = true;
+        cv.notify_all();
+    };
     auto p = Process::start(
-        o, [&](std::string_view s) { r.out += s; }, [&](std::string_view s) { r.err += s; },
+        o, [&](std::string_view s) { append(r.out, s); }, [&](std::string_view s) { append(r.err, s); },
         [&](int c) {
             std::lock_guard lock(m);
             code = c;
@@ -620,12 +629,15 @@ RunResult run(const ProcessOptions& o, DWORD timeoutMs, std::string_view input) 
     p->closeStdin();
     {
         std::unique_lock lock(m);
-        if (timeoutMs == INFINITE) cv.wait(lock, [&] { return done; });
-        else r.timedOut = !cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return done; });
+        const auto finished = [&] { return done || overflow; };
+        if (timeoutMs == INFINITE) cv.wait(lock, finished);
+        else r.timedOut = !cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), finished);
+        r.tooLarge = overflow;
     }
-    if (r.timedOut) p->kill();
+    if (r.timedOut || r.tooLarge) p->kill();
     p.reset();  // コールバックが終わるのを待つ。この後 r を触るスレッドはない
-    if (!r.timedOut) r.exitCode = code;
+    r.tooLarge = overflow;  // 終わりと同時に超えた場合も
+    if (!r.timedOut && !r.tooLarge) r.exitCode = code;
     return r;
 }
 

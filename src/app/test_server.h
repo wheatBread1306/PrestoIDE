@@ -1,4 +1,5 @@
-// テスト用の窓口 (area-U.md の 9)。CPP_EDITOR_TEST があるときだけ作られる
+// テスト用の窓口 (area-U.md の 9)。CPP_EDITOR_TEST があるときだけ作られる。
+// CMake の PRESTO_TEST_HOOKS=OFF (配る exe) では中身ごと入らず、enabled() は常に false
 #pragma once
 #include <memory>
 

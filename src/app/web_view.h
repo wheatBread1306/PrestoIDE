@@ -18,6 +18,8 @@ struct WebViewOptions {
     bool scriptEnabled = true;
     bool devToolsEnabled = true;
     ui::Color background = ui::theme::editorBg;
+    // true なら、仮のホストのほかへの通信をすべて止める (DNS の先読みや WebRTC のような、CSP で止まらないものも)。作るときだけ効く
+    bool offline = false;
 };
 
 // 仮のホスト名でフォルダのファイルを返す設定 (WebResourceRequested)
@@ -26,9 +28,9 @@ struct VirtualHost {
     std::filesystem::path root;      // 公開するフォルダ (外に出るパスは拒否)
     bool crossOriginIsolated = false;  // COOP / COEP / CORP ヘッダを付けるか
     bool noStore = true;               // Cache-Control: no-store を付けるか
-    // 空でなければ、"/" へのアクセスにこの HTML をそのまま返す (ファイルは読まない。ほかのパスは 404)。
-    // html() の NavigateToString は出所が null で安全なコンテキストにならず WebGPU が使えないため、https の仮のホストに載せる
-    std::string indexHtml;
+    // "." で始まるファイルとフォルダー (.env、.git など) も返すか。ページのスクリプトが動くときは false のままにする
+    bool allowDotNames = false;
+    std::string contentSecurityPolicy;  // 空でなければ Content-Security-Policy ヘッダを付ける
 };
 
 class WebView : public ui::Widget {
@@ -43,6 +45,7 @@ public:
     void navigate(const std::string& url);
     void html(const std::string& document);
     void script(const std::string& expression, std::function<void(bool ok, std::string jsonResult)> done = {});
+    void postJson(const std::string& json);  // chrome.webview の message イベントに渡す。ページが読み込まれていなければ捨てる
     void back();
     void forward();
     void reload();
@@ -71,6 +74,8 @@ public:
     std::function<bool(const std::string& url, bool newWindow)> onNavigate;
     std::function<bool(const ui::KeyChord& chord)> onKey;
     std::function<void()> onStateChanged;
+    // ページの chrome.webview.postMessage。source は送った文書の URL。中身は信用しないこと
+    std::function<void(const std::string& source, const std::string& json)> onMessage;
     std::function<void(bool)> onFocusChanged;
 
 protected:

@@ -100,7 +100,35 @@ struct ParsedSession {
     size_t latestUuidIdx = static_cast<size_t>(-1);
     std::string latestUuidTimestamp;
     bool fileOpened = false;
+    bool tooLarge = false;  // 上限まで読んで打ち切った
 };
+
+// 別のプログラムが書くファイルなので、読む量を限る
+constexpr size_t kMaxSessionLineBytes = 32u * 1024u * 1024u;
+constexpr uint64_t kMaxSessionFileBytes = 256u * 1024u * 1024u;
+
+// 1 行読む。長すぎる行は捨てて空にする。読んだ量は total に足し、上限を超えたら false
+bool readSessionLine(std::istream& in, std::string& line, uint64_t& total) {
+    line.clear();
+    bool tooLong = false;
+    char chunk[64 * 1024];
+    for (;;) {
+        in.getline(chunk, sizeof(chunk));
+        const auto got = static_cast<size_t>(in.gcount());
+        const bool partial = in.fail() && !in.eof() && got == sizeof(chunk) - 1;  // 行がまだ続く
+        if (got == 0) return !line.empty() || tooLong;  // 終わりか、読み取りの失敗
+        total += got;
+        if (total > kMaxSessionFileBytes) return false;
+        const size_t n = partial || in.eof() ? got : got - 1;  // 改行は gcount に入る
+        if (line.size() + n > kMaxSessionLineBytes) {
+            tooLong = true;
+            line.clear();
+        }
+        if (!tooLong) line.append(chunk, n);
+        if (!partial) return true;
+        in.clear();
+    }
+}
 
 ParsedSession parseJsonlFile(const fs::path& file) {
     ParsedSession out;
@@ -109,7 +137,8 @@ ParsedSession parseJsonlFile(const fs::path& file) {
     out.fileOpened = true;
 
     std::string line;
-    while (std::getline(in, line)) {
+    uint64_t total = 0;
+    while (readSessionLine(in, line, total)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (!hasNonSpace(line)) continue;
         json::Value obj;
@@ -143,6 +172,7 @@ ParsedSession parseJsonlFile(const fs::path& file) {
         }
         out.objs.push_back(std::move(obj));
     }
+    out.tooLarge = total > kMaxSessionFileBytes;
     return out;
 }
 
@@ -176,7 +206,7 @@ std::vector<SessionPrompt> extractMainBranchPrompts(const ParsedSession& parsed)
         SessionPrompt sp;
         sp.uuid = o["uuid"].str();
         sp.text = truncateSessionText(raw, 200);
-        sp.timestamp = o["timestamp"].str();
+        sp.timestamp = truncateSessionText(o["timestamp"].str(), 40);
         prompts.push_back(std::move(sp));
     }
     return prompts;
@@ -226,13 +256,25 @@ std::string truncateSessionText(std::string_view utf8, size_t maxChars) {
     std::string clean;
     clean.reserve(utf8.size());
     bool prevSpace = true;
-    for (const unsigned char ch : utf8) {
+    for (size_t k = 0; k < utf8.size(); ++k) {
+        const auto ch = static_cast<unsigned char>(utf8[k]);
+        const auto at = [&](size_t n) { return k + n < utf8.size() ? static_cast<unsigned char>(utf8[k + n]) : 0; };
+        // 表示を崩す文字は捨てる: C1 制御文字と、文字の向きを変える U+202A..202E、U+2066..2069
+        if (ch == 0xC2 && at(1) >= 0x80 && at(1) <= 0x9F) {
+            k += 1;
+            continue;
+        }
+        if (ch == 0xE2 && ((at(1) == 0x80 && at(2) >= 0xAA && at(2) <= 0xAE) ||
+                           (at(1) == 0x81 && at(2) >= 0xA6 && at(2) <= 0xA9))) {
+            k += 2;
+            continue;
+        }
         if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ') {
             if (!prevSpace) {
                 clean.push_back(' ');
                 prevSpace = true;
             }
-        } else {
+        } else if (ch >= 0x20 && ch != 0x7F) {
             clean.push_back(static_cast<char>(ch));
             prevSpace = false;
         }
@@ -311,7 +353,7 @@ fs::path ClaudeSessionAdapter::findProjectDir(const fs::path& projectsRoot, cons
 }
 
 fs::path ClaudeSessionAdapter::locateSessionFile(const std::string& sessionId) {
-    if (sessionId.empty()) return {};
+    if (!isSafeSessionId(sessionId)) return {};  // "..\\" などでフォルダーの外を指させない
     {
         std::lock_guard lock(cacheMutex_);
         if (auto it = sessionFileCache_.find(sessionId); it != sessionFileCache_.end()) {
@@ -357,7 +399,7 @@ SessionListResult ClaudeSessionAdapter::listSessions(const fs::path& cwd) {
         if (!equalsIgnoreCaseWide(p.extension().wstring(), L".jsonl")) continue;
 
         const std::string id = core::toUtf8(p.stem().wstring());
-        if (id.empty()) continue;
+        if (!isSafeSessionId(id)) continue;
 
         {
             std::lock_guard lock(cacheMutex_);
@@ -402,6 +444,10 @@ SessionPromptsResult ClaudeSessionAdapter::prompts(const std::string& sessionId)
         res.error = core::tr("会話ファイルを開けませんでした");
         return res;
     }
+    if (parsed.tooLarge) {
+        res.error = core::tr("会話ファイルが大きすぎます");
+        return res;
+    }
     res.prompts = extractMainBranchPrompts(parsed);
     res.ok = true;
     return res;
@@ -423,6 +469,10 @@ SessionForkResult ClaudeSessionAdapter::fork(const std::string& sessionId,
     const ParsedSession parsed = parseJsonlFile(srcFile);
     if (!parsed.fileOpened) {
         res.error = core::tr("元の会話ファイルを開けませんでした");
+        return res;
+    }
+    if (parsed.tooLarge) {
+        res.error = core::tr("会話ファイルが大きすぎます");
         return res;
     }
 
@@ -531,7 +581,7 @@ SessionForkResult ClaudeSessionAdapter::fork(const std::string& sessionId,
 }
 
 std::string ClaudeSessionAdapter::resumeCommand(const std::string& sessionId) const {
-    return "claude --resume " + sessionId;
+    return isSafeSessionId(sessionId) ? "claude --resume " + sessionId : std::string();
 }
 
 std::unique_ptr<SessionAdapter> createSessionAdapter(std::string_view toolId) {

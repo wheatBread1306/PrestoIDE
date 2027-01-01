@@ -8,6 +8,7 @@
 #include "app/commands.cpp"
 #include "app/file_index.cpp"
 #include "app/session_store.cpp"
+#include "core/process.h"
 #include "core/text.h"
 #include "ui/keys.cpp"
 
@@ -209,6 +210,61 @@ TEST_CASE("ファイル一覧") {
 }
 #else
 TEST_CASE("未実装") { FAIL("app/commands.cpp app/session_store.cpp app/file_index.cpp がない"); }
+TEST_CASE("信頼したフォルダーの中の、別のリポジトリとジャンクション") {
+    TempDir t;
+    const fs::path base = t.path / L"base";
+    for (const wchar_t* d : {L"base\\plain\\deep", L"base\\clone\\src", L"base\\clone\\vendor\\sub", L"base\\worktree",
+                             L"outside\\inner"})
+        fs::create_directories(t.path / d);
+    fs::create_directories(base / L".git");  // 信頼したフォルダー自身の .git は数えない
+    fs::create_directories(base / L"clone" / L".git");
+    t.file("base/clone/vendor/sub/.git");  // サブモジュールと worktree はファイル
+    t.file("base/worktree/.git");
+    const auto junction = [](const fs::path& link, const fs::path& target) {
+        core::ProcessOptions o;
+        o.exe = core::findOnPath(core::currentEnvironment(), L"cmd.exe");
+        o.rawArgs = L"/d /c mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\"";
+        REQUIRE(core::run(o, 20000).exitCode == 0);
+    };
+    junction(base / L"link", t.path / L"outside");
+
+    json::Value state = json::Value::makeObject();
+    addTrusted(state, base);
+    CHECK(isTrusted(state, base));
+    CHECK(isTrusted(state, base / L"plain" / L"deep"));
+    CHECK(isTrusted(state, base / L"notyet"));
+    CHECK_FALSE(isTrusted(state, base / L"clone"));
+    CHECK_FALSE(isTrusted(state, base / L"clone" / L"src"));
+    CHECK_FALSE(isTrusted(state, base / L"clone" / L"vendor" / L"sub"));
+    CHECK_FALSE(isTrusted(state, base / L"worktree"));
+    // 名前は下にあっても、本当の場所が外なら聞く
+    CHECK_FALSE(isTrusted(state, base / L"link"));
+    CHECK_FALSE(isTrusted(state, base / L"link" / L"inner"));
+
+    // そのリポジトリを信頼すれば、その下は信頼。中のサブモジュールは聞く
+    addTrusted(state, base / L"clone");
+    CHECK(isTrusted(state, base / L"clone"));
+    CHECK(isTrusted(state, base / L"clone" / L"src"));
+    CHECK_FALSE(isTrusted(state, base / L"clone" / L"vendor" / L"sub"));
+    // .git より下で信頼したものがあれば、その下は信頼
+    addTrusted(state, base / L"clone" / L"vendor" / L"sub");
+    CHECK(isTrusted(state, base / L"clone" / L"vendor" / L"sub"));
+
+    // ジャンクションそのものを信頼すれば、開ける
+    addTrusted(state, base / L"link");
+    CHECK(isTrusted(state, base / L"link"));
+    CHECK(isTrusted(state, base / L"link" / L"inner"));
+    CHECK(isTrusted(state, t.path / L"outside" / L"inner"));
+
+    // 信頼したフォルダー自体がジャンクションでも、前の記録のまま使える
+    junction(t.path / L"alias", base);
+    json::Value old = json::Value::makeObject();
+    addTrusted(old, t.path / L"alias");
+    CHECK(isTrusted(old, t.path / L"alias" / L"plain"));
+    CHECK(isTrusted(old, base / L"plain"));
+    CHECK_FALSE(isTrusted(old, t.path / L"alias" / L"clone"));
+}
+
 TEST_CASE("信頼したフォルダー") {
     auto state = json::Value::makeObject();
     CHECK_FALSE(isTrusted(state, L"C:\\work\\a"));

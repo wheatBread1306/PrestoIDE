@@ -80,6 +80,7 @@ std::string evaluationError(const std::string& error) {
 }
 
 std::string AdapterNoise::feed(const std::string& text) {
+    constexpr size_t kMaxHeld = 64 * 1024;
     static constexpr std::string_view head = "Traceback (most recent call last):";
     held_ += text;
     std::string out;
@@ -93,7 +94,10 @@ std::string AdapterNoise::feed(const std::string& text) {
         while (line != std::string::npos && line + 1 < held_.size() && (held_[line + 1] == ' ' || held_[line + 1] == '\r' || held_[line + 1] == '\n'))
             line = held_.find('\n', line + 1);
         const size_t end = line == std::string::npos || line + 1 >= held_.size() ? std::string::npos : held_.find('\n', line + 1);
-        if (end == std::string::npos) return out;  // 続きを待つ
+        if (end == std::string::npos) {
+            if (held_.size() > kMaxHeld) return out + flush();  // 終わりが来ない。溜め続けない
+            return out;  // 続きを待つ
+        }
         const std::string trace = held_.substr(0, end + 1);
         held_.erase(0, end + 1);
         if (trace.find("codelldb") == std::string::npos || trace.find("Signal 2 ignored") == std::string::npos) out += trace;

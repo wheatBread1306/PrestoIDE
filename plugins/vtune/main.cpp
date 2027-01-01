@@ -106,16 +106,29 @@ std::wstring toWideAuto(const std::string& bytes) {
     return {};
 }
 
-std::string readFile(const fs::path& p) {
+constexpr uintmax_t kMaxReportBytes = 256u * 1024 * 1024;  // VTune の出力
+constexpr uintmax_t kMaxSourceBytes = 8u * 1024 * 1024;    // ソース 1 つ
+
+// ふつうのファイルで、大きさが max までのものだけ読む。それ以外は空
+std::string readFile(const fs::path& p, uintmax_t max = kMaxReportBytes) {
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec)) return {};
+    const uintmax_t size = fs::file_size(p, ec);
+    if (ec || size > max) return {};
     std::ifstream in(p, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string s(static_cast<size_t>(size), '\0');
+    in.read(s.data(), static_cast<std::streamsize>(s.size()));
+    s.resize(static_cast<size_t>(in.gcount()));
+    return s;
 }
 
 // コマンドを画面なしで動かし、出力 (標準出力と標準エラー) をログに書いて、終了コードを返す。
-// ログを作れなければ 3、起動できなければ 4 (理由をログに書く)
-DWORD runHidden(const std::wstring& commandLine, const std::wstring& workDir, const fs::path& logPath) {
+// ログを作れなければ 3、起動できなければ 4 (理由をログに書く)。
+// newLog: 昇格しているとき。あるファイル (リンクを含む) は上書きしない
+DWORD runHidden(const std::wstring& commandLine, const std::wstring& workDir, const fs::path& logPath, bool newLog = false) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE log = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE log = CreateFileW(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, newLog ? CREATE_NEW : CREATE_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL | (newLog ? FILE_FLAG_OPEN_REPARSE_POINT : 0), nullptr);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     if (log == INVALID_HANDLE_VALUE || nul == INVALID_HANDLE_VALUE) {
         if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
@@ -178,16 +191,17 @@ fs::path binUnderVtuneRoot(const fs::path& vtuneRoot) {
 
 // vtune.exe のあるフォルダーを探す。環境変数 (setvars.bat が設定するもの)、既定のインストール先、PATH の順
 fs::path findVtuneBin() {
-    if (const auto dir = env(L"VTUNE_PROFILER_DIR"); !dir.empty() && pathExists(fs::path(dir) / L"bin64" / L"vtune.exe"))
+    if (const auto dir = env(L"VTUNE_PROFILER_DIR"); fs::path(dir).is_absolute() && pathExists(fs::path(dir) / L"bin64" / L"vtune.exe"))
         return fs::path(dir) / L"bin64";
     std::vector<fs::path> roots;
-    if (const auto r = env(L"ONEAPI_ROOT"); !r.empty()) roots.emplace_back(r);
+    if (const auto r = env(L"ONEAPI_ROOT"); fs::path(r).is_absolute()) roots.emplace_back(r);
     for (const wchar_t* var : {L"ProgramFiles(x86)", L"ProgramFiles"})
         if (const auto pf = env(var); !pf.empty()) roots.emplace_back(fs::path(pf) / L"Intel" / L"oneAPI");
     for (const auto& r : roots)
         if (const fs::path bin = binUnderVtuneRoot(r / L"vtune"); !bin.empty()) return bin;
-    wchar_t found[MAX_PATH]{};
-    if (SearchPathW(nullptr, L"vtune.exe", nullptr, MAX_PATH, found, nullptr) > 0) return fs::path(found).parent_path();
+    // SearchPathW は使わない (カレントディレクトリも探す)
+    for (const auto& dir : vtune::searchDirs(env(L"PATH"), env(L"PRESTOIDE_PROJECT_ROOT")))
+        if (pathExists(dir / L"vtune.exe")) return dir;
     return {};
 }
 
@@ -271,7 +285,9 @@ Launched launch(const vtune::Analysis& a, const vtune::CollectPaths& p, const st
     sei.lpVerb = a.elevate ? L"runas" : L"open";
     sei.lpFile = file.c_str();
     sei.lpParameters = params.c_str();
-    sei.lpDirectory = p.workDir.c_str();
+    // vtune.exe は結果の置き場で動かす (ビルドのフォルダーに置かれた DLL を読まないように)。計測する exe の作業フォルダーは -app-working-dir
+    const std::wstring ownDir = fs::path(p.resultDir).parent_path().wstring();
+    sei.lpDirectory = ownDir.c_str();
     sei.nShow = SW_SHOWNORMAL;
     Launched out;
     if (!ShellExecuteExW(&sei) || !sei.hProcess) out.error = GetLastError();
@@ -336,14 +352,14 @@ void startCollect(App& app, const vtune::Analysis& a, const presto::Json& buildT
 }
 
 // 結果画面の各行に、その行のソースを入れる (字下げは落とす)。ファイルは 1 回だけ読む
-void fillSourceText(std::vector<vtune::HotFunction>& functions) {
+void fillSourceText(std::vector<vtune::HotFunction>& functions, const std::wstring& root) {
     std::map<std::wstring, std::vector<std::wstring>> cache;  // ファイル → 行
     for (auto& f : functions) {
         for (auto& r : f.rows) {
             auto it = cache.find(r.file);
             if (it == cache.end()) {
                 std::vector<std::wstring> lines;
-                const std::wstring all = toWideAuto(readFile(r.file));
+                const std::wstring all = toWideAuto(vtune::safeSourcePath(r.file, root) ? readFile(r.file, kMaxSourceBytes) : std::string());
                 for (size_t pos = 0; pos <= all.size();) {
                     size_t end = all.find(L'\n', pos);
                     if (end == std::wstring::npos) end = all.size();
@@ -411,7 +427,7 @@ void startHeat(App& app, const fs::path& resultDir) {
             result->total = vtune::totalSeconds(rows);
             result->split = vtune::splitSeconds(rows, root);
             result->root = root;
-            fillSourceText(result->functions);
+            fillSourceText(result->functions, root);
         }
         if (result->summary.empty() && result->functions.empty()) {
             const std::string why = vtune::failureReason(summaryCode != 0 ? summaryLog : readFile(logFile));
@@ -610,7 +626,8 @@ void showResult(App& app, const HeatResult& r) {
     ResultView& v = app.view;
     v.files.clear();
     for (const auto& f : r.functions)
-        for (const auto& row : f.rows) v.files.insert(vtune::slashed(row.file));
+        for (const auto& row : f.rows)
+            if (vtune::safeSourcePath(row.file, r.root)) v.files.insert(vtune::slashed(row.file));
     v.pageJson = pageDataJson(app, r);
     ensureView(app);
     postToPage(app, v.pageJson);  // 画面がすでに開いていれば、入れ替える。まだなら ready のあとで送る
@@ -640,8 +657,7 @@ void onFinished(App& app, const Finished& f) {
     if (f.exitCode != 0 || !pathExists(f.resultDir)) {
         std::string reason;
         if (!f.logPath.empty()) {
-            std::ifstream in(f.logPath, std::ios::binary);
-            reason = vtune::failureReason(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+            reason = vtune::failureReason(readFile(f.logPath));
         }
         app.plugin.notify(f.label + " の計測に失敗しました" + (reason.empty() ? "" : ": " + reason) + " (終了コード " +
                               std::to_string(f.exitCode) + ")",
@@ -729,7 +745,7 @@ int runElevated(int argc, wchar_t** argv) {
     for (const auto* s : {&p.exe, &p.workDir, &p.sourceDir})
         if (vtune::unsafeForCmd(*s)) return 2;
 
-    return static_cast<int>(runHidden(vtune::quoted(p.vtuneExe) + L" " + vtune::collectArgs(*a, p), p.workDir, logPath));
+    return static_cast<int>(runHidden(vtune::quoted(p.vtuneExe) + L" " + vtune::collectArgs(*a, p), resultDir.parent_path().wstring(), logPath, true));
 }
 
 }  // namespace

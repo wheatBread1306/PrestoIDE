@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -212,25 +213,36 @@ inline std::string wideToUtf8(const std::wstring& w) {
     return out;
 }
 
+// DLL が返す文字列は UTF-8 とは限らない (MCP の JSON が壊れないように、読めない所は U+FFFD にする)
+inline std::string validUtf8(const char* s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), n);
+    w.resize(static_cast<size_t>(n - 1));
+    return wideToUtf8(w);
+}
+
 inline std::filesystem::path tempBaseDir() {
     wchar_t tmp[MAX_PATH]{};
     const DWORD n = GetTempPathW(MAX_PATH, tmp);
     return (n > 0 && n < MAX_PATH) ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path();
 }
 
-// 前に落ちたり止められたりした DSP スコープが残した作業フォルダー (presto_dsp_scope_<PID>) を消す。
+// 前に落ちたり止められたりした DSP スコープが残した作業フォルダー (presto_dsp_scope_<PID>、または <PID>-<番号>) を消す。
 // 終了時の掃除は、強制終了 (テストの後始末や、IDE が 2 秒で止めたとき) では走らないため、起動のたびに片付ける。
 // そのプロセスがまだ動いているものは消さない (PID が別のプロセスに使い回されているときも、消さない側に倒れる)
-inline void cleanupOrphanWorkDirs() {
+inline void cleanupOrphanWorkDirs(const std::filesystem::path& base = tempBaseDir()) {
     std::error_code ec;
     const std::wstring prefix = L"presto_dsp_scope_";
-    for (const auto& entry : std::filesystem::directory_iterator(tempBaseDir(), ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(base, ec)) {
         if (!entry.is_directory(ec)) continue;
         const std::wstring name = entry.path().filename().wstring();
         if (name.rfind(prefix, 0) != 0) continue;
-        const std::wstring digits = name.substr(prefix.size());
+        std::wstring digits = name.substr(prefix.size());
+        digits = digits.substr(0, digits.find(L'-'));
         if (digits.empty() || digits.find_first_not_of(L"0123456789") != std::wstring::npos || digits.size() > 10) continue;
-        const DWORD pid = static_cast<DWORD>(std::stoul(digits));
+        const DWORD pid = static_cast<DWORD>(std::stoull(digits));  // 10 桁は unsigned long に入らないことがある
         if (pid == GetCurrentProcessId()) continue;
         if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
             DWORD code = 0;
@@ -245,13 +257,21 @@ inline void cleanupOrphanWorkDirs() {
     }
 }
 
-inline std::filesystem::path& tempWorkDir() {
-    static std::filesystem::path dir = [] {
-        std::filesystem::path d = tempBaseDir() / (L"presto_dsp_scope_" + std::to_wstring(GetCurrentProcessId()));
+// 新しく作れたフォルダーだけを使う。名前は予想できるので、前からあるもの (中の DLL が依存として読まれる) や
+// リンク (中のファイルの掃除が行き先に及ぶ) はそのまま使わない。remove_all はリンクの行き先をたどらない。作れなければ空
+inline std::filesystem::path makeWorkDir(const std::filesystem::path& base, DWORD pid) {
+    const std::wstring name = L"presto_dsp_scope_" + std::to_wstring(pid);
+    for (int i = 0; i < 16; ++i) {
+        const std::filesystem::path d = base / (i == 0 ? name : name + L"-" + std::to_wstring(i));
         std::error_code ec;
-        std::filesystem::create_directories(d, ec);
-        return d;
-    }();
+        std::filesystem::remove_all(d, ec);
+        if (CreateDirectoryW(d.c_str(), nullptr)) return d;
+    }
+    return {};
+}
+
+inline std::filesystem::path& tempWorkDir() {
+    static std::filesystem::path dir = makeWorkDir(tempBaseDir(), GetCurrentProcessId());
     return dir;
 }
 
@@ -283,6 +303,10 @@ public:
         }
 
         const auto& workDir = detail::tempWorkDir();
+        if (workDir.empty()) {
+            err = "一時フォルダーを作れませんでした";
+            return false;
+        }
         std::filesystem::create_directories(workDir, ec);
 
         const uint64_t seq = detail::nextCopySeq();
@@ -517,7 +541,7 @@ private:
         DWORD exc = 0;
         if (latencyFn_) {
             int l = 0;
-            if (detail::callLatencySeh(latencyFn_, state_, &l, &exc)) latency_ = std::max(0, l);
+            if (detail::callLatencySeh(latencyFn_, state_, &l, &exc)) latency_ = std::clamp(l, 0, 1 << 20);  // 測定はこの長さぶん余分に回して確保する
         }
         if (!paramCountFn_ || !paramInfoFn_ || !paramSetFn_ || !paramGetFn_) return;
         int n = 0;
@@ -531,13 +555,13 @@ private:
             raw.name[sizeof(raw.name) - 1] = '\0';
             raw.unit[sizeof(raw.unit) - 1] = '\0';
             ParamInfo info;
-            info.id = raw.id;
-            info.name = raw.name;
-            info.unit = raw.unit;
+            info.id = detail::validUtf8(raw.id);
+            info.name = detail::validUtf8(raw.name);
+            info.unit = detail::validUtf8(raw.unit);
             info.minValue = raw.min_value;
             info.maxValue = raw.max_value;
             info.defaultValue = raw.default_value;
-            if (info.id.empty() || !(info.maxValue > info.minValue)) continue;
+            if (info.id.empty() || !(info.maxValue > info.minValue) || !std::isfinite(info.maxValue - info.minValue)) continue;
             params_.push_back(std::move(info));
         }
         // 取りこぼした番号があると index がずれるため、全部取れたときだけ使う

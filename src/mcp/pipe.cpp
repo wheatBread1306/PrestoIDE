@@ -18,7 +18,6 @@ namespace mcp {
 
 namespace {
 
-constexpr size_t kMaxLineBytes = 64u * 1024u * 1024u;
 constexpr DWORD kPipeBufSize = 64u * 1024u;
 
 uint64_t fnv1a64(std::string_view bytes) {
@@ -298,21 +297,24 @@ struct PipeServer::Impl {
                 }
                 if (bytesRead == 0) break;
 
+                // 改行は新しく届いた分だけを探す (先頭から探し直すと、長い 1 行で時間が大きさの 2 乗になる)
+                size_t from = buf.size();
                 buf.append(chunk, bytesRead);
-                if (buf.size() > kMaxLineBytes) {
-                    break;
-                }
 
                 size_t nl = std::string::npos;
-                while ((nl = buf.find('\n')) != std::string::npos) {
+                while ((nl = buf.find('\n', from)) != std::string::npos) {
                     std::string line = buf.substr(0, nl);
                     buf.erase(0, nl + 1);
+                    from = 0;
                     if (!line.empty() && line.back() == '\r') {
                         line.pop_back();
                     }
                     if (!line.empty() && !stopping.load() && cb.onMessage) {
                         cb.onMessage(conn->id, line);
                     }
+                }
+                if (buf.size() > kMaxLineBytes) {
+                    break;
                 }
             }
             ::CloseHandle(readEvent);

@@ -184,7 +184,10 @@ private:
         bool isEmpty = true;
     };
 
+    // 差分タブは開いた接続 (道具かプラグイン) のもの。ほかの接続は閉じたり置き換えたりできない。
+    // 持ち主が切れた後は、つなぎ直した道具が片付けられるように、どの接続からも扱える。利用者はいつでも閉じられる
     struct DiffEntry {
+        mcp::ConnectionId owner = 0;
         std::string tabName;
         std::string tabId;
         fs::path oldFilePath;
@@ -255,7 +258,7 @@ private:
 
     static mcp::ToolResult refusedPathResult() {
         return mcp::ToolResult::errorText(
-            "Network and device paths outside the workspace folders are not allowed");
+            "Network and device paths outside the workspace folders are not allowed, including links that lead to them");
     }
 
     std::optional<SelectionSnapshot> captureSelection() const {
@@ -514,6 +517,12 @@ private:
                     respond(mcp::ToolResult::errorText("filePath is required"));
                     return;
                 }
+                // 制限モードでは、AI にファイルを書き換えさせない (保存は利用者が行う)
+                if (fromAi && !shell_.root().empty() && !shell_.trusted()) {
+                    respond(mcp::ToolResult::errorText(
+                        "PrestoIDE is in restricted mode for this folder; only the user can save files"));
+                    return;
+                }
                 editor::Document* doc = shell_.editor().find(path);
                 if (!doc) {
                     auto res = json::Value::makeObject()
@@ -549,8 +558,8 @@ private:
                              .set("new_file_contents", propString("Proposed new full file contents"))
                              .set("tab_name", propString("Unique identifier and title for the diff tab")))
                     .set("required", makeArray({"old_file_path", "new_file_path", "new_file_contents", "tab_name"})),
-            .call = [this, fromAi](const json::Value& args, mcp::Respond respond) {
-                handleOpenDiff(args, std::move(respond), fromAi);
+            .callFrom = [this, fromAi](mcp::ConnectionId caller, const json::Value& args, mcp::Respond respond) {
+                handleOpenDiff(args, std::move(respond), fromAi, caller);
             },
         });
 
@@ -563,15 +572,17 @@ private:
                                .set("properties",
                                     json::Value::makeObject().set("tab_name", propString("Diff tab name to close")))
                                .set("required", makeArray({"tab_name"})),
-            .call = [this](const json::Value& args, mcp::Respond respond) {
+            .callFrom = [this](mcp::ConnectionId caller, const json::Value& args, mcp::Respond respond) {
                 const std::string tabName = args["tab_name"].str();
                 if (tabName.empty()) {
                     respond(mcp::ToolResult::errorText("tab_name is required"));
                     return;
                 }
-                if (diffTabs_.contains(tabName)) {
-                    settleDiff(tabName, false, true);
+                if (closeDiffs(caller, tabName) > 0) {
                     respond(mcp::ToolResult::okText("TAB_CLOSED"));
+                } else if (std::ranges::any_of(diffTabs_, [&](const auto& d) { return d.second->tabName == tabName; })) {
+                    respond(mcp::ToolResult::errorText(
+                        "TAB_NOT_CLOSED: this diff tab was opened by another client; only that client or the user can close it"));
                 } else {
                     respond(mcp::ToolResult::okText("TAB_NOT_FOUND"));
                 }
@@ -581,11 +592,16 @@ private:
         // 11. closeAllDiffTabs
         server.registerTool({
             .name = "closeAllDiffTabs",
-            .description = "Close all open diff tabs and reject any pending openDiff requests.",
+            .description = "Close the diff tabs this client opened and reject their pending openDiff requests.",
             .inputSchema = emptyObjectSchema(),
-            .call = [this](const json::Value&, mcp::Respond respond) {
-                const size_t n = rejectAllDiffs(true);
-                respond(mcp::ToolResult::okText("CLOSED_" + std::to_string(n) + "_DIFF_TABS"));
+            .callFrom = [this](mcp::ConnectionId caller, const json::Value&, mcp::Respond respond) {
+                const size_t n = closeDiffs(caller);
+                auto result = mcp::ToolResult::okText("CLOSED_" + std::to_string(n) + "_DIFF_TABS");
+                if (!diffTabs_.empty()) {
+                    result.content.push_back(mcp::ToolContent{
+                        "text", std::to_string(diffTabs_.size()) + " diff tab(s) of other clients were left open"});
+                }
+                respond(std::move(result));
             },
         });
     }
@@ -744,7 +760,7 @@ private:
         respond(mcp::ToolResult::okText(json::dump(out)));
     }
 
-    void handleOpenDiff(const json::Value& args, mcp::Respond respond, bool fromAi) {
+    void handleOpenDiff(const json::Value& args, mcp::Respond respond, bool fromAi, mcp::ConnectionId owner) {
         const std::string oldRaw = args["old_file_path"].str();
         const std::string newContents = args["new_file_contents"].str();
         const std::string tabName = args["tab_name"].str();
@@ -761,9 +777,7 @@ private:
         const fs::path& oldPath = *resolved;
 
         // 同じ tab_name が既に開いていれば、前のものを拒否で終わらせてから開き直す
-        if (diffTabs_.contains(tabName)) {
-            settleDiff(tabName, false, true);
-        }
+        closeDiffs(owner, tabName);
 
         std::error_code ec;
         const bool exists = !oldPath.empty() && fs::is_regular_file(oldPath, ec);
@@ -773,29 +787,27 @@ private:
             auto alive = alive_;
             auto post = shell_.post();
             auto sharedResp = std::make_shared<mcp::Respond>(std::move(respond));
-            std::thread([this, alive, post, oldPath, newContents, tabName, sharedResp] {
+            std::thread([this, alive, post, oldPath, newContents, tabName, owner, sharedResp] {
                 std::string leftText = core::readFile(oldPath).value_or(std::string());
-                post([this, alive, oldPath, leftText = std::move(leftText), newContents, tabName,
+                post([this, alive, oldPath, leftText = std::move(leftText), newContents, tabName, owner,
                       sharedResp]() mutable {
                     if (!*alive) {
                         (*sharedResp)(makeDiffRejectedResult(tabName));
                         return;
                     }
-                    openDiffReady(oldPath, std::move(leftText), newContents, tabName, std::move(*sharedResp));
+                    openDiffReady(oldPath, std::move(leftText), newContents, tabName, owner, std::move(*sharedResp));
                 });
             }).detach();
             return;
         }
 
         std::string leftText = exists ? core::readFile(oldPath).value_or(std::string()) : std::string();
-        openDiffReady(oldPath, std::move(leftText), newContents, tabName, std::move(respond));
+        openDiffReady(oldPath, std::move(leftText), newContents, tabName, owner, std::move(respond));
     }
 
     void openDiffReady(const fs::path& oldPath, std::string leftText, const std::string& newContents,
-                       const std::string& tabName, mcp::Respond respond) {
-        if (diffTabs_.contains(tabName)) {
-            settleDiff(tabName, false, true);
-        }
+                       const std::string& tabName, mcp::ConnectionId owner, mcp::Respond respond) {
+        closeDiffs(owner, tabName);
 
         editor::DiffOptions opt;
         opt.leftTitle =
@@ -813,22 +825,26 @@ private:
             return;
         }
 
+        const uint64_t key = ++lastDiff_;
+        // ほかの接続が同じ名前で開いていれば、タブの ID と題を分ける
+        const auto sameName = std::ranges::count_if(diffTabs_, [&](const auto& d) { return d.second->tabName == tabName; });
+        const std::string title = sameName ? tabName + " (" + std::to_string(sameName + 1) + ")" : tabName;
+
         auto entry = std::make_unique<DiffEntry>();
+        entry->owner = owner;
         entry->tabName = tabName;
-        entry->tabId = "ai.diff:" + tabName;
+        entry->tabId = "ai.diff:" + tabName + (sameName ? "#" + std::to_string(key) : std::string());
         entry->oldFilePath = oldPath;
         entry->view = std::move(view);
         entry->respond = std::move(respond);
 
-        entry->view->onDecision = [this, tabName](bool accepted) { settleDiff(tabName, accepted, true); };
+        entry->view->onDecision = [this, key](bool accepted) { settleDiff(key, accepted, true); };
 
         ui::Widget* rawWidget = entry->view.get();
         const std::string tabId = entry->tabId;
-        diffTabs_[tabName] = std::move(entry);
+        diffTabs_[key] = std::move(entry);
 
-        shell_.addTab(tabId, tabName, ui::Icon::Git, rawWidget, [this, tabName] {
-            settleDiff(tabName, false, true);
-        });
+        shell_.addTab(tabId, title, ui::Icon::Git, rawWidget, [this, key] { settleDiff(key, false, true); });
         shell_.showTab(tabId, true);
     }
 
@@ -846,8 +862,19 @@ private:
         };
     }
 
-    void settleDiff(const std::string& tabName, bool accepted, bool removeTabUi) {
-        auto it = diffTabs_.find(tabName);
+    // caller が扱える差分 (自分のものと、持ち主が切れたもの) を拒否で閉じる。tabName が空ならすべて
+    size_t closeDiffs(mcp::ConnectionId caller, const std::string& tabName = {}) {
+        std::vector<uint64_t> keys;
+        for (const auto& [key, d] : diffTabs_) {
+            if (!tabName.empty() && d->tabName != tabName) continue;
+            if (d->owner == caller || !mcp::Server::connected(d->owner)) keys.push_back(key);
+        }
+        for (const uint64_t key : keys) settleDiff(key, false, true);
+        return keys.size();
+    }
+
+    void settleDiff(uint64_t key, bool accepted, bool removeTabUi) {
+        auto it = diffTabs_.find(key);
         if (it == diffTabs_.end()) return;
         std::unique_ptr<DiffEntry> entry = std::move(it->second);
         diffTabs_.erase(it);
@@ -857,6 +884,7 @@ private:
         std::string finalText = (accepted && entry->view) ? entry->view->rightText() : std::string();
         mcp::Respond resp = std::move(entry->respond);
         const std::string tabId = entry->tabId;
+        const std::string tabName = entry->tabName;
 
         if (removeTabUi) {
             shell_.removeTab(tabId);
@@ -874,14 +902,8 @@ private:
         }
     }
 
-    size_t rejectAllDiffs(bool removeTabUi) {
-        std::vector<std::string> names;
-        names.reserve(diffTabs_.size());
-        for (const auto& [name, _] : diffTabs_) names.push_back(name);
-        for (const auto& name : names) {
-            settleDiff(name, false, removeTabUi);
-        }
-        return names.size();
+    void rejectAllDiffs(bool removeTabUi) {
+        while (!diffTabs_.empty()) settleDiff(diffTabs_.begin()->first, false, removeTabUi);
     }
 
     // ---- コマンド ----
@@ -1016,6 +1038,8 @@ private:
             opt.args = spec.args;
             opt.rawArgs = spec.rawArgs;
             opt.mergeStderr = true;
+            // .cmd の道具は node などをまずカレントディレクトリから探すので、開いているフォルダーで動かさない
+            opt.cwd = spec.toolDir;
             const core::RunResult r = core::run(opt, 30000);
             post([this, alive, spec, r]() {
                 if (!*alive) return;
@@ -1087,10 +1111,11 @@ private:
         o.set("clients", std::move(clientsArr));
 
         auto diffsArr = json::Value::makeArray();
-        for (const auto& [name, entry] : diffTabs_) {
+        for (const auto& [key, entry] : diffTabs_) {
             if (!entry || !entry->view) continue;
             diffsArr.push(json::Value::makeObject()
-                              .set("tabName", name)
+                              .set("tabName", entry->tabName)
+                              .set("owner", static_cast<long long>(entry->owner))
                               .set("tabId", entry->tabId)
                               .set("state", entry->view->testState()));
         }
@@ -1106,8 +1131,11 @@ private:
     json::Value testPressDiff(const json::Value& v) {
         const std::string tab = v["tab"].str();
         const std::string id = v["id"].str();
-        auto it = diffTabs_.find(tab);
-        if (it == diffTabs_.end() || !it->second || !it->second->view) {
+        const std::string tabId = v["tabId"].str();
+        const auto it = std::ranges::find_if(diffTabs_, [&](const auto& d) {
+            return tabId.empty() ? d.second->tabName == tab : d.second->tabId == tabId;
+        });
+        if (it == diffTabs_.end() || !it->second->view) {
             return json::Value::makeObject().set("error", "diff tab not found: " + tab);
         }
         it->second->view->press(id);
@@ -1121,7 +1149,8 @@ private:
     std::optional<SelectionSnapshot> latestSelection_;
     Timer selectionTimer_;
     std::vector<fs::path> extraWorkspaceFolders_;
-    std::map<std::string, std::unique_ptr<DiffEntry>> diffTabs_;
+    std::map<uint64_t, std::unique_ptr<DiffEntry>> diffTabs_;  // キーは開いた順の番号
+    uint64_t lastDiff_ = 0;
 };
 
 }  // namespace

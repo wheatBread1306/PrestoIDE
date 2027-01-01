@@ -27,6 +27,12 @@ constexpr float kBtnSize = 26.0f;
 constexpr float kBtnGap = 2.0f;
 constexpr float kBarPad = 6.0f;
 
+// 制限モードで開いた HTML には、仮のホスト自身とページの中のものだけを許す (中のファイルを読んで外へ送れないように)
+constexpr const char* kRestrictedCsp =
+    "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; form-action 'self'; base-uri 'self'; "
+    "frame-ancestors 'self'";
+constexpr const char* kNoticeId = "browser.restricted";
+
 std::string emptyPageHtml() {
     return std::format(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title></title>"
@@ -44,8 +50,9 @@ public:
 
     BrowserPane(HWND parent, core::Post post)
         : Widget(parent),
+          post_(std::move(post)),
           address_(hwnd(), core::tr("アドレスを入力")),
-          web_(hwnd(), std::move(post), WebViewOptions{}) {
+          web_(std::make_shared<WebView>(hwnd(), post_, WebViewOptions{})) {
         address_.changed.connect([this] { address_.setInvalid(false); });
         address_.onKey = [this](const ui::KeyChord& k) {
             if (k.vk == VK_RETURN && !k.ctrl && !k.shift && !k.alt) {
@@ -60,8 +67,24 @@ public:
         };
     }
 
-    WebView& web() { return web_; }
-    const WebView& web() const { return web_; }
+    WebView& web() { return *web_; }
+    const WebView& web() const { return *web_; }
+    bool offline() const { return offline_; }
+
+    // 通信を止めるかどうかは作るときに決まるので、WebView を作り直す。古い方を返す (呼び出し側が後で壊す)
+    std::shared_ptr<WebView> replaceWeb(bool offline) {
+        offline_ = offline;
+        WebViewOptions options;
+        options.offline = offline;
+        auto old = std::exchange(web_, std::make_shared<WebView>(hwnd(), post_, options));
+        old->show(false);
+        old->onKey = nullptr;
+        old->onNavigate = nullptr;
+        old->onStateChanged = nullptr;
+        layout();
+        web_->show(visible());
+        return old;
+    }
 
     std::string addressText() const { return address_.text(); }
     void setAddress(std::string_view text) {
@@ -96,7 +119,7 @@ protected:
         const std::array<ui::Icon, 4> icons = {
             ui::Icon::Back,
             ui::Icon::Forward,
-            web_.loading() ? ui::Icon::Close : ui::Icon::Refresh,
+            web_->loading() ? ui::Icon::Close : ui::Icon::Refresh,
             ui::Icon::Close,
         };
         for (int i = 0; i < 4; ++i) {
@@ -128,7 +151,7 @@ protected:
         const float addrW = std::max(0.0f, closeX - 6.0f - addrX);
         const int barPx = px(kBarHeight);
         address_.setBounds({px(addrX), px(by), px(addrX + addrW), px(by + kBtnSize)});
-        web_.setBounds({0, barPx, rc.right, std::max<LONG>(rc.bottom, barPx)});
+        web_->setBounds({0, barPx, rc.right, std::max<LONG>(rc.bottom, barPx)});
         invalidate();
     }
 
@@ -168,12 +191,12 @@ protected:
         if (m == WM_SHOWWINDOW) {
             const bool vis = w != 0;
             address_.show(vis);
-            web_.show(vis);
+            web_->show(vis);
         } else if (m == WM_MOVE || m == WM_WINDOWPOSCHANGED) {
-            web_.notifyParentMoved();
+            web_->notifyParentMoved();
         } else if (m == WM_SETFOCUS) {
             if (focusAddressOnShow) address_.focusInput();
-            else web_.focus();
+            else web_->focus();
         }
         return false;
     }
@@ -181,9 +204,9 @@ protected:
 private:
     bool enabled(Button b) const {
         switch (b) {
-            case Button::Back: return web_.canGoBack();
-            case Button::Forward: return web_.canGoForward();
-            case Button::Reload: return web_.ready();
+            case Button::Back: return web_->canGoBack();
+            case Button::Forward: return web_->canGoForward();
+            case Button::Reload: return web_->ready();
             case Button::Close: return true;
             case Button::None: break;
         }
@@ -196,8 +219,10 @@ private:
         return Button::None;
     }
 
+    core::Post post_;
     ui::TextBox address_;
-    WebView web_;
+    std::shared_ptr<WebView> web_;
+    bool offline_ = false;
     std::array<ui::Rect, 4> buttonRects_{};
     Button hover_ = Button::None;
     Button down_ = Button::None;
@@ -237,11 +262,17 @@ public:
         if (!pane_) open(false);
         else shell_.showSide(Side::Browser, false);
 
+        const bool restricted = !shell_.trusted();
+        setOffline(restricted);
         VirtualHost vh;
         vh.host = kVirtualHost;
         vh.root = path.parent_path();
         vh.crossOriginIsolated = true;
         vh.noStore = true;
+        if (restricted) {
+            vh.contentSecurityPolicy = kRestrictedCsp;
+            restrictedNotice(core::tr("制限モードのため、このページからほかのサイトへの通信を止めています。"));
+        }
         pane_->web().setVirtualHost(vh);
         virtualHostActive_ = true;
 
@@ -292,12 +323,7 @@ private:
         };
         pane_->onReloadOrStop = [this] { reloadOrStop(); };
         pane_->onClose = [this] { close(); };
-        pane_->web().onKey = [this](const ui::KeyChord& k) {
-            if (k.vk == VK_ESCAPE) return false;  // ページのダイアログや Wasm のアプリが使う
-            return shell_.handleKey(k);
-        };
-        pane_->web().onNavigate = [this](const std::string& target, bool) { return handleNavigate(target); };
-        pane_->web().onStateChanged = [this] { onWebStateChanged(); };
+        connectWeb();
 
         virtualHostActive_ = false;
         showingEmpty_ = showEmptyPage;
@@ -307,8 +333,32 @@ private:
         shell_.refreshCommands();
     }
 
+    void connectWeb() {
+        pane_->web().onKey = [this](const ui::KeyChord& k) {
+            if (k.vk == VK_ESCAPE) return false;  // ページのダイアログや Wasm のアプリが使う
+            return shell_.handleKey(k);
+        };
+        pane_->web().onNavigate = [this](const std::string& target, bool) { return handleNavigate(target); };
+        pane_->web().onStateChanged = [this] { onWebStateChanged(); };
+    }
+
+    // 通信を止めた WebView と、ふつうの WebView を入れ替える
+    void setOffline(bool offline) {
+        if (!offline) shell_.editor().clearNotice(kNoticeId);
+        if (pane_->offline() == offline) return;
+        // キーの通知の途中かもしれないので、古い方の破棄は 1 周後に回す
+        later([old = pane_->replaceWeb(offline)] {});
+        virtualHostActive_ = false;
+        connectWeb();
+    }
+
+    void restrictedNotice(std::string text) {
+        shell_.editor().showNotice({kNoticeId, std::move(text), theme::warning, {}, nullptr});
+    }
+
     void close() {
         if (!pane_) return;
+        shell_.editor().clearNotice(kNoticeId);
         virtualHostActive_ = false;
         showingEmpty_ = false;
         shell_.setSide(Side::Browser, nullptr);
@@ -339,9 +389,12 @@ private:
         if (!pane_) open(false);
         else shell_.showSide(Side::Browser, false);
 
-        if (virtualHostActive_ && urlHost(url) != kVirtualHost) {
-            pane_->web().setVirtualHost(std::nullopt);
-            virtualHostActive_ = false;
+        if (urlHost(url) != kVirtualHost) {
+            setOffline(false);  // 利用者が別の所へ移る。通信を止めたページは捨てる
+            if (virtualHostActive_) {
+                pane_->web().setVirtualHost(std::nullopt);
+                virtualHostActive_ = false;
+            }
         }
         showingEmpty_ = (url == "about:blank");
         pane_->focusAddressOnShow = showingEmpty_;
@@ -352,6 +405,11 @@ private:
 
     bool handleNavigate(const std::string& target) {
         if (!isAllowedNavigationUrl(target)) return true;
+        // 制限モードで開いたページからは、リンク、フォーム、window.open のどれでも外へ出さない
+        if (pane_ && pane_->offline() && target != "about:blank" && urlHost(target) != kVirtualHost) {
+            restrictedNotice(core::tr("制限モードのため、このページからほかのサイトへの移動を止めました。"));
+            return true;
+        }
         if (target != "about:blank") {
             showingEmpty_ = false;
             if (pane_) pane_->focusAddressOnShow = false;
@@ -392,6 +450,7 @@ private:
             .set("canGoForward", w ? w->canGoForward() : false)
             .set("address", pane_ ? pane_->addressText() : std::string())
             .set("virtualHost", virtualHostActive_)
+            .set("offline", pane_ && pane_->offline())
             .set("scriptSeq", scriptSeq_)
             .set("scriptOk", scriptOk_)
             .set("scriptResult", scriptResult_);

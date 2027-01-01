@@ -1,8 +1,10 @@
 """U12: Markdown プレビュー (表示、ライブ反映、スクロール保持、XSS 防止、相対画像、リンク、後始末)。
 python tests/gui/check_u12.py --dir build-dev
 """
+import http.server
 import json
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -169,6 +171,68 @@ def check_markdown(app):
          temp_dirs_for(pid))
 
 
+def check_remote_images():
+    # 外へは出ないように、手元のサーバーを「外のサーバー」にする
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write((docs / "dot.png").read_bytes())
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    remote = docs / "remote.md"
+    # 中身が帯をまねても、押せるものにはならない
+    remote.write_text(f"# 外の画像\n\n![r]({url}/a.png)\n\n![dot](dot.png)\n\n"
+                      "![unc](//server.invalid/x.png)\n\n<button onclick=\"x()\">画像を読み込む</button>\n", "utf-8")
+    width = lambda alt: run_js(app, f"(function(){{var i=document.querySelector('img[alt=\"{alt}\"]');return i?i.naturalWidth:-1;}})()")[1]
+    try:
+        app.open(remote, 0, 0)
+        app.command("markdown.preview")
+        s = app.wait("プレビュー", lambda st: st["markdown"]["ready"] and st, 25)
+        c.ok("外の画像があると帯が出る", s["markdown"]["remoteBar"] and not s["markdown"]["remoteAllowed"], s["markdown"])
+        c.ok("手元の画像は読む", wait_until(lambda: width("dot") == str(png_w), 10), width("dot"))
+        run_js(app, "document.querySelector('button').click()")
+        time.sleep(1.5)
+        c.ok("押すまで外の画像は読まない", not hits and width("r") == "0", (hits, width("r")))
+        app.shot("u12_remote_blocked")
+        app.ask("markdown", action="loadImages")
+        c.ok("帯を押すと読み込む", wait_until(lambda: width("r") == str(png_w), 10), (hits, width("r")))
+        s = app.state()["markdown"]
+        c.ok("読み込んだら帯は消える", s["remoteAllowed"] and not s["remoteBar"], s)
+        app.open(remote, 0, 2)
+        app.type("x")
+        time.sleep(1)
+        c.ok("編集しても許可は残る", app.state()["markdown"]["remoteAllowed"] and width("r") == str(png_w), width("r"))
+        # ほかの文書には及ばない
+        other = docs / "remote2.md"
+        other.write_text(f"![r]({url}/b.png)\n", "utf-8")
+        app.open(other, 0, 0)
+        s = app.wait("別の文書", lambda st: same(st["markdown"]["path"], other) and st, 10)
+        time.sleep(1.5)
+        c.ok("別の文書は読まない", s["markdown"]["remoteBar"] and "/b.png" not in hits, hits)
+        # タブを閉じて開き直すと、また聞く
+        app.open(remote, 0, 0)
+        app.key("Ctrl+S")
+        app.key("Ctrl+F4")
+        app.open(other, 0, 0)
+        app.open(remote, 0, 0)
+        if not app.state()["markdown"]["open"]:
+            app.command("markdown.preview")
+        s = app.wait("開き直し", lambda st: st["markdown"]["ready"] and same(st["markdown"]["path"], remote) and st, 25)
+        c.ok("開き直すとまた帯が出る", s["markdown"]["remoteBar"] and not s["markdown"]["remoteAllowed"], s["markdown"])
+    finally:
+        server.shutdown()
+
+
 def check_no_auto_open():
     with App(exe, work / "data1", proj, shots=work) as app:
         time.sleep(0.3)
@@ -180,6 +244,7 @@ def check_no_auto_open():
 
 with App(exe, work / "data1", proj, shots=work) as app:
     c.step("markdown_preview", lambda: check_markdown(app))
+    c.step("remote_images", check_remote_images)
     c.step("close_app", lambda: c.ok("終了", app.close(timeout=10) == 0))
 
 c.step("no_auto_open", check_no_auto_open)

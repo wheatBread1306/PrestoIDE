@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <new>
 #include <set>
 #include <system_error>
 #include <thread>
@@ -128,14 +129,19 @@ fs::path dataDir() {
     return dir;
 }
 
-std::optional<std::string> readFile(const fs::path& p) {
+std::optional<std::string> readFile(const fs::path& p, uint64_t maxBytes) {
     HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) return std::nullopt;
     const std::unique_ptr<void, decltype(&CloseHandle)> closer(h, &CloseHandle);
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(h, &size)) return std::nullopt;
-    std::string out(static_cast<size_t>(size.QuadPart), '\0');
+    if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > maxBytes) return std::nullopt;
+    std::string out;
+    try {
+        out.resize(static_cast<size_t>(size.QuadPart));
+    } catch (const std::bad_alloc&) {
+        return std::nullopt;
+    }
     size_t got = 0;
     while (got < out.size()) {
         const DWORD want = static_cast<DWORD>(std::min<size_t>(out.size() - got, 1 << 26));

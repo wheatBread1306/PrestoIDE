@@ -1,7 +1,7 @@
 // プラグインの起動用 exe がバッチを動かすとき、引数が変わらず、コマンドにならないこと。
 // 自分自身を「launcher になる子」と「引数を出す子」にして、実際の cmd を通す
 #define DOCTEST_CONFIG_IMPLEMENT
-#include "../plugins/runtime-launcher/launcher.cpp"
+#include "../sdk/launcher/launcher.cpp"
 
 #include <doctest.h>
 

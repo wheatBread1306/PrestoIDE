@@ -41,7 +41,9 @@ void saveSession(const std::filesystem::path& root, const json::Value& v);
 void addRecent(json::Value& state, const std::filesystem::path& project);
 std::vector<std::filesystem::path> recentProjects(const json::Value& state);
 
-// 信頼したフォルダー (state の "trusted")。配下も信頼する。recent と違い、件数では消さない
+// 信頼したフォルダー (state の "trusted")。recent と違い、件数では消さない。
+// 配下も信頼する。ただし開くフォルダーか、信頼した上のフォルダーとの間 (上のフォルダーは含まない) に自分の .git があれば、
+// その .git のフォルダーより下で信頼したものがない限り聞き直す。ジャンクションの先は本当の場所で決め、ネットワークには接続しない
 bool isTrusted(const json::Value& state, const std::filesystem::path& folder);
 void addTrusted(json::Value& state, const std::filesystem::path& folder);
 

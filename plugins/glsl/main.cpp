@@ -8,6 +8,8 @@
 #include <map>
 
 #include "glsl_check.h"
+#include "presto_lsp.h"
+#include "presto_process.h"
 
 namespace {
 
@@ -18,7 +20,7 @@ using Clock = std::chrono::steady_clock;
 std::mutex outMutex;
 void send(Json message) {
     message.set("jsonrpc", "2.0");
-    const std::string frame = glsl::encodeFrame(presto::dumpJson(message));
+    const std::string frame = presto::encodeFrame(presto::dumpJson(message));
     std::lock_guard lock(outMutex);
     std::fwrite(frame.data(), 1, frame.size(), stdout);
     std::fflush(stdout);
@@ -30,82 +32,19 @@ void publish(const std::string& uri, Json list) {
     send(Json::makeObject().set("method", "textDocument/publishDiagnostics").set("params", std::move(params)));
 }
 
-fs::path exeFolder() {
-    std::wstring buf(32768, L'\0');
-    buf.resize(GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size())));
-    return fs::path(buf).parent_path();
-}
-
-struct Handle {
-    HANDLE h = nullptr;
-    ~Handle() {
-        if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    }
-};
-
-// 一時ファイルを子へ引き継げる形で開く。閉じると消える
-HANDLE tempFile(const fs::path& p) {
-    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    return CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-}
-
-// glslang を動かす。入出力はファイルにして、パイプの詰まりを避ける。失敗したら nullopt
-std::optional<std::string> runGlslang(const fs::path& exe, const std::string& stage, const std::string& input, HANDLE job) {
-    static const std::wstring base =
-        (fs::temp_directory_path() / (L"presto-glsl-" + std::to_wstring(GetCurrentProcessId()))).wstring();
-    Handle in{tempFile(base + L".in")}, out{tempFile(base + L".out")};
-    DWORD n = 0;
-    if (in.h == INVALID_HANDLE_VALUE || out.h == INVALID_HANDLE_VALUE ||
-        !WriteFile(in.h, input.data(), static_cast<DWORD>(input.size()), &n, nullptr) || n != input.size() ||
-        SetFilePointer(in.h, 0, nullptr, FILE_BEGIN) != 0)
-        return std::nullopt;
-
-    // 子へ渡すハンドルはこの 2 つだけにする
-    HANDLE inherit[] = {in.h, out.h};
-    SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-    std::vector<char> storage(size);
-    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) return std::nullopt;
-    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr, nullptr);
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof si;
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    si.StartupInfo.hStdInput = in.h;
-    si.StartupInfo.hStdOutput = out.h;
-    si.StartupInfo.hStdError = out.h;
-    si.lpAttributeList = attrs;
-    // stage は stageOf の固定の語だけなので、引用の要るのは exe のパス (引用符を含められない) だけ
-    std::wstring command = L"\"" + exe.wstring() + L"\" --stdin -S " + std::wstring(stage.begin(), stage.end()) + L" -d";
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
-                                   &si.StartupInfo, &pi);
-    DeleteProcThreadAttributeList(attrs);
-    if (!ok) return std::nullopt;
-    Handle process{pi.hProcess}, thread{pi.hThread};
-    AssignProcessToJobObject(job, process.h);
-    ResumeThread(thread.h);
-    if (WaitForSingleObject(process.h, 20000) != WAIT_OBJECT_0) {
-        TerminateProcess(process.h, 1);
-        WaitForSingleObject(process.h, 5000);
-        return std::nullopt;
-    }
-    if (SetFilePointer(out.h, 0, nullptr, FILE_BEGIN) != 0) return std::nullopt;
-    std::string log;
-    char buf[65536];
-    while (log.size() < glsl::kMaxCheckBytes && ReadFile(out.h, buf, sizeof buf, &n, nullptr) && n) log.append(buf, n);
-    return log;
+// glslang を動かす。失敗したら nullopt
+std::optional<std::string> runGlslang(const fs::path& exe, const std::string& stage, const std::string& input) {
+    // stage は stageOf の固定の語だけ
+    const auto r = presto::run({.exe = exe, .args = {L"--stdin", L"-S", std::wstring(stage.begin(), stage.end()), L"-d"},
+                                .mergeStderr = true, .maxOutput = glsl::kMaxCheckBytes},
+                               20000, input);
+    if (!r.started || r.timedOut) return std::nullopt;
+    return r.out;
 }
 
 class Checker {
 public:
     explicit Checker(fs::path glslang) : glslang_(std::move(glslang)) {
-        job_.h = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job_.h, JobObjectExtendedLimitInformation, &info, sizeof info);
         worker_ = std::thread([this] { loop(); });
     }
     ~Checker() {
@@ -165,20 +104,20 @@ private:
     }
 
     Json check(const std::string& uri, const std::string& text) const {
-        const std::string utf8 = glsl::uriToUtf8Path(uri);
-        const fs::path file(std::u8string(utf8.begin(), utf8.end()));
+        const fs::path file = presto::uriToPath(uri);
         const std::string stage = glsl::stageOf(file, text);
-        if (stage.empty() || text.size() > glsl::kMaxCheckBytes || !glsl::isCheckable(text)) return Json::makeArray();
+        if (stage.empty() || text.size() > glsl::kMaxCheckBytes) return Json::makeArray();
+        if (const auto refused = glsl::remoteIncludes(text); !refused.empty()) return glsl::toLsp(refused, text);
+        if (!glsl::isCheckable(text)) return Json::makeArray();
         const auto warn = [&](const char* why) { return glsl::toLsp({{1, false, why}}, text); };
         std::error_code ec;
         if (!fs::is_regular_file(glslang_, ec)) return warn("glslang (glslang.exe) が見つからないので、GLSL を検査できません");
-        const auto log = runGlslang(glslang_, stage, glsl::checkSource(text), job_.h);
+        const auto log = runGlslang(glslang_, stage, glsl::checkSource(text));
         if (!log) return warn("glslang を実行できないか、20 秒たっても終わりません");
         return glsl::toLsp(glsl::parseLog(*log), text);
     }
 
     fs::path glslang_;
-    Handle job_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::map<std::string, std::string> texts_;
@@ -192,8 +131,8 @@ private:
 int wmain() {
     (void)_setmode(_fileno(stdin), _O_BINARY);
     (void)_setmode(_fileno(stdout), _O_BINARY);
-    Checker checker(exeFolder() / L"glslang.exe");
-    glsl::FrameDecoder decoder;
+    Checker checker(presto::exeFolder() / L"glslang.exe");
+    presto::FrameDecoder decoder(glsl::kMaxFrame);
     char buf[65536];
     for (;;) {
         const int got = _read(_fileno(stdin), buf, sizeof buf);

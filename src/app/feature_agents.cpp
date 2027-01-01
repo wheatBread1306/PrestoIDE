@@ -1386,11 +1386,13 @@ private:
         const AgentTask* t = activeTask();
         if (!t) return;
         std::error_code ec;
-        if (!fs::exists(t->worktree, ec)) {
+        if (!fs::is_directory(t->worktree, ec)) {
             showErrorNotice(core::trf("worktree のフォルダーが見つかりません: {}", core::pathUtf8(t->worktree)));
             return;
         }
-        ShellExecuteW(nullptr, L"open", t->worktree.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        // 末尾に区切りを付ける。無いと、同じ名前の .exe や .bat が横にあるときにそちらが実行される
+        const std::wstring folder = (t->worktree / L"").wstring();
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     // ---- テストの口 ----

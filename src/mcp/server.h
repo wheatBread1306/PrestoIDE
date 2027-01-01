@@ -50,6 +50,8 @@ struct Tool {
     std::string description;
     json::Value inputSchema;  // JSON Schema オブジェクト
     std::function<void(const json::Value& args, Respond respond)> call;
+    // 呼び出した接続で扱いを変える道具は、call の代わりにこれを入れる
+    std::function<void(ConnectionId caller, const json::Value& args, Respond respond)> callFrom;
 };
 
 // 接続中のクライアント情報
@@ -73,6 +75,9 @@ public:
 
     // 接続・切断・クライアント名更新を持ち主のスレッドへ知らせるコールバックを設定する
     void setOnClientsChanged(std::function<void()> cb);
+
+    // 接続がまだつながっているか。ID はすべての Server で重ならない。どのスレッドから呼んでもよい
+    static bool connected(ConnectionId id);
 
     // 伝送路から新しい接続を登録する。割り当てた接続 ID を返す
     ConnectionId attach(TransportKind transport, Send send);

@@ -135,9 +135,11 @@ private:
             {"kind"}));
         tools.push(tool("render_wav",
                         "Run a WAV file through the loaded plugin. Returns LUFS, peaks and octave band levels before and after. "
-                        "The plugin runs at the file's sample rate, and its latency is removed.",
+                        "The plugin runs at the file's sample rate, and its latency is removed. "
+                        "input must be in a folder that load reads from. output must be a new .wav file in the folder the server "
+                        "was started in or in an --allow folder (not a standard VST3 folder), and its path must not go through a link.",
                         Json::makeObject()
-                            .set("input", prop("string", "Full path of a mono or stereo WAV (16, 24, 32 bit or float)"))
+                            .set("input", prop("string", "Full path of a mono or stereo WAV (16, 24, 32 bit or float), 512 MB at most"))
                             .set("output", prop("string", "Optional. Full path of the 32 bit float WAV to write. An existing file is never replaced")),
                         {"input"}));
         return tools;
@@ -510,11 +512,11 @@ private:
     Json renderWav(const Json& args, std::string& err) {
         Wav in;
         std::wstring inChecked, outChecked;
-        if (!guard_.file(args["input"].asString(), inChecked, err)) return {};
-        if (!args["output"].asString().empty() && !guard_.file(args["output"].asString(), outChecked, err)) return {};
+        if (!guard_.wavInput(args["input"].asString(), inChecked, err)) return {};
+        if (!args["output"].asString().empty() && !guard_.wavOutput(args["output"].asString(), outChecked, err)) return {};
         const fs::path outPath(outChecked);
         std::error_code ec;
-        if (!outPath.empty() && fs::exists(outPath, ec)) {
+        if (!outPath.empty() && fs::exists(outPath, ec)) {  // 早く知らせるためだけ。上書きは writeWav が防ぐ
             err = "The output file already exists";
             return {};
         }
@@ -527,7 +529,7 @@ private:
         const bool ok = p.prepare(in.sampleRate, block_, std::max(inCh, outCh), err) && p.reset(err) && runWav(p, in, out, err);
         const bool back = prepareAgain(again);
         if (failed(ok, err, err) || failed(back, again, err)) return {};
-        if (!outPath.empty() && !writeWav(outPath, out, err)) return {};
+        if (!outPath.empty() && !writeWav(outPath, out, err, [this](HANDLE h) { return guard_.writtenInside(h); })) return {};
         return Json::makeObject()
             .set("sampleRate", in.sampleRate)
             .set("seconds", num(static_cast<double>(in.ch[0].size()) / in.sampleRate))

@@ -82,4 +82,19 @@ with App(exe, data, proj, shots=work, trust=False) as app:
         finally:
             os.kill(pid, signal.SIGTERM)  # このテストが開かせたウィンドウだけを閉じる
 
+# 上のフォルダーを信頼していても、後から置かれたリポジトリ (.git がある) は聞く。無いフォルダーは聞かない
+data = work / "data-parent"
+data.mkdir()
+(data / "state.json").write_text(json.dumps({"trusted": [str(work.resolve())]}), "utf-8")
+plain = work / "plain"
+plain.mkdir()
+with App(exe, data, plain, shots=work, trust=False) as app:
+    time.sleep(2)
+    c.ok("信頼したフォルダーの下は聞かない", not app.state()["dialog"], app.state()["dialog"])
+with App(exe, data, proj, shots=work, trust=False) as app:
+    asked(app)
+    app.ask("dialog", button=0)
+    app.wait("確認が閉じる", lambda st: not st["dialog"], 10)
+    c.ok("信頼したフォルダーの下でも、リポジトリは聞く", trusted() == [str(work.resolve())], trusted())
+
 c.finish()

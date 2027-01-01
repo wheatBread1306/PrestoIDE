@@ -122,6 +122,8 @@ private:
         vh.host = kVirtualHost;
         vh.root = path_.parent_path();
         vh.noStore = true;
+        vh.allowDotNames = true;  // 開いたファイル自身が "." で始まることもある。ページはアプリが作ったもの
+        vh.contentSecurityPolicy = "sandbox";  // SVG を直接開かれても、中のスクリプトは動かさない
         return vh;
     }
 

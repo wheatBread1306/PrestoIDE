@@ -36,6 +36,11 @@ foreach(t scintilla lexilla vterm md4c)
   target_compile_options(${t} PRIVATE /W0 /utf-8)
 endforeach()
 
+# ---- 攻撃への備え。ここより後の自作の exe と DLL、ライブラリすべてに効く (上の同梱ライブラリには効かない) ----
+# Control Flow Guard、CET のシャドウ スタック、アドレスの無作為化 (64 ビット全体)
+add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/guard:cf>)
+add_link_options(/guard:cf /CETCOMPAT /DYNAMICBASE /HIGHENTROPYVA)
+
 # ---- 自作部分。フォルダにファイルを足せば自動で入る ----
 function(editor_module name)
   file(GLOB srcs CONFIGURE_DEPENDS src/${name}/*.cpp src/${name}/*.h)
@@ -72,6 +77,11 @@ file(GLOB APP_SRC CONFIGURE_DEPENDS src/app/*.cpp src/ui/*.cpp src/editor/*.cpp 
 if(APP_SRC)
 add_executable(PrestoIDE WIN32 ${APP_SRC})
 target_include_directories(PrestoIDE PRIVATE src res)
+# GUI の確認が使うテスト用の窓口 (src/app/test_server.cpp)。配る exe は OFF で作る (scripts/package.ps1)
+option(PRESTO_TEST_HOOKS "Build the WM_COPYDATA test channel used by tests/gui" ON)
+if(PRESTO_TEST_HOOKS)
+  target_compile_definitions(PrestoIDE PRIVATE PRESTO_TEST_HOOKS)
+endif()
 target_include_directories(PrestoIDE SYSTEM PRIVATE "${WEBVIEW2_INCLUDE}")
 target_compile_options(PrestoIDE PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8 /W4 /WX /permissive->)
 target_link_libraries(PrestoIDE PRIVATE asm lsp dap terminal mcp scintilla lexilla md4c "${WEBVIEW2_LIB}" d2d1 dwrite comctl32 comdlg32 dwmapi uxtheme shell32 shlwapi version ole32 oleaut32 advapi32)
@@ -89,33 +99,72 @@ foreach(t probe PrestoIDE)
   endif()
 endforeach()
 
+# ---- プラグイン。plugins/<名前>/CMakeLists.txt があれば足す。どのフォルダーを消しても、残りはビルドできる ----
+# プラグインは自分のフォルダーと sdk/ だけを使う。exe はビルド先の直下に出す (package.ps1 とテストがそこを見る)
+# (ビルド先の plugins/ は package.ps1 が同梱の形に作り直すので、CMake の作業用は別の名前にする)
+file(GLOB PLUGIN_LISTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/plugins/*/CMakeLists.txt)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+foreach(list ${PLUGIN_LISTS})
+  get_filename_component(dir ${list} DIRECTORY)
+  get_filename_component(name ${dir} NAME)
+  add_subdirectory(${dir} ${CMAKE_BINARY_DIR}/_plugins/${name})
+endforeach()
+unset(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+
 # ---- テスト。tests/<名前>_test.cpp が 1 つの exe になる ----
 enable_testing()
 file(GLOB TEST_SRC CONFIGURE_DEPENDS tests/*_test.cpp)
 foreach(src ${TEST_SRC})
   get_filename_component(t ${src} NAME_WE)
+  # プラグインのテストは、そのフォルダーがなければ作らない
+  set(needs "")
+  if(t MATCHES "^(.+)_plugin_test$")
+    set(needs ${CMAKE_MATCH_1})
+  endif()
+  if(t STREQUAL "kotlin_plugin_test")  # Kotlin のビルドは java プラグインの対象を使う
+    list(APPEND needs java)
+  elseif(t STREQUAL "dsp_measure_test")
+    set(needs dsp-scope)
+  endif()
+  set(skip FALSE)
+  foreach(plugin ${needs})
+    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/plugins/${plugin}/plugin.json)
+      set(skip TRUE)
+    endif()
+  endforeach()
+  if(skip)
+    continue()
+  endif()
   add_executable(${t} ${src})
   target_include_directories(${t} PRIVATE third_party/doctest/doctest)
   target_compile_options(${t} PRIVATE /utf-8 /W4 /permissive-)
-  if(t STREQUAL "glsl_plugin_test")  # プラグインの純粋な部分も試す
-    target_include_directories(${t} PRIVATE sdk)
-  endif()
+  target_include_directories(${t} PRIVATE sdk)  # プラグインの純粋な部分も試す
   target_compile_definitions(${t} PRIVATE TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data")
   target_link_libraries(${t} PRIVATE asm lsp dap terminal mcp md4c)
   add_test(NAME ${t} COMMAND ${t})
   if(t STREQUAL "ui_widgets_test")  # 描画の時間を測るので、ほかと並べて動かさない
     set_tests_properties(${t} PROPERTIES RUN_SERIAL TRUE)
   endif()
+  if(t STREQUAL "preview_js_test")  # プレビューのページの JavaScript は、WebView2 で走らせる
+    target_include_directories(${t} PRIVATE src)
+    target_include_directories(${t} SYSTEM PRIVATE "${WEBVIEW2_INCLUDE}")
+    target_link_libraries(${t} PRIVATE "${WEBVIEW2_LIB}" ole32 oleaut32 user32 shlwapi version advapi32)
+    set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   if(t STREQUAL "vtune_plugin_test")
-    target_include_directories(${t} PRIVATE sdk plugins/vtune)
+    target_include_directories(${t} PRIVATE plugins/vtune)
+  endif()
+  if(t STREQUAL "hlsl_plugin_test" AND TARGET hlsl_check)  # 子 (--compile) を実物の DXC で試す
+    add_dependencies(${t} hlsl_check)
+    target_compile_definitions(${t} PRIVATE "HLSL_CHECK_EXE=\"$<TARGET_FILE:hlsl_check>\"" "TOOLS_DIR=\"${CMAKE_SOURCE_DIR}/tools\"")
   endif()
   if(t STREQUAL "ui_diff_view_test")
     target_link_libraries(${t} PRIVATE scintilla lexilla)
   endif()
   if(t STREQUAL "dsp_measure_test")
-    target_include_directories(${t} PRIVATE sdk plugins/dsp-scope)
+    target_include_directories(${t} PRIVATE plugins/dsp-scope)
     # 読み込みテスト用の DLL (ABI 1、ABI 2 のステレオとモノラル、見本)
-    foreach(fx abi1_fixture abi2_stereo_fixture abi2_mono_fixture abi2_comp_fixture abi2_broken_fixture)
+    foreach(fx abi1_fixture abi2_stereo_fixture abi2_mono_fixture abi2_comp_fixture abi2_broken_fixture abi2_hostile_fixture)
       add_library(dsp_${fx} SHARED tests/dsp_fixtures/${fx}.cpp)
       target_include_directories(dsp_${fx} PRIVATE sdk)
       target_compile_options(dsp_${fx} PRIVATE /utf-8 /W4 /WX /permissive-)
@@ -132,10 +181,21 @@ foreach(src ${TEST_SRC})
       "FIXTURE_ABI2_MONO_DLL=\"$<TARGET_FILE:dsp_abi2_mono_fixture>\""
       "FIXTURE_ABI2_COMP_DLL=\"$<TARGET_FILE:dsp_abi2_comp_fixture>\""
       "FIXTURE_ABI2_BROKEN_DLL=\"$<TARGET_FILE:dsp_abi2_broken_fixture>\""
+      "FIXTURE_ABI2_HOSTILE_DLL=\"$<TARGET_FILE:dsp_abi2_hostile_fixture>\""
       "FIXTURE_VST3_GAIN=\"$<TARGET_FILE:vst3_gain_fixture>\""
       "SAMPLE_BIQUAD_DLL=\"$<TARGET_FILE:dsp_sample_biquad>\"")
   endif()
 endforeach()
+
+# テスト用の VST3 プラグイン (dsp-scope の下の VST3 SDK を使う)
+if(TARGET vst3sdk_plugin)
+  set(VST3 ${CMAKE_SOURCE_DIR}/third_party/vst3sdk)
+  add_library(vst3_gain_fixture MODULE tests/dsp_fixtures/vst3_gain/gain_plugin.cpp ${VST3}/public.sdk/source/main/dllmain.cpp)
+  set_target_properties(vst3_gain_fixture PROPERTIES PREFIX "" SUFFIX ".vst3" OUTPUT_NAME "gain_fixture")
+  target_link_libraries(vst3_gain_fixture PRIVATE vst3sdk_plugin user32 gdi32)
+  target_compile_options(vst3_gain_fixture PRIVATE /utf-8 /W4 /WX /permissive- /wd4100)
+  set_source_files_properties(${VST3}/public.sdk/source/main/dllmain.cpp PROPERTIES COMPILE_OPTIONS "/w")
+endif()
 
 # 見本プラグイン (テスト用)
 if(EXISTS ${CMAKE_SOURCE_DIR}/samples/plugin-hello/main.cpp)
@@ -144,124 +204,6 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/samples/plugin-hello/main.cpp)
   target_compile_options(plugin_hello PRIVATE /utf-8 /W4 /WX /permissive-)
   target_link_libraries(plugin_hello PRIVATE user32 gdi32)
 endif()
-
-# VST3 SDK (MIT。third_party/vst3sdk)。警告はこのソースだけ /W4 /WX を外す (自作部分は /W4 /WX のまま)
-set(VST3 ${CMAKE_SOURCE_DIR}/third_party/vst3sdk)
-set(VST3_DEFS "$<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE=1>")
-# ホストにもプラグインにも要る部分 (インターフェースの定義、基底クラス)
-add_library(vst3sdk_base STATIC
-  ${VST3}/pluginterfaces/base/conststringtable.cpp ${VST3}/pluginterfaces/base/coreiids.cpp
-  ${VST3}/pluginterfaces/base/funknown.cpp ${VST3}/pluginterfaces/base/ustring.cpp
-  ${VST3}/base/source/baseiids.cpp ${VST3}/base/source/fbuffer.cpp ${VST3}/base/source/fdebug.cpp
-  ${VST3}/base/source/fobject.cpp ${VST3}/base/source/fstreamer.cpp ${VST3}/base/source/fstring.cpp ${VST3}/base/source/updatehandler.cpp
-  ${VST3}/base/thread/source/fcondition.cpp ${VST3}/base/thread/source/flock.cpp
-  ${VST3}/public.sdk/source/vst/vstinitiids.cpp ${VST3}/public.sdk/source/common/commoniids.cpp
-  ${VST3}/public.sdk/source/common/memorystream.cpp)
-# ホスト側 (dsp_scope に入る)
-add_library(vst3sdk_host STATIC
-  ${VST3}/public.sdk/source/vst/hosting/hostclasses.cpp ${VST3}/public.sdk/source/vst/hosting/parameterchanges.cpp
-  ${VST3}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp ${VST3}/public.sdk/source/vst/utility/stringconvert.cpp ${VST3}/public.sdk/source/common/commonstringconvert.cpp
-  ${VST3}/public.sdk/source/common/threadchecker_win32.cpp)
-target_link_libraries(vst3sdk_host PUBLIC vst3sdk_base)
-# テスト用の VST3 プラグインを作る側
-add_library(vst3sdk_plugin STATIC
-  ${VST3}/public.sdk/source/vst/vstaudioeffect.cpp ${VST3}/public.sdk/source/vst/vstbus.cpp
-  ${VST3}/public.sdk/source/vst/vstcomponent.cpp ${VST3}/public.sdk/source/vst/vstcomponentbase.cpp
-  ${VST3}/public.sdk/source/vst/vsteditcontroller.cpp ${VST3}/public.sdk/source/vst/vstparameters.cpp
-  ${VST3}/public.sdk/source/common/pluginview.cpp ${VST3}/public.sdk/source/main/pluginfactory.cpp
-  ${VST3}/public.sdk/source/main/moduleinit.cpp)
-target_link_libraries(vst3sdk_plugin PUBLIC vst3sdk_base)
-foreach(l vst3sdk_base vst3sdk_host vst3sdk_plugin)
-  target_include_directories(${l} PUBLIC ${VST3})
-  target_compile_definitions(${l} PUBLIC ${VST3_DEFS})
-  target_compile_options(${l} PRIVATE /utf-8 /w)
-endforeach()
-# 自作のコードからは、SDK のヘッダーの警告を出さない
-target_compile_options(vst3sdk_base INTERFACE /external:I${VST3} /external:W0)
-
-# テスト用の VST3 プラグイン (ゲインと R の遅延)。SDK の CMake は使わず、.vst3 の名前の DLL として出す
-add_library(vst3_gain_fixture MODULE tests/dsp_fixtures/vst3_gain/gain_plugin.cpp ${VST3}/public.sdk/source/main/dllmain.cpp)
-set_target_properties(vst3_gain_fixture PROPERTIES PREFIX "" SUFFIX ".vst3" OUTPUT_NAME "gain_fixture")
-target_link_libraries(vst3_gain_fixture PRIVATE vst3sdk_plugin user32 gdi32)
-target_compile_options(vst3_gain_fixture PRIVATE /utf-8 /W4 /WX /permissive- /wd4100)
-set_source_files_properties(${VST3}/public.sdk/source/main/dllmain.cpp PROPERTIES COMPILE_OPTIONS "/w")
-
-# DSP スコープ プラグイン
-if(EXISTS ${CMAKE_SOURCE_DIR}/plugins/dsp-scope/main.cpp)
-  add_executable(dsp_scope WIN32 plugins/dsp-scope/main.cpp)
-  target_include_directories(dsp_scope PRIVATE sdk plugins/dsp-scope)
-  target_compile_options(dsp_scope PRIVATE /utf-8 /W4 /WX /permissive-)
-  target_link_libraries(dsp_scope PRIVATE d2d1 dwrite user32 gdi32 ole32 shell32 vst3sdk_host)
-endif()
-
-# 言語の実行環境の起動役。web プラグインが plugins/web/bin/node-launch.exe として同梱する。
-# 探し方は言語ごとにプラグイン側が持つ（本体は知らない）。python 用は同じ launcher.cpp に find を足して作る
-add_executable(node_launch plugins/runtime-launcher/node_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(node_launch PROPERTIES OUTPUT_NAME "node-launch")
-target_compile_options(node_launch PRIVATE /utf-8 /W4 /WX /permissive-)
-
-# python プラグインが plugins/python/bin/python-launch.exe として同梱する Python の起動役
-add_executable(python_launch plugins/runtime-launcher/python_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(python_launch PROPERTIES OUTPUT_NAME "python-launch")
-target_compile_options(python_launch PRIVATE /utf-8 /W4 /WX /permissive-)
-
-# csharp プラグインが plugins/csharp/bin/csharp-launch.exe として同梱する .NET の起動役と、実行の対象を返す csharp-targets.exe
-add_executable(csharp_launch plugins/runtime-launcher/csharp_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(csharp_launch PROPERTIES OUTPUT_NAME "csharp-launch")
-target_compile_options(csharp_launch PRIVATE /utf-8 /W4 /WX /permissive-)
-add_executable(csharp_targets plugins/csharp/targets.cpp)
-set_target_properties(csharp_targets PROPERTIES OUTPUT_NAME "csharp-targets")
-target_compile_options(csharp_targets PRIVATE /utf-8 /W4 /WX /permissive-)
-
-# go プラグインが plugins/go/bin/go-launch.exe として同梱する Go の起動役と、実行の対象を返す go-targets.exe
-add_executable(go_launch plugins/runtime-launcher/go_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(go_launch PROPERTIES OUTPUT_NAME "go-launch")
-target_compile_options(go_launch PRIVATE /utf-8 /W4 /WX /permissive-)
-add_executable(go_targets plugins/go/targets.cpp)
-set_target_properties(go_targets PROPERTIES OUTPUT_NAME "go-targets")
-target_compile_options(go_targets PRIVATE /utf-8 /W4 /WX /permissive-)
-
-# zig プラグインが plugins/zig/bin/zig-launch.exe として同梱する Zig の起動役と、実行の対象を返す zig-targets.exe
-add_executable(zig_launch plugins/runtime-launcher/zig_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(zig_launch PROPERTIES OUTPUT_NAME "zig-launch")
-target_compile_options(zig_launch PRIVATE /utf-8 /W4 /WX /permissive-)
-add_executable(zig_targets plugins/zig/targets.cpp)
-set_target_properties(zig_targets PROPERTIES OUTPUT_NAME "zig-targets")
-target_compile_options(zig_targets PRIVATE /utf-8 /W4 /WX /permissive-)
-
-# hlsl プラグイン: DXC で調べた誤りを診断として返す小さな言語サーバー。plugins/hlsl/bin/hlsl-check.exe として、dxc.exe の隣に同梱する
-add_executable(hlsl_check plugins/hlsl/main.cpp)
-set_target_properties(hlsl_check PROPERTIES OUTPUT_NAME "hlsl-check")
-target_compile_options(hlsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
-target_link_libraries(hlsl_check PRIVATE rpc)
-
-# glsl プラグイン: glslang で調べた誤りを診断として返す言語サーバー。plugins/glsl/bin/glsl-check.exe として、glslang.exe の隣に同梱する
-if(EXISTS ${CMAKE_SOURCE_DIR}/plugins/glsl/main.cpp)
-  add_executable(glsl_check plugins/glsl/main.cpp)
-  set_target_properties(glsl_check PROPERTIES OUTPUT_NAME "glsl-check")
-  target_include_directories(glsl_check PRIVATE sdk)
-  target_compile_options(glsl_check PRIVATE /utf-8 /W4 /WX /permissive-)
-endif()
-
-# java プラグイン: JDK の起動役 java-launch.exe、対象を返す java-targets.exe、JDT.LS と java-debug をつなぐ java-bridge.exe。plugins/java/bin に同梱する
-add_executable(java_launch plugins/runtime-launcher/java_launch.cpp plugins/runtime-launcher/launcher.cpp)
-set_target_properties(java_launch PROPERTIES OUTPUT_NAME "java-launch")
-add_executable(java_targets plugins/java/targets.cpp)
-set_target_properties(java_targets PROPERTIES OUTPUT_NAME "java-targets")
-add_executable(java_bridge plugins/java/bridge.cpp)
-set_target_properties(java_bridge PROPERTIES OUTPUT_NAME "java-bridge")
-target_link_libraries(java_bridge PRIVATE rpc ws2_32)
-foreach(t java_launch java_targets java_bridge)
-  target_compile_options(${t} PRIVATE /utf-8 /W4 /WX /permissive-)
-endforeach()
-
-# vtune プラグイン: ビルドした exe を Intel VTune Profiler で計測する。plugins/vtune/bin/presto-vtune.exe として同梱する
-add_executable(presto_vtune WIN32 plugins/vtune/main.cpp)
-set_target_properties(presto_vtune PROPERTIES OUTPUT_NAME "presto-vtune")
-target_include_directories(presto_vtune PRIVATE sdk plugins/vtune)
-target_include_directories(presto_vtune SYSTEM PRIVATE "${WEBVIEW2_INCLUDE}")
-target_compile_options(presto_vtune PRIVATE /utf-8 /W4 /WX /permissive-)
-target_link_libraries(presto_vtune PRIVATE "${WEBVIEW2_LIB}" user32 shell32 ole32 oleaut32 advapi32 version shlwapi)
 
 # ターミナル部品だけを手で触るためのウィンドウ
 if(EXISTS ${CMAKE_SOURCE_DIR}/tests/manual/terminal_window.cpp)

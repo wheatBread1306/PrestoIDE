@@ -7,13 +7,16 @@
 #include <string_view>
 #include <vector>
 
-#include "core/files.h"
-#include "core/json.h"
-#include "core/text.h"
+#include "include_guard.h"
+#include "presto_plugin.h"
+#include "presto_text.h"
 
 namespace hlsl {
 
 namespace fs = std::filesystem;
+
+// 取り込みを断ったときに、その中身として DXC に読ませる印 (compile.h)
+inline constexpr std::string_view kRefusedInclude = "presto-remote-include";
 
 struct Diag {
     int line = 0, col = 0;  // 0 始まり。col はバイト数
@@ -28,12 +31,14 @@ inline bool isChecked(const fs::path& file) {
     return e == L".hlsl" || e == L".fx";
 }
 
-// ファイルのフォルダーから root まで上に探した dxc_flags.txt。1 行に 1 つの引数、# で始まる行は注釈。なければ空
+// ファイルのフォルダーから root まで上に探した dxc_flags.txt。1 行に 1 つの引数、# で始まる行は注釈。なければ空。
+// ネットワークを指すリンクになっているものは、開かずに飛ばす
 inline fs::path findFlagsFile(const fs::path& file, const fs::path& root) {
     std::error_code ec;
+    const std::wstring share = shareOf(file.native());
     for (fs::path dir = file.parent_path(); !dir.empty(); dir = dir.parent_path()) {
-        if (fs::is_regular_file(dir / L"dxc_flags.txt", ec)) return dir / L"dxc_flags.txt";
-        if (root.empty() || core::samePath(dir, root) || dir == dir.root_path()) break;
+        if (safeToOpen((dir / L"dxc_flags.txt").native(), share) && fs::is_regular_file(dir / L"dxc_flags.txt", ec)) return dir / L"dxc_flags.txt";
+        if (root.empty() || presto::samePath(dir, root) || dir == dir.root_path()) break;
     }
     return {};
 }
@@ -48,7 +53,7 @@ inline std::vector<std::wstring> parseFlags(std::string_view text) {
         const size_t a = line.find_first_not_of(" \t\r");
         if (a == std::string_view::npos || line[a] == '#') continue;
         line = line.substr(a, line.find_last_not_of(" \t\r") - a + 1);
-        out.push_back(core::toWide(line));
+        out.push_back(presto::toWide(line));
     }
     return out;
 }
@@ -89,13 +94,6 @@ inline Filtered filterFlags(const std::vector<std::wstring>& lines) {
     static constexpr std::wstring_view kDropped[] = {L"Fc", L"Fd", L"Fe", L"Fh", L"Fi", L"Fo", L"Fre", L"Frs", L"Fsh", L"MF", L"Vn",
                                                      L"encoding", L"getprivate", L"setprivate", L"setrootsignature",
                                                      L"verifyrootsignature", L"validator-version"};
-    // 共有フォルダーとデバイス (\\server、//server、\\?\、\\.\、\??\)。ファイルに触る前に文字だけで調べる
-    const auto remote = [](std::wstring_view path) {
-        path.remove_prefix(std::min(path.find_first_not_of(L" \t\""), path.size()));
-        const auto sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
-        return (path.size() >= 2 && sep(path[0]) && sep(path[1])) || (path.size() >= 3 && sep(path[0]) && path[1] == L'?' && path[2] == L'?');
-    };
-
     Filtered out;
     const auto ignore = [&out](std::wstring item) {
         if (std::ranges::find(out.ignored, item) == out.ignored.end()) out.ignored.push_back(std::move(item));
@@ -117,7 +115,7 @@ inline Filtered filterFlags(const std::vector<std::wstring>& lines) {
         const std::wstring_view head = name.substr(0, space);
         if (const auto v = std::ranges::find(kValued, head, &Valued::name); v != std::end(kValued)) {
             if (space != std::wstring_view::npos) {
-                if (v->count == 1 && !(head == L"I" && remote(name.substr(space)))) out.flags.push_back(line);
+                if (v->count == 1 && !(head == L"I" && remotePrefix(name.substr(space)))) out.flags.push_back(line);
                 else ignore(line);
                 continue;
             }
@@ -125,7 +123,7 @@ inline Filtered filterFlags(const std::vector<std::wstring>& lines) {
             bool ok = count == v->count;
             for (size_t k = 1; k <= count; ++k) {
                 const std::wstring& value = lines[i + k];
-                if (value.starts_with(L'-') || value.starts_with(L'@') || (head == L"I" ? remote(value) : value.starts_with(L'/'))) ok = false;
+                if (value.starts_with(L'-') || value.starts_with(L'@') || (head == L"I" ? remotePrefix(value) : value.starts_with(L'/'))) ok = false;
             }
             if (ok) out.flags.insert(out.flags.end(), lines.begin() + i, lines.begin() + i + count + 1);
             else ignore(head == L"I" && count == 1 ? line + L" " + lines[i + 1] : line);
@@ -133,7 +131,7 @@ inline Filtered filterFlags(const std::vector<std::wstring>& lines) {
             continue;
         }
         const auto joined = std::ranges::find_if(kJoined, [name](std::wstring_view p) { return name.size() > p.size() && name.starts_with(p); });
-        if (joined != std::end(kJoined) && !(*joined == L"I" && remote(name.substr(1)))) {
+        if (joined != std::end(kJoined) && !(*joined == L"I" && remotePrefix(name.substr(1)))) {
             out.flags.push_back(line);
             continue;
         }
@@ -156,7 +154,7 @@ inline constexpr size_t kMaxFlagsBytes = 64 * 1024;
 inline Flags loadFlags(const fs::path& path) {
     std::error_code ec;
     if (const auto size = fs::file_size(path, ec); !ec && size > kMaxFlagsBytes) return {{}, "dxc_flags.txt は大きすぎるので使いません (64 KiB まで)"};
-    const auto text = core::readFile(path);
+    const auto text = presto::readFile(path);
     if (!text) return {};
     Filtered f = filterFlags(parseFlags(*text));
     Flags out{std::move(f.flags), {}};
@@ -167,7 +165,7 @@ inline Flags loadFlags(const fs::path& path) {
     for (size_t i = 0; i < std::min(f.ignored.size(), kShown); ++i) {
         std::wstring item = f.ignored[i];
         if (item.size() > kLength) item = item.substr(0, kLength) + L"...";
-        out.warning += (i ? "、" : "") + core::toUtf8(item);
+        out.warning += (i ? "、" : "") + presto::toUtf8(item);
     }
     if (f.ignored.size() > kShown) out.warning += " ほか " + std::to_string(f.ignored.size() - kShown) + " 個";
     out.warning += " は無視しました (検査に使うオプションと手元のフォルダーだけを渡します)";
@@ -182,7 +180,14 @@ inline std::vector<std::wstring> arguments(const fs::path& file, const fs::path&
         // ライブラリとして調べる: エントリーポイントの名前とシェーダーの種類を聞かなくても、すべての関数の誤りが見つかる
         out.insert(out.end(), {L"-T", L"lib_6_8", L"-Wno-misplaced-attributes", L"-Wno-effects-syntax"});
     }
-    out.insert(out.end(), flags.begin(), flags.end());
+    // SPIR-V のデバッグ情報は、#line が指すファイルを取り込みの仕組みを通さずに読む (ネットワークのパスも)。
+    // 診断には要らないので渡さない
+    const bool spirv = std::ranges::any_of(flags, [](const std::wstring& f) { return f == L"-spirv" || f == L"/spirv"; });
+    for (const std::wstring& f : flags) {
+        const std::wstring_view name = std::wstring_view(f).substr(f.empty() ? 0 : 1);
+        if (spirv && (name == L"Zi" || name == L"Qembed_debug" || name.starts_with(L"fspv-debug="))) continue;
+        out.push_back(f);
+    }
     out.push_back(source.wstring());
     return out;
 }
@@ -230,30 +235,44 @@ inline std::vector<Diag> parseOutput(std::string_view text, const fs::path& sour
         if (line.starts_with(kFrom)) {
             line.remove_prefix(kFrom.size());
             if (line.ends_with(':')) line.remove_suffix(1);
-            if (const size_t colon = line.rfind(':'); colon != std::string_view::npos && core::samePath(core::pathFromUtf8(line.substr(0, colon)), source))
+            if (const size_t colon = line.rfind(':'); colon != std::string_view::npos && presto::samePath(presto::pathFromUtf8(line.substr(0, colon)), source))
                 std::from_chars(line.data() + colon + 1, line.data() + line.size(), includeLine);
             continue;
         }
         Located d;
         if (!parseLocated(line, d)) continue;
-        const fs::path where = core::pathFromUtf8(d.path);
-        if (core::samePath(where, source)) {
+        // 断った取り込み。中身の代わりの #error か、DXC が自分で相対パスに読み替えて「無い」と言ったもの
+        constexpr std::string_view kRefused = "ネットワークやデバイスのパスは取り込めません: ";
+        if (d.message.starts_with(kRefusedInclude)) {
+            std::string_view name = d.path;
+            if (name.starts_with("./") || name.starts_with(".\\")) name.remove_prefix(2);
+            d.message = std::string(kRefused) + std::string(name);
+            if (includeLine > 0) out.push_back({includeLine - 1, 0, 1, d.message});
+            includeLine = 0;
+            continue;
+        }
+        if (constexpr std::string_view kEnd = "' file not found"; d.message.starts_with('\'') && d.message.ends_with(kEnd)) {
+            const std::string name = d.message.substr(1, d.message.size() - 1 - kEnd.size());
+            if (remotePrefix(presto::toWide(name))) d.message = std::string(kRefused) + name;
+        }
+        const fs::path where = presto::pathFromUtf8(d.path);
+        if (presto::samePath(where, source)) {
             out.push_back({std::max(d.line - 1, 0), std::max(d.col - 1, 0), d.severity, d.message});
             includeLine = 0;
         } else if (includeLine > 0 && d.severity == 1) {
-            out.push_back({includeLine - 1, 0, 1, core::pathUtf8(where.filename()) + ":" + std::to_string(d.line) + ": " + d.message});
+            out.push_back({includeLine - 1, 0, 1, presto::pathUtf8(where.filename()) + ":" + std::to_string(d.line) + ": " + d.message});
         }
     }
     return out;
 }
 
-inline json::Value toLsp(const std::vector<Diag>& list) {
-    json::Value out = json::Value::makeArray();
+inline presto::Json toLsp(const std::vector<Diag>& list) {
+    presto::Json out = presto::Json::makeArray();
     for (const auto& d : list) {
-        const auto pos = [&](int col) { return json::Value::makeObject().set("line", d.line).set("character", col); };
-        auto range = json::Value::makeObject();
+        const auto pos = [&](int col) { return presto::Json::makeObject().set("line", d.line).set("character", col); };
+        auto range = presto::Json::makeObject();
         range.set("start", pos(d.col)).set("end", pos(d.col + 1));
-        auto item = json::Value::makeObject();
+        auto item = presto::Json::makeObject();
         item.set("range", std::move(range)).set("severity", d.severity).set("source", "dxc").set("message", d.message);
         out.push(std::move(item));
     }

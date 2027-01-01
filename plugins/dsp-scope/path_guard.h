@@ -3,6 +3,7 @@
 // - UNC とデバイスのパスは、ファイルに触る前に断る (名前を書くだけで NTLM の資格情報が送られることがある)
 // - リンクとジャンクションは、たどらずに行き先を読んでから進む (行き先がネットワークなら、そこで断る)
 // - 読み込むプラグインは、許したフォルダーの中のものだけ (LoadLibrary はそのコードを動かす)
+// - WAV の読み書きも同じ。書くのは起動したフォルダーと --allow の中だけで (標準の VST3 フォルダーは除く)、リンクを通して書かない
 #pragma once
 
 #ifndef NOMINMAX
@@ -265,27 +266,91 @@ public:
         // ドライブの直下、Windows の中、この exe のフォルダーで起動されたときは、カレントディレクトリを許さない
         if (resolveFolder(cwd_, dir) && dir.size() > 3 && !isInside(dir, windows) && !(isInside(dir, exe) && isInside(exe, dir))) {
             folders_.push_back(dir);
+            writable_.push_back(dir);
         }
         for (const GUID* id : {&FOLDERID_ProgramFilesCommon, &FOLDERID_UserProgramFilesCommon}) {
             const std::wstring base = knownFolder(*id);
             if (!base.empty() && resolveFolder(base + L"\\VST3", dir)) folders_.push_back(dir);
         }
         for (const auto& a : allow) {
-            if (resolveFolder(a, dir)) folders_.push_back(dir);
-            else rejected_.push_back(a);
+            if (resolveFolder(a, dir)) {
+                folders_.push_back(dir);
+                writable_.push_back(dir);
+            } else {
+                rejected_.push_back(a);
+            }
         }
     }
 
     const std::vector<std::wstring>& folders() const { return folders_; }
     const std::vector<std::wstring>& rejected() const { return rejected_; }  // 使えなかった --allow
 
-    // 読み書きするファイル (WAV)。場所は限らないが、ネットワークとデバイスは断る
+    // 文字列とリンクの検査だけ (場所は限らない)。ネットワークとデバイスは断る
     bool file(const std::string& path, std::wstring& out, std::string& err) const {
         return toDrivePath(widen(path), cwd_, out, err) && followLinks(out, err);
     }
 
+    // 読む WAV。読み込むプラグインと同じフォルダーの中だけ
+    bool wavInput(const std::string& path, std::wstring& out, std::string& err) const {
+        if (!local(path, out, err)) return false;
+        return isInsideAny(out, folders_) || refuse("WAV files can be read only from", folders_, err);
+    }
+
+    // 書く WAV。起動したフォルダーと --allow の中の、.wav の名前だけ。途中にリンクがあれば断る
+    // (許したフォルダーそのものか、その上にあるリンクは、利用者が選んだ場所なので通す)
+    bool wavOutput(const std::string& path, std::wstring& out, std::string& err) const {
+        std::wstring given;
+        if (!local(path, out, err) || !toDrivePath(widen(path), cwd_, given, err)) return false;
+        const size_t slash = given.find_last_of(L'\\');
+        const std::wstring name = given.substr(slash + 1);
+        if (name.size() <= 4 || _wcsicmp(name.c_str() + name.size() - 4, L".wav") != 0) {
+            err = "The output file name must end with .wav";
+            return false;
+        }
+        if (writesThroughLink(given)) {
+            err = "The output path goes through a link or junction, so it is not written";
+            return false;
+        }
+        std::wstring parent = given.substr(0, slash < 3 ? 3 : slash), full;
+        if (!followLinks(parent, err)) return false;
+        if (!finalPath(parent, full)) {
+            err = "The output folder does not exist";
+            return false;
+        }
+        if (full.back() == L'\\') full.pop_back();
+        out = full + L"\\" + name;
+        return isInsideAny(out, writable_) || refuse("WAV files can be written only to", writable_, err);
+    }
+
+    // 作ったファイルが、本当に書いてよい場所にあるか (調べた後でフォルダーがすり替えられることがある)
+    bool writtenInside(HANDLE h) const {
+        wchar_t buf[MAX_PATH + 8]{};
+        const DWORD n = GetFinalPathNameByHandleW(h, buf, MAX_PATH + 8, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (n == 0 || n >= MAX_PATH + 8) return false;
+        std::wstring s(buf, n);
+        if (s.rfind(L"\\\\?\\", 0) == 0) s.erase(0, 4);
+        return isDrivePath(s) && isInsideAny(s, writable_);
+    }
+
     // 読み込むプラグイン。out は調べた後のパスで、これを読み込む
     bool plugin(const std::string& path, std::wstring& out, std::string& err) const {
+        if (!local(path, out, err)) return false;
+        if (!isInsideAny(out, folders_)) return refuse("Plugins can be loaded only from", folders_, err);
+        // .vst3 のフォルダーの中なら、読み込まれるのはバンドル全体 (vst3_processor.h の Module::open)
+        const std::wstring root = dsp_scope::vst3::bundleRootOf(out).wstring();
+        if (!root.empty()) {
+            if (!isInsideAny(root, folders_)) return refuse("Plugins can be loaded only from", folders_, err);
+            if (hasLinks(root)) {
+                err = "The VST3 bundle contains a link or junction, or could not be read, so it is not loaded";
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    // リンクを置き換え、ネットワークのドライブを断り、あるものは実際の長い名前にする
+    bool local(const std::string& path, std::wstring& out, std::string& err) const {
         if (!file(path, out, err)) return false;
         if (isRemoteDrive(out)) {
             err = kNetworkError;
@@ -297,20 +362,29 @@ public:
             err = "Could not check the path";
             return false;
         }
-        if (!allowed(out)) return refuse(err);
-        // .vst3 のフォルダーの中なら、読み込まれるのはバンドル全体 (vst3_processor.h の Module::open)
-        const std::wstring root = dsp_scope::vst3::bundleRootOf(out).wstring();
-        if (!root.empty()) {
-            if (!allowed(root)) return refuse(err);
-            if (hasLinks(root)) {
-                err = "The VST3 bundle contains a link or junction, or could not be read, so it is not loaded";
-                return false;
-            }
-        }
         return true;
     }
-
-private:
+    // given (local で行き先がネットワークでないと確かめた後) の途中か最後に、許したフォルダーより下へ向くリンクがあるか
+    bool writesThroughLink(const std::wstring& given) const {
+        for (size_t end = 3; end < given.size();) {
+            size_t next = given.find(L'\\', end);
+            if (next == std::wstring::npos) next = given.size();
+            std::wstring part = given.substr(0, next);
+            end = next + 1;
+            WIN32_FIND_DATAW d{};
+            const HANDLE h = FindFirstFileW(part.c_str(), &d);
+            if (h == INVALID_HANDLE_VALUE) return false;  // ここから先はまだない
+            FindClose(h);
+            if (!(d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !IsReparseTagNameSurrogate(d.dwReserved0)) continue;
+            std::wstring to;
+            std::string err;
+            if (!followLinks(part, err) || !finalPath(part, to)) return true;
+            bool above = false;
+            for (const auto& f : writable_) above = above || isInside(f, to);
+            if (!above) return true;
+        }
+        return false;
+    }
     bool resolveFolder(const std::wstring& in, std::wstring& out) const {
         std::string err;
         std::wstring p;
@@ -318,22 +392,22 @@ private:
         if (!finalPath(p, out)) out = p;  // まだないフォルダー
         return true;
     }
-    bool allowed(const std::wstring& p) const {
-        for (const auto& f : folders_) {
+    static bool isInsideAny(const std::wstring& p, const std::vector<std::wstring>& folders) {
+        for (const auto& f : folders) {
             if (isInside(p, f)) return true;
         }
         return false;
     }
-    bool refuse(std::string& err) const {
+    static bool refuse(const char* what, const std::vector<std::wstring>& folders, std::string& err) {
         std::string list;
-        for (const auto& f : folders_) list += (list.empty() ? "" : ", ") + dsp_scope::detail::wideToUtf8(f);
-        err = "Plugins can be loaded only from these folders: " + (list.empty() ? std::string("(none)") : list) +
-              ". To load from another folder, add --allow <folder> to the server's command line";
+        for (const auto& f : folders) list += (list.empty() ? "" : ", ") + dsp_scope::detail::wideToUtf8(f);
+        err = std::string(what) + " these folders: " + (list.empty() ? std::string("(none)") : list) +
+              ". To use another folder, add --allow <folder> to the server's command line";
         return false;
     }
 
     std::wstring cwd_;
-    std::vector<std::wstring> folders_, rejected_;
+    std::vector<std::wstring> folders_, writable_, rejected_;  // writable_ は folders_ から標準の VST3 フォルダーを除いたもの
 };
 
 }  // namespace scope::guard

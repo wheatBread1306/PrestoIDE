@@ -1261,7 +1261,9 @@ TEST_CASE("MCP: WAV を通して音量を出し、書き出す。既にあるフ
     std::string err;
     REQUIRE_MESSAGE(scope::writeWav(dir / L"in.wav", w, err), err);
 
-    scope::McpSession s(fixtureFolders());
+    auto folders = fixtureFolders();
+    folders.push_back(dir.wstring());  // WAV は許したフォルダーの中だけ
+    scope::McpSession s(folders);
     callMcp(s, "load", Json::makeObject().set("path", FIXTURE_VST3_GAIN), err);
     REQUIRE_MESSAGE(err.empty(), err);
     callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 0.375)), err);
@@ -1409,4 +1411,133 @@ TEST_CASE("MCP のパス: 許したフォルダーの中だけ読み込む。..�
     RemoveDirectoryW((proj / L"escape").c_str());
     RemoveDirectoryW((base / L"enter").c_str());
     fs::remove_all(base, ec);
+}
+
+TEST_CASE("MCP の WAV: 許したフォルダーの中だけ。書くのは .wav の新しいファイルで、VST3 フォルダーとリンクは通さない") {
+    using presto::Json;
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / (L"presto_dsp_wavguard_test_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    const fs::path proj = base / L"proj", outside = base / L"outside";
+    fs::create_directories(proj / L"sub", ec);
+    fs::create_directories(outside, ec);
+    REQUIRE(makeJunction(proj / L"escape", outside));
+    REQUIRE(makeJunction(proj / L"inner", proj / L"sub"));
+    REQUIRE(makeJunction(base / L"enter", proj));
+    scope::Wav w;
+    w.sampleRate = 48000;
+    w.ch.assign(1, makeSine(4800, 48000.0, 997.0, 0.1));
+    std::string err;
+    REQUIRE_MESSAGE(scope::writeWav(proj / L"in.wav", w, err), err);
+    REQUIRE_MESSAGE(scope::writeWav(outside / L"out_in.wav", w, err), err);
+    // 同じ名前があれば、調べを通った後でも上書きしない
+    CHECK_FALSE(scope::writeWav(proj / L"in.wav", w, err));
+    CHECK(err.find("exists") != std::string::npos);
+    // 作った後の確認で断ったファイルは残さない
+    CHECK_FALSE(scope::writeWav(proj / L"no.wav", w, err, [](HANDLE) { return false; }));
+    CHECK_FALSE(fs::exists(proj / L"no.wav"));
+
+    scope::McpSession s({proj.wstring(), fs::path(FIXTURE_VST3_GAIN).parent_path().wstring()});
+    callMcp(s, "load", Json::makeObject().set("path", FIXTURE_VST3_GAIN), err);
+    REQUIRE_MESSAGE(err.empty(), err);
+    const auto render = [&](const fs::path& in, const fs::path& out) {
+        callMcp(s, "render_wav", Json::makeObject().set("input", u8(in)).set("output", u8(out)), err);
+        return err;
+    };
+    CHECK(render(outside / L"out_in.wav", proj / L"a.wav").find("--allow") != std::string::npos);
+    CHECK(render(proj / L"escape" / L"out_in.wav", proj / L"a.wav").find("--allow") != std::string::npos);
+    CHECK(render(proj / L"in.wav", outside / L"a.wav").find("--allow") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L".." / L"outside" / L"a.wav").find("--allow") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L"a.txt").find(".wav") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L"a.wav.bat").find(".wav") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L"escape" / L"a.wav").find("junction") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L"inner" / L"a.wav").find("junction") != std::string::npos);
+    CHECK(render(proj / L"in.wav", proj / L"none" / L"a.wav").find("does not exist") != std::string::npos);
+    CHECK_FALSE(fs::exists(outside / L"a.wav"));
+    CHECK_FALSE(fs::exists(proj / L"sub" / L"a.wav"));
+    // 許したフォルダーへ向くリンクからは書ける
+    CHECK(render(proj / L"in.wav", base / L"enter" / L"b.WAV").empty());
+    CHECK(fs::exists(proj / L"b.WAV"));
+
+    // 標準の VST3 フォルダーは、読めても書けない
+    wchar_t common[MAX_PATH]{};
+    REQUIRE(GetEnvironmentVariableW(L"CommonProgramFiles", common, MAX_PATH) > 0);
+    const fs::path vst3 = fs::path(common) / L"VST3";
+    if (fs::is_directory(vst3, ec)) {
+        const scope::guard::PathGuard g({proj.wstring()}, proj.wstring());
+        std::wstring out;
+        CHECK(g.wavInput(u8(vst3 / L"a.wav"), out, err));
+        CHECK_FALSE(g.wavOutput(u8(vst3 / L"presto_test_a.wav"), out, err));
+        CHECK(err.find("written only") != std::string::npos);
+    }
+
+    for (const wchar_t* link : {L"proj\\escape", L"proj\\inner", L"enter"}) RemoveDirectoryW((base / link).c_str());
+    fs::remove_all(base, ec);
+}
+
+TEST_CASE("作業フォルダー: 前からあるものやリンクは使い回さず、掃除はリンクの行き先を消さない") {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / (L"presto_dsp_workdir_test_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    const fs::path keep = base / L"keep", temp = base / L"temp";
+    fs::create_directories(keep, ec);
+    fs::create_directories(temp / L"presto_dsp_scope_4000000001", ec);
+    REQUIRE(fs::copy_file(FIXTURE_ABI1_DLL, keep / L"keep.dll", ec));
+    REQUIRE(fs::copy_file(FIXTURE_ABI1_DLL, temp / L"presto_dsp_scope_4000000001" / L"planted.dll", ec));
+    REQUIRE(makeJunction(temp / L"presto_dsp_scope_4000000002", keep));
+
+    const fs::path a = detail::makeWorkDir(temp, 4000000001u);
+    CHECK(a.filename() == L"presto_dsp_scope_4000000001");
+    CHECK(fs::is_empty(a));
+    const fs::path b = detail::makeWorkDir(temp, 4000000002u);
+    CHECK_FALSE((GetFileAttributesW(b.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
+    CHECK(fs::is_empty(b));
+    CHECK(fs::exists(keep / L"keep.dll"));
+
+    RemoveDirectoryW(b.c_str());
+    REQUIRE(makeJunction(temp / L"presto_dsp_scope_4000000002", keep));
+    REQUIRE(makeJunction(a / L"nested", keep));
+    fs::create_directories(temp / L"presto_dsp_scope_9999999999-1", ec);
+    detail::cleanupOrphanWorkDirs(temp);
+    CHECK(fs::is_empty(temp));
+    CHECK(fs::exists(keep / L"keep.dll"));
+    fs::remove_all(base, ec);
+}
+
+TEST_CASE("DLL の値を信じない: UTF-8 でない名前、大きすぎる遅延、無限大の範囲") {
+    DllProcessor p;
+    std::string err;
+    REQUIRE_MESSAGE(p.load(FIXTURE_ABI2_HOSTILE_DLL, err), err);
+    REQUIRE_MESSAGE(p.prepare(48000.0, 512, 2, err), err);
+    CHECK(p.latency() == 1 << 20);
+    REQUIRE(p.params().size() == 1);
+    CHECK(p.params()[0].name == "a\xEF\xBF\xBD");  // U+FFFD
+    REQUIRE_MESSAGE(p.prepare(96000.0, 512, 2, err), err);
+    CHECK(p.params().empty());
+}
+
+TEST_CASE("WAV の上限: 大きすぎるファイル、大きすぎる標本化周波数、途中で切れたチャンク") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / (L"presto_dsp_wavlimit_test_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    scope::Wav w, o;
+    w.sampleRate = scope::kMaxWavRate + 1;
+    w.ch.assign(1, std::vector<float>(16, 0.0f));
+    std::string err;
+    REQUIRE_MESSAGE(scope::writeWav(dir / L"rate.wav", w, err), err);
+    CHECK_FALSE(scope::readWav(dir / L"rate.wav", o, err));
+    w.sampleRate = 48000;
+    REQUIRE_MESSAGE(scope::writeWav(dir / L"cut.wav", w, err), err);
+    fs::resize_file(dir / L"cut.wav", 30, ec);  // fmt の途中まで
+    CHECK_FALSE(scope::readWav(dir / L"cut.wav", o, err));
+    REQUIRE_MESSAGE(scope::writeWav(dir / L"big.wav", w, err), err);
+    fs::resize_file(dir / L"big.wav", scope::kMaxWavBytes + 1, ec);
+    REQUIRE_FALSE(ec);
+    CHECK_FALSE(scope::readWav(dir / L"big.wav", o, err));
+    CHECK(err.find("too large") != std::string::npos);
+    fs::remove_all(dir, ec);
 }

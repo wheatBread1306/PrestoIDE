@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -49,6 +51,34 @@ const dap::Variable& named(const std::vector<dap::Variable>& list, std::string_v
 }
 
 }  // namespace
+
+TEST_CASE("GenericSession: 大きすぎるメッセージは、理由を付けて終わる") {
+    dap::GenericOptions opts;
+    opts.exe = core::findOnPath(core::currentEnvironment(), L"cmd.exe");
+    // 偽のアダプター。つながりができるのを少し待ってから、大きすぎる長さを送る
+    opts.args = {L"/d", L"/c", L"ping -n 2 127.0.0.1 >nul&echo Content-Length: 900000000&echo.&ping -n 20 127.0.0.1 >nul"};
+    opts.name = "fake";
+    std::mutex m;
+    std::deque<core::Task> tasks;
+    std::optional<std::string> ended;
+    dap::Events e;
+    e.onEnded = [&](int, std::string error) { ended = std::move(error); };
+    dap::GenericSession session(opts, {}, [&](core::Task t) {
+        std::lock_guard lock(m);
+        tasks.push_back(std::move(t));
+    }, std::move(e));
+    for (int i = 0; i < 1000 && !ended; ++i) {
+        std::this_thread::sleep_for(10ms);
+        std::deque<core::Task> now;
+        {
+            std::lock_guard lock(m);
+            now.swap(tasks);
+        }
+        for (auto& t : now) t();
+    }
+    REQUIRE(ended);
+    CHECK(ended->find("64 MB") != std::string::npos);
+}
 
 TEST_CASE("GenericSession: vscode-js-debug で停止・変数・再開・終了") {
     const fs::path node = core::findOnPath(core::currentEnvironment(), L"node.exe");
@@ -163,7 +193,8 @@ TEST_CASE("GenericSession: vscode-js-debug で停止・変数・再開・終了"
     // ブレークポイントを消して再開 → 終了
     const int prevBp = bpUpdates;
     session->setBreakpoints(appJs, {});
-    REQUIRE(queue.runUntil([&] { return bpUpdates > prevBp; }, 10s));
+    // 親と子のつながりが別々に答える。親の答えだけで再開すると、子ではまだ消えていなくて、もう 1 回止まることがある
+    REQUIRE(queue.runUntil([&] { return bpUpdates >= prevBp + 2; }, 10s));
     session->resume();
     {
         const bool ok = queue.runUntil([&] { return ended > 0; }, 30s);

@@ -32,6 +32,7 @@ namespace fs = std::filesystem;
 constexpr auto kConnectLimit = 10s;
 constexpr auto kRequestLimit = 30s;
 constexpr auto kStopLimit = 2s;
+constexpr size_t kMaxChildren = 128;  // startDebugging でつなぐ子の数。アダプターが送り続けてもスレッドを増やし続けない
 
 json::Value object(std::initializer_list<std::pair<std::string_view, json::Value>> members) {
     json::Value v = json::Value::makeObject();
@@ -333,12 +334,13 @@ struct GenericSession::Impl : std::enable_shared_from_this<Impl> {
             }
             throw std::runtime_error(core::tr("対応していない要求です"));
         };
-        h.onBroken = [this, weak = std::weak_ptr<Conn>(conn)](std::string) {
+        h.onBroken = [this, weak = std::weak_ptr<Conn>(conn)](std::string reason) {
             auto c = weak.lock();
             if (!c || c->closed) return;
             if (c->isParent) {
-                endSession(-1, core::trf("{} が終了しました", opts.name));
+                endSession(-1, core::trf("{} の応答が壊れています: {}", opts.name, reason));
             } else {
+                console(core::trf("{} の応答が壊れています: {}", opts.name, reason) + "\n");
                 closeChildConn(c);
             }
         };
@@ -365,15 +367,13 @@ struct GenericSession::Impl : std::enable_shared_from_this<Impl> {
 
         conn->channel = std::make_unique<rpc::Channel>(rpc::Dialect::Dap, std::move(write), std::move(h));
 
-        {
-            std::lock_guard lock(stateMutex);
-            if (ended || stopping) return nullptr;
-            conn->id = nextConnId++;
-            conns.push_back(conn);
-            if (isParent) parentConn = conn;
-            activeConn = conn;
-        }
-
+        std::lock_guard lock(stateMutex);
+        if (ended || stopping) return nullptr;
+        conn->id = nextConnId++;
+        conns.push_back(conn);
+        if (isParent) parentConn = conn;
+        activeConn = conn;
+        // すぐ閉じられても closeChildConn が取りこぼさないように、ロックの中で始める
         if (opts.tcp && sock != INVALID_SOCKET) {
             conn->recvThread = std::thread([this, conn] { recvLoop(conn); });
         }
@@ -401,9 +401,15 @@ struct GenericSession::Impl : std::enable_shared_from_this<Impl> {
             console(std::string(core::tr("子デバッガーは TCP 接続でのみ使えます")) + "\n");
             return;
         }
+        bool tooMany = false;
         {
             std::lock_guard lock(stateMutex);
             if (ended || stopping) return;
+            tooMany = conns.size() > kMaxChildren;
+        }
+        if (tooMany) {
+            console(core::trf("子デバッガーが多すぎるので、これ以上はつなぎません (上限 {})", kMaxChildren) + "\n");
+            return;
         }
         const SOCKET sock = connectLoopback(opts.port, stopEvent, kConnectLimit);
         if (sock == INVALID_SOCKET) {
@@ -527,9 +533,12 @@ struct GenericSession::Impl : std::enable_shared_from_this<Impl> {
         {
             std::lock_guard lock(stateMutex);
             const auto it = std::find(conns.begin(), conns.end(), conn);
-            if (it != conns.end()) conns.erase(it);
+            if (it != conns.end()) {
+                conns.erase(it);
+                // shutdown() が先に conns を引き取っていたら、スレッドはそちらで待つ (ここで移すと待つ人がいなくなる)
+                if (conn->recvThread.joinable()) retiredThreads.push_back(std::move(conn->recvThread));
+            }
             for (auto& [key, f] : files) f.answers.erase(conn->id);  // 閉じた子の答えで「確認済み」を残さない
-            if (conn->recvThread.joinable()) retiredThreads.push_back(std::move(conn->recvThread));
             if (activeConn == conn) {
                 std::shared_ptr<Conn> fallback = parentConn;
                 for (auto rit = conns.rbegin(); rit != conns.rend(); ++rit) {

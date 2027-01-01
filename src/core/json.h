@@ -1,6 +1,7 @@
 // 最小限の JSON (読み書き)。desktop-mascot の json.h に書き出しを足したもの
 #pragma once
 #include <concepts>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,7 +46,10 @@ struct Value {
 
     std::string str(std::string_view fallback = {}) const { return isString() ? string : std::string(fallback); }
     double num(double fallback = 0) const { return isNumber() ? number : fallback; }
-    int integer(int fallback = 0) const { return isNumber() ? static_cast<int>(number) : fallback; }
+    // int に入らない数と NaN は fallback (そのまま変換すると未定義の動作になる)
+    int integer(int fallback = 0) const {
+        return isNumber() && number > -2147483649.0 && number < 2147483648.0 ? static_cast<int>(number) : fallback;
+    }
     bool truthy(bool fallback = false) const { return isBool() ? boolean : fallback; }
 
     Value& set(std::string_view key, Value v);  // Object にして代入 (同じキーは上書き)。自分を返す
@@ -59,8 +63,9 @@ struct Member {
     Value value;
 };
 
-// 失敗すると std::runtime_error (UTF-8) を投げる。入れ子は 512 段まで
-Value parse(std::string_view text);
+// 失敗すると std::runtime_error (UTF-8) を投げる。入れ子は 512 段まで、値の数は kMaxValues まで (メモリーを使い切らない)
+inline constexpr size_t kMaxValues = 10'000'000;
+Value parse(std::string_view text, size_t maxValues = kMaxValues);
 // 空白なし。2^53 未満の整数は小数点なしで書く
 std::string dump(const Value& v);
 

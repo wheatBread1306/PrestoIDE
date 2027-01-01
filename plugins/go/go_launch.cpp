@@ -1,7 +1,7 @@
 // go プラグインが同梱する Go の起動役。探す順は PATH の go.exe、環境変数 GOROOT、%ProgramFiles%\Go、%LOCALAPPDATA%\Programs\Go
 #include <filesystem>
 
-#include "launcher.h"
+#include "launcher/launcher.h"
 
 namespace {
 

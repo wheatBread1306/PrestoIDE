@@ -287,6 +287,38 @@ TEST_CASE("JSON の入れ子は 512 段まで") {
 
 // ---- 文字とパス ----
 
+TEST_CASE("JSON の値の数の上限と、int に入らない数") {
+    CHECK_NOTHROW(json::parse("[1,2,3]", 4));
+    CHECK_THROWS(json::parse("[1,2,3]", 3));
+    CHECK_THROWS(json::parse("{\"a\":{\"b\":[]}}", 2));
+    CHECK(json::Value(1e20).integer(-7) == -7);
+    CHECK(json::Value(-1e20).integer(-7) == -7);
+    CHECK(json::Value(std::numeric_limits<double>::quiet_NaN()).integer(-7) == -7);
+    CHECK(json::Value(2147483647.0).integer() == 2147483647);
+    CHECK(json::Value(-2147483648.0).integer() == -2147483647 - 1);
+}
+
+TEST_CASE("run は出力が上限を超えたら止める") {
+    const auto env = core::currentEnvironment();
+    core::ProcessOptions o;
+    o.exe = core::findOnPath(env, L"cmd.exe");
+    o.rawArgs = L"/d /c for /l %i in (0,0,1) do @echo 0123456789";  // 終わらずに出し続ける
+    const auto r = core::run(o, 60000, {}, 1000);
+    CHECK(r.tooLarge);
+    CHECK_FALSE(r.timedOut);
+    CHECK(r.out.size() == 1000);
+    o.rawArgs = L"/d /c echo ok";
+    CHECK_FALSE(core::run(o, 60000).tooLarge);
+}
+
+TEST_CASE("readFile は上限より大きいファイルを読まない") {
+    const fs::path p = fs::temp_directory_path() / (L"presto-read-limit-" + std::to_wstring(GetCurrentProcessId()));
+    std::ofstream(p, std::ios::binary) << "12345";
+    CHECK(core::readFile(p, 5) == "12345");
+    CHECK_FALSE(core::readFile(p, 4));
+    fs::remove(p);
+}
+
 TEST_CASE("文字コード") {
     CHECK(core::toWide("日本😀") == L"日本😀");
     CHECK(core::toUtf8(L"日本😀") == "日本😀");

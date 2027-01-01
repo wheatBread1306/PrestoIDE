@@ -129,6 +129,8 @@ nofrag.write_text("fn helper(x: f32) -> f32 {\n    return x * 2.0;\n}\n", "utf-8
 data = work / "data"
 wgsl = data / "plugins" / "wgsl"
 shutil.copytree(ROOT / "plugins/wgsl", wgsl, ignore=shutil.ignore_patterns("licenses"))
+for f in (ROOT / "sdk/preview").glob("shader_player.*"):
+    shutil.copy2(f, wgsl / "preview")
 (wgsl / "bin").mkdir()
 shutil.copy2(analyzer, wgsl / "bin/wgsl-analyzer.exe")
 
@@ -152,9 +154,9 @@ def run_js(app, code, path=None, timeout=10):
     args = dict(action="script", code=code)
     if path:
         args["path"] = str(path)
-    seq = app.ask("shader", **args)["seq"]
-    s = app.wait("シェーダーのスクリプト完了", lambda st: st["shader"]["scriptSeq"] >= seq and st, timeout)
-    return s["shader"]["scriptOk"], s["shader"]["scriptResult"]
+    seq = app.ask("preview", **args)["seq"]
+    s = app.wait("シェーダーのスクリプト完了", lambda st: st["preview"]["scriptSeq"] >= seq and st, timeout)
+    return s["preview"]["scriptOk"], s["preview"]["scriptResult"]
 
 
 def page_state(app, path=None):
@@ -168,7 +170,7 @@ def pixel(app, x, y, path=None):
 
 
 def tab_for(s, path):
-    return next((t for t in s["shader"]["tabs"] if same(t["path"], path)), None)
+    return next((t for t in s["preview"]["tabs"] if same(t["path"], path)), None)
 
 
 def problems_of(s, name):
@@ -178,7 +180,7 @@ def problems_of(s, name):
 def open_preview(app, path, expect_ok=True):
     app.open(path, 0, 0)
     app.wait("エディターで前面", lambda st: same(st.get("active"), path) and st, 10)
-    app.command("shader.preview")
+    app.command("preview.open")
     app.wait("プレビューのタブ", lambda st: tab_for(st, path) and tab_for(st, path)["visible"] and st, 10)
     app.wait("ページの準備", lambda st: (tab_for(st, path)["ready"] or tab_for(st, path)["failed"]) and st, 25)
     wait_until(lambda: page_state(app, path).get("failed") or page_state(app, path).get("compiles", 0) >= 1, 20)
@@ -341,15 +343,15 @@ with App(exe, data, proj, shots=work) as app:
         c.ok("緑に塗られる", got, pixel(app, 4, 4, implicit))
 
     def preview_unavailable_cases():
-        # @compute と @fragment が無いものは、タブを開かずに理由を伝える (WebGPU が無くても確認できる)
+        # @compute と @fragment が無いものは、理由を伝えてタブを残さない (WebGPU が無くても確認できる)
         for f, label in ((compute, "compute"), (nofrag, "nofrag")):
             app.open(f, 0, 0)
             app.wait("エディターで前面", lambda st, f=f: same(st.get("active"), f) and st, 10)
-            app.command("shader.preview")
-            time.sleep(0.6)
-            s = app.state()
-            c.ok(f"{label}: プレビューのタブは開かない", not tab_for(s, f), s["shader"]["tabs"])
-            text = " ".join(n["text"] for n in s["notices"] if n["id"] == "shader.preview")
+            app.command("preview.open")
+            # ページが理由を返し、開いたタブはすぐ閉じる
+            s = app.wait("理由の知らせとタブの片付け", lambda st, f=f: any(n["id"] == "preview" for n in st["notices"]) and not tab_for(st, f) and st, 25)
+            c.ok(f"{label}: プレビューのタブは残らない", not tab_for(s, f), s["preview"]["tabs"])
+            text = " ".join(n["text"] for n in s["notices"] if n["id"] == "preview")
             if label == "compute":
                 c.ok("@compute はプレビューできないと伝える", "cannot be previewed" in text or "プレビューできません" in text, text)
             else:
@@ -364,14 +366,14 @@ with App(exe, data, proj, shots=work) as app:
         time.sleep(0.5)
         app.open(ok, line_of(OK_WGSL, "vec4f(1.0, 0.0, 0.0, 1.0)"), 0)
         before = tab_for(app.state(), ok)["pushes"]
-        app.command("shader.preview")
+        app.command("preview.open")
         app.wait("プレビューが前面", lambda st: tab_for(st, ok)["visible"] and st, 10)
         c.ok("文書は未保存のまま", "let unused" in app.text() and "let unused" not in ok.read_text("utf-8"))
         # 壊れた編集は、直前の絵のままエラーを出す
         app.open(ok, line_of(OK_WGSL, "PLACEHOLDER"), 4)
         app.type(" nonsense")
         time.sleep(0.3)
-        app.command("shader.preview")
+        app.command("preview.open")
         app.wait("プレビューが前面", lambda st: tab_for(st, ok)["visible"] and st, 10)
         app.wait("ソースが届く", lambda st: tab_for(st, ok)["pushes"] > before and st, 10)
         wait_until(lambda: page_state(app, ok).get("errors"), 10)
@@ -395,7 +397,7 @@ with App(exe, data, proj, shots=work) as app:
     def close_tab():
         if not tab_for(app.state(), ok):
             return
-        app.ask("shader", action="close", path=str(ok))
+        app.ask("preview", action="close", path=str(ok))
         s = app.wait("タブが閉じる", lambda st: not tab_for(st, ok) and st, 10)
         c.ok("プレビューのタブを閉じられる", not tab_for(s, ok))
 

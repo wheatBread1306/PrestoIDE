@@ -20,6 +20,9 @@ std::string pipeNameForFolder(const std::filesystem::path& folder);
 // 持ち主が自分 (昇格した PrestoIDE が作ると Administrators) で、整合性が中以上のときだけ true。調べられなければ false
 bool isTrustedPipe(HANDLE pipe);
 
+// 1 メッセージ (1 行) の上限。超えた接続は切る。大きいファイルの差分が通る大きさにする
+inline constexpr size_t kMaxLineBytes = 64u * 1024u * 1024u;
+
 class PipeServer {
 public:
     struct Callbacks {

@@ -1,5 +1,5 @@
 ﻿; PrestoIDE のインストーラー。管理者権限を使わず、今のユーザーの中だけに入れる。PATH は変えない
-; scripts/package.ps1 から /DVERSION /DBUILD /DTOOLS /DOUT を渡して作る
+; scripts/package.ps1 から /DVERSION /DBUILD /DAPP /DTOOLS /DOUT を渡して作る (APP は、テスト用の窓口を外した PrestoIDE.exe のフォルダー)
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -80,7 +80,7 @@ Section "${NAME} 本体と道具" SecMain
   !insertmacro RemoveFiles
   SetOverwrite on
   SetOutPath "$INSTDIR"
-  File "${BUILD}\${NAME}.exe"
+  File "${APP}\${NAME}.exe"
   File "${BUILD}\probe.exe"
   SetOutPath "$INSTDIR\tools\clangd"
   File /r /x clang_rt.* "${TOOLS}\clangd\*"  ; clang_rt はプログラムに組み込むもので、clangd は使わない

@@ -334,9 +334,38 @@ private:
     size_t pos_ = 0;
 };
 
+// s[i] から始まる正しい UTF-8 の長さ。不正なら 0
+inline size_t utf8Length(std::string_view s, size_t i) {
+    const auto at = [&](size_t k) { return k < s.size() ? static_cast<unsigned char>(s[k]) : 0u; };
+    const unsigned c = at(i);
+    if (c < 0x80) return 1;
+    size_t n = 0;
+    unsigned lo = 0x80, hi = 0xBF;  // 2 バイト目の範囲
+    if (c >= 0xC2 && c <= 0xDF) n = 2;
+    else if (c >= 0xE0 && c <= 0xEF) n = 3;
+    else if (c >= 0xF0 && c <= 0xF4) n = 4;
+    else return 0;
+    if (c == 0xE0) lo = 0xA0;
+    if (c == 0xED) hi = 0x9F;
+    if (c == 0xF0) lo = 0x90;
+    if (c == 0xF4) hi = 0x8F;
+    if (at(i + 1) < lo || at(i + 1) > hi) return 0;
+    for (size_t k = 2; k < n; ++k)
+        if ((at(i + k) & 0xC0) != 0x80) return 0;
+    return n;
+}
+
 inline void dumpString(std::string& out, std::string_view s) {
     out.push_back('"');
-    for (unsigned char c : s) {
+    for (size_t i = 0; i < s.size();) {
+        const size_t n = utf8Length(s, i);
+        if (n != 1) {  // 相手が JSON 全体を拒否しないよう、壊れたバイトだけ U+FFFD にする
+            if (n) out.append(s, i, n);
+            else out += "\xEF\xBF\xBD";
+            i += n ? n : 1;
+            continue;
+        }
+        const unsigned char c = static_cast<unsigned char>(s[i++]);
         switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;

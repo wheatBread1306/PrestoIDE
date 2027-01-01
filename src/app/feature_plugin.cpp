@@ -22,6 +22,7 @@
 #include "app/features.h"
 #include "app/new_project.h"
 #include "app/plugin_decorations.h"
+#include "app/line_splitter.h"
 #include "app/plugin_manifest.h"
 #include "app/plugin_service.h"
 #include "app/plugin_tab.h"
@@ -447,34 +448,6 @@ std::string loadEmbeddedSdkHeader() {
     return std::string(static_cast<const char*>(ptr), size);
 }
 
-struct LineSplitter {
-    std::string buf;
-
-    template <class Fn>
-    void feed(std::string_view chunk, Fn&& onLine) {
-        buf.append(chunk);
-        size_t pos = 0;
-        for (;;) {
-            const size_t nl = buf.find('\n', pos);
-            if (nl == std::string::npos) break;
-            std::string_view line(buf.data() + pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-            onLine(line);
-            pos = nl + 1;
-        }
-        if (pos > 0) buf.erase(0, pos);
-    }
-
-    template <class Fn>
-    void flush(Fn&& onLine) {
-        if (buf.empty()) return;
-        std::string_view line(buf);
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        onLine(line);
-        buf.clear();
-    }
-};
-
 class PluginFeature final : public Feature, public PluginService {
 public:
     explicit PluginFeature(Shell& shell)
@@ -706,6 +679,17 @@ private:
         for (const auto& [_, m] : manifests_) {
             for (const auto& dbg : m.debuggers) {
                 out.push_back({m.name, m.title, m.dir, dbg});
+            }
+        }
+        return out;
+    }
+
+    std::vector<PluginPreview> previews() const override {
+        std::vector<PluginPreview> out;
+        for (const bool bundled : {false, true}) {
+            for (const auto& [_, m] : manifests_) {
+                if (isBundledPluginDir(m.dir) != bundled) continue;
+                for (const auto& p : m.previews) out.push_back({m.name, p});
             }
         }
         return out;
@@ -955,6 +939,8 @@ private:
 
         auto stdoutSplitter = std::make_shared<LineSplitter>();
         auto stderrSplitter = std::make_shared<LineSplitter>();
+        stderrSplitter->maxLine = kMaxPluginLogLine;
+        stderrSplitter->splitLong = true;
         auto alive = alive_;
         auto post = shell_.post();
         const std::string pluginName = manifest.name;
@@ -962,9 +948,14 @@ private:
         std::string startErr;
         std::unique_ptr<core::Process> started = core::Process::start(
             opts,
-            [server, connId, stdoutSplitter](std::string_view chunk) {
+            [this, alive, post, pluginName, gen, server, connId, stdoutSplitter](std::string_view chunk) {
+                if (stdoutSplitter->overflowed) return;
                 stdoutSplitter->feed(chunk, [&](std::string_view line) {
                     if (!line.empty()) server->receive(connId, line);
+                });
+                if (!stdoutSplitter->overflowed) return;
+                post([this, alive, pluginName, gen] {
+                    if (*alive) stopOversized(pluginName, gen);
                 });
             },
             [this, alive, post, pluginName, gen, stderrSplitter](std::string_view chunk) {
@@ -1012,6 +1003,19 @@ private:
         syncPanel();
         shell_.refreshCommands();
         return true;
+    }
+
+    // 1 行 (1 つのメッセージ) が上限を超えた。メモリーを使い切る前に止める
+    void stopOversized(const std::string& pluginName, uint64_t gen) {
+        const auto it = runtimes_.find(pluginName);
+        if (it == runtimes_.end() || !it->second || it->second->generation != gen) return;
+        const std::string title = it->second->title.empty() ? pluginName : it->second->title;
+        stopPlugin(pluginName, false);
+        shell_.editor().showNotice({"plugin.output",
+                                    core::trf("プラグイン '{}' の出力が大きすぎるので止めました (1 行の上限 {} MB)", title, kMaxPluginMessage >> 20),
+                                    theme::error,
+                                    {},
+                                    nullptr});
     }
 
     void appendStderr(const std::string& pluginName, uint64_t gen, const std::vector<std::string>& lines) {

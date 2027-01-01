@@ -11,6 +11,7 @@
 #include "editor/file_text.cpp"
 
 #include "../plugins/hlsl/hlsl_check.h"
+#include "presto_process.h"
 
 using namespace app;
 namespace fs = std::filesystem;
@@ -155,4 +156,148 @@ TEST_CASE("DXC の出力を診断にする") {
     CHECK(d[3].line == 8);
     CHECK(d[3].message == "'none.hlsli' file not found");
     CHECK(hlsl::parseOutput("", L"C:\\t\\s.hlsl").empty());
+    // DXC が自分で相対パスに読み替える形も、同じ文にする
+    const auto n = hlsl::parseOutput("C:\\t\\s.hlsl:2:10: fatal error: '//nowhere.invalid/s/a' file not found\n", L"C:\\t\\s.hlsl");
+    REQUIRE(n.size() == 1);
+    CHECK(n[0].message == "ネットワークやデバイスのパスは取り込めません: //nowhere.invalid/s/a");
+}
+
+TEST_CASE("#include: ネットワークとデバイスのパスは、開く前に断る") {
+    for (const wchar_t* p : {L"\\\\nowhere.invalid\\s\\a.hlsli", L"//nowhere.invalid/s/a.hlsli", L"\\/nowhere.invalid/s/a", L"/\\nowhere.invalid\\s\\a",
+                             L"\\\\?\\C:\\x", L"\\\\?\\UNC\\nowhere.invalid\\s\\a", L"\\\\.\\pipe\\x", L"\\??\\C:\\x"}) {
+        CHECK_MESSAGE(!hlsl::safeToOpen(p, L""), core::toUtf8(p));
+        CHECK_MESSAGE(!hlsl::safeToOpen(p, L"\\\\other.invalid\\s"), core::toUtf8(p));
+    }
+    CHECK(hlsl::safeToOpen(L"a.hlsli", L""));
+    CHECK(hlsl::safeToOpen(L"./../none/a.hlsli", L""));
+    CHECK(hlsl::safeToOpen(L"C:\\Windows\\win.ini", L""));
+
+    // 調べるファイルと同じ共有の中だけは通す (その相手には、もうつないでいる)
+    CHECK(hlsl::shareOf(L"\\\\nas.invalid\\proj\\sub\\a.hlsl") == L"\\\\nas.invalid\\proj");
+    CHECK(hlsl::shareOf(L"//nas.invalid/proj") == L"\\\\nas.invalid\\proj");
+    for (const wchar_t* p : {L"C:\\a", L"\\\\?\\C:\\a", L"\\\\.\\pipe\\x", L"\\\\server"}) CHECK(hlsl::shareOf(p).empty());
+    CHECK(hlsl::insideShare(L"//NAS.invalid/Proj/a", L"\\\\nas.invalid\\proj"));
+    CHECK_FALSE(hlsl::insideShare(L"\\\\nas.invalid\\proj2\\a", L"\\\\nas.invalid\\proj"));
+    CHECK_FALSE(hlsl::insideShare(L"\\\\evil.invalid\\proj\\a", L"\\\\nas.invalid\\proj"));
+}
+
+TEST_CASE("#include: リンクがネットワークに向いていれば断る") {
+    const fs::path t = fs::temp_directory_path() / (L"presto_hlsl_link_" + std::to_wstring(GetCurrentProcessId()));
+    fs::create_directories(t / L"real");
+    std::ofstream(t / L"real/a.hlsli") << "x";
+    // ジャンクションは権限なしで作れる。手元を指すものは通す
+    const std::wstring junction = L"cmd /c mklink /J \"" + (t / L"junction").wstring() + L"\" \"" + (t / L"real").wstring() + L"\" >NUL";
+    REQUIRE(_wsystem(junction.c_str()) == 0);
+    CHECK(hlsl::safeToOpen((t / L"junction/a.hlsli").wstring(), L""));
+    // シンボリックリンクは、開発者モードか管理者でないと作れない
+    const DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+    if (CreateSymbolicLinkW((t / L"net").c_str(), L"\\\\nowhere.invalid\\s", flags | SYMBOLIC_LINK_FLAG_DIRECTORY)) {
+        CHECK_FALSE(hlsl::safeToOpen((t / L"net/a.hlsli").wstring(), L""));
+        CHECK_FALSE(hlsl::safeToOpen((t / L"junction/../net").wstring(), L""));
+        REQUIRE(CreateSymbolicLinkW((t / L"chain").c_str(), L"net\\a.hlsli", flags));
+        CHECK_FALSE(hlsl::safeToOpen((t / L"chain").wstring(), L""));
+        REQUIRE(CreateSymbolicLinkW((t / L"local").c_str(), L"real\\a.hlsli", flags));
+        CHECK(hlsl::safeToOpen((t / L"local").wstring(), L""));
+        REQUIRE(CreateSymbolicLinkW((t / L"loop").c_str(), L"loop", flags));
+        CHECK_FALSE(hlsl::safeToOpen((t / L"loop").wstring(), L""));
+    } else {
+        MESSAGE("シンボリックリンクを作れないので、リンク先がネットワークの場合は飛ばします");
+    }
+    std::error_code ec;
+    for (const wchar_t* link : {L"junction", L"net", L"chain", L"local", L"loop"}) {
+        if (!RemoveDirectoryW((t / link).c_str())) DeleteFileW((t / link).c_str());  // リンクだけを消す
+    }
+    fs::remove_all(t, ec);
+}
+
+TEST_CASE("SPIR-V では、#line のファイルを読むデバッグ情報のオプションを渡さない") {
+    const auto has = [](const std::vector<std::wstring>& v, const wchar_t* s) { return std::ranges::find(v, s) != v.end(); };
+    const std::vector<std::wstring> debug{L"-Zi", L"/Zi", L"-Qembed_debug", L"-fspv-debug=source", L"/fspv-debug=line", L"-fspv-reflect"};
+    auto spirv = debug;
+    spirv.push_back(L"-spirv");
+    const auto a = hlsl::arguments(L"C:\\p\\a.hlsl", L"C:\\t\\s.hlsl", spirv);
+    for (const wchar_t* f : {L"-Zi", L"/Zi", L"-Qembed_debug", L"-fspv-debug=source", L"/fspv-debug=line"}) CHECK_MESSAGE(!has(a, f), core::toUtf8(f));
+    CHECK(has(a, L"-fspv-reflect"));
+    CHECK(has(a, L"-spirv"));
+    const auto dxil = hlsl::arguments(L"C:\\p\\a.hlsl", L"C:\\t\\s.hlsl", debug);
+    for (const auto& f : debug) CHECK(has(dxil, f.c_str()));
+}
+
+// 実物の DXC で、子 (hlsl-check --compile) を確かめる。要るもの: tools/dxc
+TEST_CASE("--compile: dxc.exe と同じ診断を返し、ネットワークの取り込みは開かない") {
+    const fs::path dxc = fs::path(TOOLS_DIR) / L"dxc/bin/x64";
+    if (!fs::exists(dxc / L"dxcompiler.dll")) {
+        MESSAGE("tools/dxc が無いので飛ばします");
+        return;
+    }
+    const fs::path t = fs::temp_directory_path() / (L"presto_hlsl_child_" + std::to_wstring(GetCurrentProcessId()));
+    const fs::path bin = t / L"bin", project = t / L"シェーダー", work = t / L"work", source = work / L"shader.hlsl";
+    for (const fs::path& d : {bin, project / L"inc", work}) fs::create_directories(d);
+    fs::copy_file(HLSL_CHECK_EXE, bin / L"hlsl-check.exe");
+    fs::copy_file(dxc / L"dxcompiler.dll", bin / L"dxcompiler.dll");
+    const auto write = [](const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; };
+    write(project / L"inc/ok.hlsli", "float4 tint() { return 1; }\n");
+    write(project / L"inc/bad.hlsli", "float4 broken() { return nothing; }\n");
+    write(project / L"inc/nest.hlsli", "#include \"//nowhere.invalid/s/n.hlsli\"\n");
+    {  // UTF-16 (BOM 付き) の取り込みも dxc.exe と同じに読む
+        const std::wstring wide = L"\xFEFF" L"float4 wide() { return 1; }\r\n";
+        write(project / L"inc/wide.hlsli", std::string(reinterpret_cast<const char*>(wide.data()), wide.size() * 2));
+    }
+
+    const auto run = [&](const std::string& text, const std::vector<std::wstring>& flags, bool compiler) {
+        write(source, text);
+        std::vector<std::wstring> args = hlsl::arguments(project / L"a.hlsl", source, flags);
+        presto::ProcessOptions o{.exe = bin / L"hlsl-check.exe", .args = {L"--compile", L""}, .cwd = project};
+        if (compiler) o.exe = dxc / L"dxc.exe", o.args.clear();
+        o.args.insert(o.args.end(), args.begin(), args.end());
+        const auto r = presto::run(o, 20000);
+        REQUIRE(r.started);
+        REQUIRE_FALSE(r.timedOut);
+        return std::pair{r.exitCode, hlsl::parseOutput(r.err, source)};
+    };
+    const auto same = [](const std::vector<hlsl::Diag>& a, const std::vector<hlsl::Diag>& b) {
+        return std::ranges::equal(a, b, [](const hlsl::Diag& x, const hlsl::Diag& y) {
+            return x.line == y.line && x.col == y.col && x.severity == y.severity && x.message == y.message;
+        });
+    };
+
+    // dxc.exe と同じ結果
+    const std::pair<const char*, std::vector<std::wstring>> parity[] = {
+        {"#include \"inc/ok.hlsli\"\nfloat4 ps() : SV_Target { return tint(); } // 日本語\n", {}},
+        {"#include \"inc/wide.hlsli\"\nfloat4 ps() : SV_Target { return wide(); }\n", {}},
+        {"#include \"wide.hlsli\"\nfloat4 ps() : SV_Target { return wide(); }\n", {L"-I", L"inc"}},
+        {"#define F \"inc/ok.hlsli\"\n#include F\nfloat4 ps() : SV_Target { float2 v = float4(1,2,3,4); return tint() + v.x; }\n", {}},
+        {"float4 ps() : SV_Target\n{\n    /* あ */ return missing;\n}\n", {}},
+        {"#include \"inc/bad.hlsli\"\n", {}},
+        {"#include \"none.hlsli\"\n", {}},
+        {"float4 main() : SV_Target { return 0; }\n", {L"-T", L"ps_6_0", L"-E", L"nothing"}},
+        {"float4 main() : SV_Target { return 0; }\n", {L"-T", L"ps_6_0", L"-E", L"main", L"-spirv"}},
+        {"float4 main() : SV_Target { return 0; }\n", {L"-HV", L"1"}},
+    };
+    for (const auto& [text, flags] : parity) {
+        const auto ours = run(text, flags, false), theirs = run(text, flags, true);
+        CHECK_MESSAGE((ours.first == 0) == (theirs.first == 0), text);
+        CHECK_MESSAGE(same(ours.second, theirs.second), text);
+    }
+    CHECK(run(parity[0].first, {}, false).first == 0);
+
+    // 取り込みを断ると、取り込んだ行の診断になる
+    const auto refused = [&](const std::string& text, int line) {
+        const auto [code, list] = run(text, {}, false);
+        CHECK_MESSAGE(code != 0, text);
+        REQUIRE_MESSAGE(!list.empty(), text);
+        CHECK_MESSAGE(list[0].line == line, text);
+        CHECK_MESSAGE(list[0].message.find("ネットワークやデバイスのパスは取り込めません: ") != std::string::npos, list[0].message);  // 取り込んだ先なら、前にファイル名と行
+        CHECK_MESSAGE(list[0].message.find(hlsl::kRefusedInclude) == std::string::npos, list[0].message);
+    };
+    refused("\n#include \"\\\\nowhere.invalid\\s\\a.hlsli\"\n", 1);
+    refused("#include <//nowhere.invalid/s/a.hlsli>\n", 0);
+    refused("#include \"\\/nowhere.invalid\\s/a.hlsli\"\n", 0);
+    refused("#define P \"//nowhere.invalid/s/a.hlsli\"\n#include P\n", 1);
+    refused("#define S(x) #x\n#include S(\\\\nowhere.invalid\\s\\a.hlsli)\n", 1);
+    refused("\n\n#include \"inc/nest.hlsli\"\n", 2);
+    refused("#include \"\\\\.\\pipe\\presto-none\"\n", 0);
+
+    std::error_code ec;
+    fs::remove_all(t, ec);
 }

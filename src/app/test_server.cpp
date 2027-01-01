@@ -1,5 +1,17 @@
 #include "app/test_server.h"
 
+#ifndef PRESTO_TEST_HOOKS
+
+namespace app {
+
+TestServer::~TestServer() = default;
+bool TestServer::enabled() { return false; }
+bool TestServer::receive(const COPYDATASTRUCT&) { return false; }
+
+}  // namespace app
+
+#else
+
 #include <algorithm>
 #include <array>
 #include <thread>
@@ -384,8 +396,14 @@ void TestServer::key(const ui::KeyChord& k) {
     w_.consumed_ = false;
     const Command* c = w_.matchKey(m);
     if (!c && !w_.consumed_) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
+        // WebView のページにフォーカスがあると、GetFocus はブラウザーのプロセスのウィンドウを返す。
+        // それを DispatchMessage に渡すと落ちるので、相手のキューへ送る (本物のキーは、このスレッドのウィンドウにしか来ない)
+        if (GetWindowThreadProcessId(m.hwnd, nullptr) != GetCurrentThreadId()) {
+            PostMessageW(m.hwnd, m.message, m.wParam, m.lParam);
+        } else {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
     }
     SetKeyboardState(before.data());
     if (c) w_.commands_.run(std::string(c->id));  // 確認のウィンドウを出すことがあるので、修飾キーを戻してから動かす
@@ -496,3 +514,5 @@ json::Value TestServer::state() {
 }
 
 }  // namespace app
+
+#endif  // PRESTO_TEST_HOOKS

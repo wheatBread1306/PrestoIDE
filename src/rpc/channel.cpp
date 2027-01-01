@@ -361,7 +361,9 @@ void Channel::receive(std::string_view bytes) {
         }
         i.dispatch(message);
     }
-    if (i.decoder.broken() && !i.isClosed()) i.breakDown(core::tr("届いたデータの区切りが壊れています"));
+    if (i.decoder.broken() && !i.isClosed())
+        i.breakDown(i.decoder.tooLarge() ? core::trf("届いたメッセージが大きすぎます (上限 {} MB)", FrameDecoder::kMaxBody >> 20)
+                                         : std::string(core::tr("届いたデータの区切りが壊れています")));
 }
 
 void Channel::close(std::string reason) {
