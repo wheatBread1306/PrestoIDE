@@ -109,12 +109,18 @@ private:
             f << text;
             if (!f.flush()) return {{0, 0, 2, "HLSL を検査できません: 一時ファイルを書けません"}};
         }
-        std::vector<std::wstring> flags;
+        hlsl::Flags flags;
         fs::path cwd = file.parent_path();
         if (const fs::path p = hlsl::findFlagsFile(file, root); !p.empty()) {
-            if (const auto t = core::readFile(p)) flags = hlsl::parseFlags(*t);
+            flags = hlsl::loadFlags(p);
             cwd = p.parent_path();  // 引数の中の相対パスは dxc_flags.txt の場所から
         }
+        auto list = compile(flags.args, file, source, cwd);
+        if (!flags.warning.empty()) list.insert(list.begin(), {0, 0, 2, flags.warning});
+        return list;
+    }
+
+    std::vector<hlsl::Diag> compile(const std::vector<std::wstring>& flags, const fs::path& file, const fs::path& source, const fs::path& cwd) const {
         const auto r = core::run({.exe = dxc_, .args = hlsl::arguments(file, source, flags), .cwd = cwd}, 20000);
         if (!r.started) return {{0, 0, 2, "DXC を起動できません: " + r.err}};
         if (r.timedOut) return {{0, 0, 2, "DXC が 20 秒たっても終わりません"}};

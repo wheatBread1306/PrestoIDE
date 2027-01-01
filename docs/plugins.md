@@ -220,6 +220,8 @@ To pass your own options to DXC, put a `dxc_flags.txt` next to the shader or in 
 2018
 ```
 
+A `dxc_flags.txt` can come with a project you did not write, and some DXC options write files. So only options that affect checking are passed: target profile, entry point, macros, include folders, HLSL version, warnings, optimization, matrix packing, strictness, 16-bit types, and `-spirv` with its `-fvk-*` and `-fspv-*` options. Anything else is ignored, as are input files, `@` response files, include folders on a network or device path (`\\server\share`), and a file over 64 KiB. A warning on the first line of the shader lists what was ignored.
+
 `bin/hlsl-check.exe` is a small language server that runs `bin/dxc.exe`. If `dxc.exe` is missing, it says so on the first line of the file.
 
 ### C#
@@ -376,5 +378,16 @@ It has five tools:
 - `set_param`: change parameters. The values stay until the next `load`.
 - `measure`: measure the frequency response, harmonics, intermodulation, dynamics, slow release, how one frequency range affects the others, or the processing time for each block size. The answer is a short list of numbers.
 - `render_wav`: run a WAV file through the plugin. It tells you the loudness (LUFS), the true peak and the level of each octave before and after. It can also write the result to a new file. It never replaces an existing file.
+
+The AI tool that calls the server could be tricked into loading harmful code, so the server limits paths:
+
+- `load` reads plugins only from the folder the server was started in, the standard VST3 folders (`%CommonProgramFiles%\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`), and folders you add with `--allow <folder>`. You can repeat `--allow`.
+- The folder the server was started in does not count if it is the root of a drive, inside the Windows folder, or the folder of the program itself.
+- A link or junction counts as the place it points to. A VST3 bundle that contains one is not loaded.
+- Network paths (such as `\\server\share`) and device paths are refused in every tool. `load` and `--allow` also refuse mapped network drives.
+
+```
+plugin-dsp-scope.exe --mcp --allow C:\work\my-plugin\build
+```
 
 The frequency response uses a quiet signal (-40 dBFS) by default, so that a compressor or limiter does not change the result. Set `levelDb` to use another level.

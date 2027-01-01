@@ -1126,6 +1126,18 @@ presto::Json callMcp(scope::McpSession& s, const std::string& name, presto::Json
     else REQUIRE(presto::parseJson(text, out));
     return out;
 }
+
+// テスト用のプラグインがあるフォルダー (ctest 以外から動かしても読み込めるように)
+std::vector<std::wstring> fixtureFolders() {
+    return {std::filesystem::path(FIXTURE_VST3_GAIN).parent_path().wstring()};
+}
+
+std::string u8(const std::filesystem::path& p) { return dsp_scope::detail::wideToUtf8(p.wstring()); }
+
+bool makeJunction(const std::filesystem::path& link, const std::filesystem::path& target) {
+    const std::wstring cmd = L"mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
+    return _wsystem(cmd.c_str()) == 0;
+}
 }  // namespace
 
 TEST_CASE("MCP: initialize、一覧、通知、知らないメソッド、壊れた JSON") {
@@ -1145,7 +1157,7 @@ TEST_CASE("MCP: initialize、一覧、通知、知らないメソッド、壊れ
 
 TEST_CASE("MCP: VST3 を読み、パラメーターを変えて測る。間違った引数はエラーになる") {
     using presto::Json;
-    scope::McpSession s;
+    scope::McpSession s(fixtureFolders());
     std::string err;
     callMcp(s, "measure", Json::makeObject().set("kind", "response"), err);
     CHECK(err.find("load") != std::string::npos);
@@ -1249,7 +1261,7 @@ TEST_CASE("MCP: WAV を通して音量を出し、書き出す。既にあるフ
     std::string err;
     REQUIRE_MESSAGE(scope::writeWav(dir / L"in.wav", w, err), err);
 
-    scope::McpSession s;
+    scope::McpSession s(fixtureFolders());
     callMcp(s, "load", Json::makeObject().set("path", FIXTURE_VST3_GAIN), err);
     REQUIRE_MESSAGE(err.empty(), err);
     callMcp(s, "set_param", Json::makeObject().set("values", Json::makeObject().set("Gain", 0.375)), err);
@@ -1271,4 +1283,130 @@ TEST_CASE("MCP: WAV を通して音量を出し、書き出す。既にあるフ
     CHECK(c["rows"].array.size() == 10);
     for (const Json& row : c["rows"].array) CHECK(row["loadPercent"].asNumber() < 100.0);
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("MCP のパス: UNC、デバイス、代替データストリーム、制御文字は断る。相対パスはカレントディレクトリから") {
+    const scope::guard::PathGuard g({}, L"C:\\work\\proj");
+    std::wstring out;
+    std::string err;
+    for (const char* bad : {R"(\\server\share\a.dll)", "//server/share/a.dll", R"(\/server\share\a.dll)", R"(/\server/a.dll)",
+                            R"(\\?\C:\a.dll)", R"(\\?\UNC\server\a.dll)", R"(\\.\pipe\a)", R"(\??\C:\a.dll)", "/??/C:/a.dll",
+                            R"(C:\a\file.dll:stream)", "file.dll:stream", "C:a.dll", R"(1:\a.dll)", "a\nb.dll", "C:\\a\\NUL", "",
+                            R"(file:\\server\a.dll)"}) {
+        CAPTURE(bad);
+        err.clear();
+        CHECK_FALSE(g.file(bad, out, err));
+        CHECK_FALSE(err.empty());
+        CHECK_FALSE(g.plugin(bad, out, err));
+    }
+    CHECK_FALSE(g.file(std::string("C:\\a.dll\0.txt", 13), out, err));
+    REQUIRE_MESSAGE(g.file("sub/../a.wav", out, err), err);
+    CHECK(out == L"C:\\work\\proj\\a.wav");
+    REQUIRE_MESSAGE(g.file(R"(\x\a.wav)", out, err), err);
+    CHECK(out == L"C:\\x\\a.wav");
+
+    // リンクの行き先がネットワークなら断る
+    bool volume = false;
+    for (const wchar_t* bad : {L"\\??\\UNC\\server\\share", L"\\Device\\Mup\\server\\share", L"\\\\server\\share"}) {
+        CHECK_FALSE(scope::guard::linkTarget(bad, false, L"C:\\work", out, volume, err));
+    }
+
+    // 相対のシンボリックリンクは、親のフォルダーから
+    REQUIRE(scope::guard::linkTarget(L"..\\b", true, L"C:\\work\\a", out, volume, err));
+    CHECK(out == L"C:\\work\\b");
+    // 本物のシンボリックリンク (Windows が最初から持っている All Users -> ProgramData)
+    const scope::guard::PathGuard local;
+    REQUIRE_MESSAGE(local.file("C:\\Users\\All Users\\a.wav", out, err), err);
+    CHECK(scope::guard::isInside(out, L"C:\\ProgramData"));
+
+    CHECK(scope::guard::isInside(L"C:\\Proj\\a.dll", L"c:\\proj"));
+    CHECK(scope::guard::isInside(L"C:\\proj\\a.dll", L"C:\\proj\\"));
+    CHECK_FALSE(scope::guard::isInside(L"C:\\proj2\\a.dll", L"C:\\proj"));
+
+    const auto a = scope::guard::allowArgs(LR"(x.exe --mcp --allow "C:\a b" --allow D:\c --allow)");
+    CHECK(a == std::vector<std::wstring>{L"C:\\a b", L"D:\\c"});
+    const scope::guard::PathGuard net({L"\\\\server\\share", L"//server/share"}, L"C:\\");
+    CHECK(net.rejected().size() == 2);
+}
+
+TEST_CASE("MCP のパス: ドライブの直下、Windows、exe のフォルダーは、カレントディレクトリでも許さない") {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    const std::wstring exeDir = std::filesystem::path(buf).parent_path().wstring();
+    GetWindowsDirectoryW(buf, MAX_PATH);
+    const std::wstring windows = buf;
+    const size_t base = scope::guard::PathGuard({}, L"C:\\").folders().size();  // VST3 のフォルダーだけ
+    CHECK(scope::guard::PathGuard({}, windows).folders().size() == base);
+    CHECK(scope::guard::PathGuard({}, windows + L"\\System32").folders().size() == base);
+    CHECK(scope::guard::PathGuard({}, exeDir).folders().size() == base);
+    CHECK(scope::guard::PathGuard({}, std::filesystem::temp_directory_path().wstring()).folders().size() == base + 1);
+}
+
+TEST_CASE("MCP のパス: 許したフォルダーの中だけ読み込む。..、似た名前のフォルダー、ジャンクションで外へ出られない") {
+    using presto::Json;
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / (L"presto_dsp_guard_test_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    const fs::path proj = base / L"proj", sibling = base / L"proj2";
+    fs::create_directories(proj / L"sub", ec);
+    fs::create_directories(sibling, ec);
+    REQUIRE(fs::copy_file(FIXTURE_ABI1_DLL, proj / L"in.dll", ec));
+    REQUIRE(fs::copy_file(FIXTURE_ABI1_DLL, sibling / L"out.dll", ec));
+    REQUIRE(makeJunction(proj / L"escape", sibling));
+    REQUIRE(makeJunction(base / L"enter", proj));
+
+    scope::McpSession s({proj.wstring()});
+    std::string err;
+    for (const fs::path& ok : {proj / L"in.dll", proj / L"sub" / L".." / L"IN.DLL", base / L"enter" / L"in.dll"}) {
+        CAPTURE(u8(ok));
+        callMcp(s, "load", Json::makeObject().set("path", u8(ok)), err);
+        CHECK_MESSAGE(err.empty(), err);
+    }
+    for (const fs::path& ng : {sibling / L"out.dll", proj / L".." / L"proj2" / L"out.dll", proj / L"escape" / L"out.dll",
+                               sibling / L"none.dll"}) {
+        CAPTURE(u8(ng));
+        callMcp(s, "load", Json::makeObject().set("path", u8(ng)), err);
+        CHECK(err.find("--allow") != std::string::npos);
+        CHECK(err.find(u8(L"proj")) != std::string::npos);
+    }
+    callMcp(s, "load", Json::makeObject().set("path", R"(\\server\share\a.dll)"), err);
+    CHECK(err == scope::guard::kNetworkError);
+    callMcp(s, "load", Json::makeObject().set("path", u8(proj / L"in.dll")), err);
+    for (const char* key : {"input", "output"}) {
+        Json args = Json::makeObject().set("input", u8(proj / L"none.wav"));
+        args.set(key, R"(\\server\share\a.wav)");
+        callMcp(s, "render_wav", args, err);
+        CHECK(err == scope::guard::kNetworkError);
+    }
+    // 許したフォルダーがジャンクションでも、行き先で比べる
+    const scope::guard::PathGuard viaLink({(base / L"enter").wstring()});
+    std::wstring out;
+    CHECK_MESSAGE(viaLink.plugin(u8(proj / L"in.dll"), out, err), err);
+
+    // バンドル: 中のジャンクションで外の DLL を読ませない
+    const fs::path bundle = proj / L"Gain.vst3";
+    fs::create_directories(bundle / L"Contents", ec);
+    fs::create_directories(sibling / L"bin", ec);
+    REQUIRE(fs::copy_file(FIXTURE_VST3_GAIN, sibling / L"bin" / L"Gain.vst3", ec));
+    REQUIRE(makeJunction(bundle / L"Contents" / L"x86_64-win", sibling / L"bin"));
+    callMcp(s, "load", Json::makeObject().set("path", u8(bundle)), err);
+    CHECK(err.find("junction") != std::string::npos);
+    REQUIRE(RemoveDirectoryW((bundle / L"Contents" / L"x86_64-win").c_str()));
+    fs::create_directories(bundle / L"Contents" / L"x86_64-win", ec);
+    REQUIRE(fs::copy_file(FIXTURE_VST3_GAIN, bundle / L"Contents" / L"x86_64-win" / L"Gain.vst3", ec));
+    callMcp(s, "load", Json::makeObject().set("path", u8(bundle)), err);
+    CHECK_MESSAGE(err.empty(), err);
+
+    // シンボリックリンク (作れる PC だけ)。行き先の UNC には触らずに断る
+    if (CreateSymbolicLinkW((proj / L"net.dll").c_str(), L"\\\\host.invalid\\share\\a.dll", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        callMcp(s, "load", Json::makeObject().set("path", u8(proj / L"net.dll")), err);
+        CHECK(err == scope::guard::kNetworkError);
+    } else {
+        MESSAGE("シンボリックリンクは作れないので、確かめていない");
+    }
+
+    RemoveDirectoryW((proj / L"escape").c_str());
+    RemoveDirectoryW((base / L"enter").c_str());
+    fs::remove_all(base, ec);
 }

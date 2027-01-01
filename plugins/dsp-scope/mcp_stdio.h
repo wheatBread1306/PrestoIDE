@@ -22,6 +22,7 @@
 
 #include "backend.h"
 #include "measure.h"
+#include "path_guard.h"
 #include "presto_plugin.h"
 #include "wav.h"
 
@@ -30,6 +31,12 @@ namespace scope {
 class McpSession {
 public:
     using Json = presto::Json;
+
+    // allow は --allow で足した、プラグインを読み込んでよいフォルダー
+    explicit McpSession(const std::vector<std::wstring>& allow = {}) : guard_(allow) {}
+
+    // 使えなかった --allow (ネットワークのパスなど)
+    const std::vector<std::wstring>& rejectedFolders() const { return guard_.rejected(); }
 
     // 1 つのメッセージを処理する。返すものがなければ (通知など) 空文字列
     std::string handle(std::string_view line) {
@@ -51,13 +58,6 @@ public:
 
 private:
     static constexpr int kMaxBlock = 8192;
-
-    static std::wstring widen(const std::string& s) {
-        const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-        std::wstring w(static_cast<size_t>(std::max(n, 0)), L'\0');
-        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-        return w;
-    }
 
     // ---- JSON-RPC ----
     static std::string reply(const Json& id, Json result) {
@@ -96,7 +96,9 @@ private:
     }
     static Json toolList() {
         Json tools = Json::makeArray();
-        tools.push(tool("load", "Load a VST3 plugin or a presto_dsp DLL and get it ready to measure. Replaces the one loaded before.",
+        tools.push(tool("load", "Load a VST3 plugin or a presto_dsp DLL and get it ready to measure. Replaces the one loaded before. "
+                        "Only files in these folders can be loaded: the folder the server was started in, the standard VST3 folders, "
+                        "and folders given with --allow <folder>. Network paths are refused.",
                         Json::makeObject()
                             .set("path", prop("string", "Full path of the .vst3 or .dll"))
                             .set("classIndex", prop("integer", "Which audio class to use when the file has several. Default 0"))
@@ -174,9 +176,11 @@ private:
         else if (!(block >= 1.0 && block <= kMaxBlock)) err = "block must be 1 to 8192";
         else if (args["path"].asString().empty()) err = "path is required";
         if (!err.empty()) return {};
+        std::wstring checked;
+        if (!guard_.plugin(args["path"].asString(), checked, err)) return {};
         sampleRate_ = sr;
         block_ = static_cast<int>(block);
-        const fs::path path(widen(args["path"].asString()));
+        const fs::path path(checked);
         if (!proc_.load(path, static_cast<int>(args["classIndex"].asNumber(0.0)), err)) {
             if (err.empty()) err = "Could not load the plugin";
             return {};
@@ -505,13 +509,16 @@ private:
 
     Json renderWav(const Json& args, std::string& err) {
         Wav in;
-        const fs::path outPath(widen(args["output"].asString()));
+        std::wstring inChecked, outChecked;
+        if (!guard_.file(args["input"].asString(), inChecked, err)) return {};
+        if (!args["output"].asString().empty() && !guard_.file(args["output"].asString(), outChecked, err)) return {};
+        const fs::path outPath(outChecked);
         std::error_code ec;
         if (!outPath.empty() && fs::exists(outPath, ec)) {
             err = "The output file already exists";
             return {};
         }
-        if (!readWav(fs::path(widen(args["input"].asString())), in, err)) return {};
+        if (!readWav(fs::path(inChecked), in, err)) return {};
         auto& p = *proc_.cur;
         const int inCh = p.inputChannels(), outCh = p.outputChannels();
         std::string again;
@@ -557,6 +564,7 @@ private:
         return true;
     }
 
+    guard::PathGuard guard_;
     Backend proc_;
     double sampleRate_ = 48000.0;
     int block_ = 512;
@@ -600,8 +608,13 @@ inline int runMcpStdio() {
     });
 
     {
-        McpSession session;
+        McpSession session(guard::allowArgs(GetCommandLineW()));
         bool writable = true;
+        for (const auto& f : session.rejectedFolders()) {  // 標準出力は応答だけなので、標準エラーへ
+            const std::string text = "--allow ignored (not a local folder): " + dsp_scope::detail::wideToUtf8(f) + "\n";
+            DWORD w = 0;
+            WriteFile(GetStdHandle(STD_ERROR_HANDLE), text.data(), static_cast<DWORD>(text.size()), &w, nullptr);
+        }
         for (;;) {
             const bool last = closed;  // 先に見る。閉じる前に届いた行は、下ですべて処理する
             for (;;) {

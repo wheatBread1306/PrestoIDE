@@ -125,7 +125,7 @@ foreach(src ${TEST_SRC})
     target_include_directories(dsp_sample_biquad PRIVATE sdk)
     target_compile_options(dsp_sample_biquad PRIVATE /utf-8 /W4 /WX /permissive-)
     add_dependencies(${t} dsp_sample_biquad vst3_gain_fixture)
-    target_link_libraries(${t} PRIVATE vst3sdk_host)
+    target_link_libraries(${t} PRIVATE vst3sdk_host shell32 ole32)
     target_compile_definitions(${t} PRIVATE
       "FIXTURE_ABI1_DLL=\"$<TARGET_FILE:dsp_abi1_fixture>\""
       "FIXTURE_ABI2_STEREO_DLL=\"$<TARGET_FILE:dsp_abi2_stereo_fixture>\""
@@ -191,7 +191,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/plugins/dsp-scope/main.cpp)
   add_executable(dsp_scope WIN32 plugins/dsp-scope/main.cpp)
   target_include_directories(dsp_scope PRIVATE sdk plugins/dsp-scope)
   target_compile_options(dsp_scope PRIVATE /utf-8 /W4 /WX /permissive-)
-  target_link_libraries(dsp_scope PRIVATE d2d1 dwrite user32 gdi32 ole32 vst3sdk_host)
+  target_link_libraries(dsp_scope PRIVATE d2d1 dwrite user32 gdi32 ole32 shell32 vst3sdk_host)
 endif()
 
 # 言語の実行環境の起動役。web プラグインが plugins/web/bin/node-launch.exe として同梱する。

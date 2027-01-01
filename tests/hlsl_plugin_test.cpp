@@ -60,6 +60,67 @@ TEST_CASE("DXC の引数") {
     CHECK_FALSE(has(hlsl::arguments(L"C:\\p\\a.hlsl", L"C:\\t\\s.hlsl", flags), L"lib_6_8"));
 }
 
+TEST_CASE("dxc_flags.txt: ファイルを書くオプションは通さない") {
+    using V = std::vector<std::wstring>;
+    // - と /、値が続く形と次の行の形
+    for (const wchar_t* name : {L"Fo", L"Fc", L"Fd", L"Fe", L"Fh", L"Fi", L"Fre", L"Frs", L"Fsh", L"MF"}) {
+        for (const wchar_t* prefix : {L"-", L"/"}) {
+            const std::wstring opt = std::wstring(prefix) + name;
+            CHECK(hlsl::filterFlags({opt, L"out.bin", L"-DA"}).flags == V{L"-DA"});
+            CHECK(hlsl::filterFlags({opt, L"out.bin"}).ignored == V{opt});
+            CHECK(hlsl::filterFlags({opt + L"out.bin", L"-DA"}).flags == V{L"-DA"});
+            CHECK(hlsl::filterFlags({opt + L" out.bin"}).flags.empty());
+        }
+    }
+    for (const wchar_t* line : {L"-P", L"/P", L"-Po", L"-MD", L"-M", L"-ftime-trace=t.json", L"-getprivate", L"--", L"--Fo", L"-Odump", L"-dumpbin",
+                                L"-link", L"-unknown", L"other.hlsl", L"-", L"@args.rsp"}) {
+        CHECK_MESSAGE(hlsl::filterFlags({line}).flags.empty(), core::toUtf8(line));
+    }
+    // 落としたオプションの値は、オプションにも入力ファイルにもならない
+    CHECK(hlsl::filterFlags({L"-Fo", L"-DA", L"-DB"}).flags == V{L"-DB"});
+    // 通すオプションの値にオプションは書けない。値が足りなければ、後ろの入力ファイルを取らせないように落とす
+    CHECK(hlsl::filterFlags({L"-D", L"-Fo", L"x"}).flags.empty());
+    CHECK(hlsl::filterFlags({L"-fvk-b-shift", L"1", L"/Fo", L"x"}).flags.empty());
+    CHECK(hlsl::filterFlags({L"-E"}).flags.empty());
+    CHECK(hlsl::filterFlags({std::wstring(L"-I\0x", 4)}).flags.empty());
+}
+
+TEST_CASE("dxc_flags.txt: 共有フォルダーとデバイスの -I は通さない") {
+    for (const wchar_t* path : {L"\\\\server\\share", L"//server/share", L"\\/server\\share", L"/\\server", L"\\\\?\\C:\\x", L"\\\\.\\pipe\\x",
+                                L"\\??\\UNC\\server\\share", L"\"\\\\server\\share\""}) {
+        for (const wchar_t* prefix : {L"-I", L"/I", L"-I "}) CHECK_MESSAGE(hlsl::filterFlags({prefix + std::wstring(path)}).flags.empty(), core::toUtf8(path));
+        const auto f = hlsl::filterFlags({L"-I", path});
+        CHECK_MESSAGE(f.flags.empty(), core::toUtf8(path));
+        CHECK(f.ignored.size() == 1);
+    }
+}
+
+TEST_CASE("dxc_flags.txt: 検査に使うオプションはそのまま通す") {
+    const std::vector<std::wstring> flags{L"-Ishaders/include", L"-DUSE_FOG=1", L"-HV", L"2018", L"/T", L"ps_6_2", L"-E", L"main", L"-T ps_6_0",
+                                          L"-I", L"C:\\other\\include", L"-I", L"..\\up", L"/Imy dir", L"-D", L"A=//x", L"-WX", L"-Wno-conversion",
+                                          L"-O3", L"-Od", L"-Zpr", L"-Gis", L"-enable-16bit-types", L"-spirv", L"-fspv-target-env=vulkan1.3",
+                                          L"-fvk-use-dx-layout", L"-fvk-b-shift", L"1", L"0", L"-fvk-bind-register", L"t0", L"0", L"1", L"0"};
+    const auto f = hlsl::filterFlags(flags);
+    CHECK(f.flags == flags);
+    CHECK(f.ignored.empty());
+}
+
+TEST_CASE("dxc_flags.txt: 使わなかったものを警告にする") {
+    const fs::path t = fs::temp_directory_path() / (L"presto_hlsl_flags_" + std::to_wstring(GetCurrentProcessId()) + L".txt");
+    std::ofstream(t, std::ios::binary) << "-DX\n-Fo\nout.bin\n-P\n";
+    auto f = hlsl::loadFlags(t);
+    CHECK(f.args == std::vector<std::wstring>{L"-DX"});
+    CHECK(f.warning == "dxc_flags.txt の -Fo、-P は無視しました (検査に使うオプションと手元のフォルダーだけを渡します)");
+    std::ofstream(t, std::ios::binary) << "-DX\n";
+    CHECK(hlsl::loadFlags(t).warning.empty());
+    std::ofstream(t, std::ios::binary) << std::string(hlsl::kMaxFlagsBytes + 1, '#');
+    f = hlsl::loadFlags(t);
+    CHECK(f.args.empty());
+    CHECK_FALSE(f.warning.empty());
+    std::error_code ec;
+    fs::remove(t, ec);
+}
+
 TEST_CASE("dxc_flags.txt は root まで上に探す") {
     const fs::path t = fs::temp_directory_path() / (L"presto_hlsl_test_" + std::to_wstring(GetCurrentProcessId()));
     fs::create_directories(t / L"root/a/b");
