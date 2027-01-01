@@ -3,8 +3,23 @@
 #include "doctest.h"
 #if __has_include("app/debug_model.cpp")
 #include "app/debug_model.cpp"
+#include "app/debug_text.cpp"
 
 using app::BreakpointModel;
+
+TEST_CASE("終わりの来ない Traceback は溜め続けない") {
+    app::AdapterNoise noise;
+    std::string out = noise.feed("Traceback (most recent call last):\n");
+    CHECK(out.empty());
+    size_t fed = 0;
+    for (int i = 0; i < 100 && out.empty(); ++i) {
+        const std::string more = "  " + std::string(4096, 'x') + "\n";
+        fed += more.size();
+        out = noise.feed(more);
+    }
+    CHECK_FALSE(out.empty());
+    CHECK(fed <= 80 * 1024);
+}
 
 TEST_CASE("ブレークポイント") {
     BreakpointModel m;

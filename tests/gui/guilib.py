@@ -222,7 +222,8 @@ def _place_on_internal_display(data_dir):
 
 
 def _pre_trust(data, paths):
-    """信頼の確認が出ないように、テストで開くドライブを state.json の "trusted" に足しておく。"""
+    """信頼の確認が出ないように、テストで開くドライブを state.json の "trusted" に足しておく。
+    .git を持つフォルダーは、上のフォルダーを信頼していても聞くので、そのフォルダーも足す。"""
     f = Path(data) / "state.json"
     try:
         state = json.loads(f.read_text("utf-8"))
@@ -230,9 +231,11 @@ def _pre_trust(data, paths):
         state = {}
     trusted = state.get("trusted", [])
     for p in paths:
-        anchor = Path(p).resolve().anchor
-        if anchor not in trusted:
-            trusted.append(anchor)
+        full = Path(p).resolve()
+        repos = [str(d) for d in [full, *full.parents] if (d / ".git").exists()]
+        for entry in [full.anchor, str(full), *repos]:
+            if entry not in trusted:
+                trusted.append(entry)
     state["trusted"] = trusted
     f.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
 

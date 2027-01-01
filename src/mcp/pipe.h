@@ -1,6 +1,8 @@
 // 名前付きパイプのサーバー (stdio 橋渡しクライアント用、1 行 1 JSON メッセージ)。
 // 現在のユーザーだけがつなげるセキュリティ記述子と PIPE_REJECT_REMOTE_CLIENTS を付ける
 #pragma once
+#include <windows.h>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -13,6 +15,13 @@ namespace mcp {
 // フォルダの絶対パスを正規化し、FNV-1a 64 ビットの 16 進 16 桁を使ったパイプ名を返す
 // 形式: \\.\pipe\PrestoIDE-mcp-<16桁の16進数>
 std::string pipeNameForFolder(const std::filesystem::path& folder);
+
+// パイプの名前は推測できるので、別のアカウントや低整合性のプロセスが先に作れる。
+// 持ち主が自分 (昇格した PrestoIDE が作ると Administrators) で、整合性が中以上のときだけ true。調べられなければ false
+bool isTrustedPipe(HANDLE pipe);
+
+// 1 メッセージ (1 行) の上限。超えた接続は切る。大きいファイルの差分が通る大きさにする
+inline constexpr size_t kMaxLineBytes = 64u * 1024u * 1024u;
 
 class PipeServer {
 public:

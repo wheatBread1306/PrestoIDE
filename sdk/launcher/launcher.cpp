@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "batch.h"
+
 namespace launcher {
 
 namespace {
@@ -64,6 +66,21 @@ int runChild(const std::wstring& exe, const std::vector<std::wstring>& args) {
     for (const auto& a : args) {
         cmd.push_back(L' ');
         appendQuoted(cmd, a);
+    }
+
+    const size_t dot = exe.find_last_of(L'.');
+    const wchar_t* ext = dot == std::wstring::npos ? L"" : exe.c_str() + dot;
+    if (_wcsicmp(ext, L".bat") == 0 || _wcsicmp(ext, L".cmd") == 0) {
+        cmd = batchCommandLine(exe, args);
+        // cmd を挟むと、無いことに CreateProcess が気付かない
+        if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            writeErr("起動できません: " + toUtf8(exe) + " (エラー " + std::to_string(ERROR_FILE_NOT_FOUND) + ")");
+            return 1;
+        }
+        if (cmd.empty()) {
+            writeErr("起動できません: バッチファイルの引数に改行は使えません");
+            return 1;
+        }
     }
 
     STARTUPINFOW si{};

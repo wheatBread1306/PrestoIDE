@@ -8,6 +8,7 @@
 #include <set>
 #include <utility>
 
+#include "app/session_adapter.h"
 #include "core/files.h"
 #include "core/i18n.h"
 #include "core/text.h"
@@ -92,6 +93,19 @@ int countTextLines(const fs::path& file) {
     }
     if (content.back() != '\n') ++lines;
     return lines;
+}
+
+// 保存されたコマンドは端末 (PowerShell) にそのまま打ち込むので、自分で作る形だけを通す
+bool isOwnToolCommand(std::string_view command) {
+    if (command.empty() || command == "claude" || command == "codex" || command == "agy") return true;
+    constexpr std::string_view kResume = "claude --resume ";
+    return command.starts_with(kResume) && isSafeSessionId(command.substr(kResume.size()));
+}
+
+// git の引数にするので、オプションに見える名前と制御文字は使わない
+bool isSafeRefName(std::string_view name) {
+    return !name.starts_with('-') &&
+           std::ranges::none_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; });
 }
 
 }  // namespace
@@ -286,13 +300,19 @@ std::vector<AgentTask> deserializeAgentTasks(const json::Value& value) {
         t.toolId = item["toolId"].str("shell");
         t.toolName = item["toolName"].str();
         t.toolCommand = item["toolCommand"].str();
+        if (!isOwnToolCommand(t.toolCommand)) {
+            t.toolCommand = t.toolId == "claude" || t.toolId == "codex" || t.toolId == "agy" ? t.toolId : std::string();
+        }
         if (const json::Value* p = item.find("parent"); p && p->isObject()) {
             t.parentName = (*p)["name"].str();
             t.forkedPrompt = (*p)["prompt"].str();
         }
         t.sessionId = item["sessionId"].str();
+        if (!isSafeSessionId(t.sessionId)) t.sessionId.clear();
         t.status = AgentStatus::Exited;
         if (t.name.empty() || t.branch.empty() || t.worktree.empty()) continue;
+        if (!isSafeRefName(t.branch) || !t.worktree.is_absolute()) continue;
+        if (!isSafeRefName(t.baseBranch)) t.baseBranch.clear();
         if (t.id.empty()) t.id = t.name;
         out.push_back(std::move(t));
     }
@@ -554,7 +574,7 @@ GitRepoInfo queryGitRepoInfo(const fs::path& folder, const core::Environment& se
     info.root = core::pathFromUtf8(trimLine(topLines.front())).make_preferred();
 
     const auto cur = runGitSync(gitExe, info.root, {L"symbolic-ref", L"--short", L"-q", L"HEAD"}, true);
-    if (cur.ok()) {
+    if (cur.ok() && isSafeRefName(trimLine(cur.out))) {
         info.currentBranch = trimLine(cur.out);
     }
 
@@ -563,7 +583,7 @@ GitRepoInfo queryGitRepoInfo(const fs::path& folder, const core::Environment& se
     if (refs.ok()) {
         for (const auto line : splitLines(refs.out)) {
             const std::string b = trimLine(line);
-            if (!b.empty()) info.branches.push_back(b);
+            if (!b.empty() && isSafeRefName(b)) info.branches.push_back(b);
         }
     }
     if (!info.currentBranch.empty()) {

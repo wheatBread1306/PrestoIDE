@@ -5,7 +5,7 @@
 #include <cwctype>
 #include <filesystem>
 
-#include "launcher.h"
+#include "launcher/launcher.h"
 
 namespace {
 

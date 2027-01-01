@@ -1,6 +1,7 @@
 // プラグイン定義 (plugin.json) の読み込み・検証とコマンド ID の組み立て
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +37,16 @@ struct PluginDebuggerDef {
     json::Value launch;                   // launch / attach の引数の雛形（オブジェクト）。置き換え前
 };
 
+// "previews" の 1 項目。page は検証済みの絶対パス (プラグインのフォルダーの中の HTML)
+struct PluginPreviewDef {
+    std::string id;                      // 例 "diagram"
+    std::string title, titleEn;          // コマンドの表示名。titleEn は英語表示のとき (空なら title)
+    std::vector<std::string> languages;  // 言語 ID。空なら問わない
+    std::vector<std::wstring> extensions;  // 小文字、"." 付き。空なら問わない (languages と両方は空にできない)
+    std::vector<std::string> contains;   // 空でなければ、どれか 1 つが文書にあるときだけ
+    std::filesystem::path page;
+};
+
 struct PluginManifest {
     std::string name;                  // 例: "hello"
     std::string title;                 // 例: "Hello プラグイン"
@@ -48,12 +59,18 @@ struct PluginManifest {
     std::optional<PluginTargetsDef> targets;
     std::vector<PluginLspDef> languageServers;
     std::vector<PluginDebuggerDef> debuggers;
+    std::vector<PluginPreviewDef> previews;
+    std::vector<project::Problem> warnings;  // 無視した項目 (プラグインの残りは使う)
 };
 
 struct PluginLoadResult {
     std::vector<PluginManifest> plugins;
     std::vector<project::Problem> problems;
 };
+
+// この文書にプレビューを使えるか。text は contains があるときだけ呼ぶ
+bool previewApplies(const PluginPreviewDef& def, const std::filesystem::path& path, std::string_view languageId,
+                    const std::function<std::string()>& text);
 
 // 利用者のプラグイン置き場: core::dataDir() / "plugins"
 std::filesystem::path pluginsDir();

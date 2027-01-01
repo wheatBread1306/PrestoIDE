@@ -4,6 +4,7 @@ Plugins add features to PrestoIDE without changing PrestoIDE itself. A plugin ca
 
 - add commands to the **≡ → Plugins** menu.
 - show its own window in an editor tab, such as a viewer, a tool panel, or a graph.
+- show a preview of the open file with an HTML page (see [Previews](#previews)).
 - read what the user is doing: the open files, the current selection, and diagnostics.
 - act on the editor: open files, show diffs, save documents, and close tabs.
 - react to builds, and find the files each build makes.
@@ -50,7 +51,58 @@ PrestoIDE also reads the `plugins\` folder next to `PrestoIDE.exe`. That folder 
 - `title`: The name shown in menus and on tabs.
 - `exe`: The path to the executable, either relative to the folder that holds `plugin.json` or absolute.
 - `args`: Optional. Command-line arguments to pass at startup (an array of strings).
-- `commands`: The commands listed under **≡ → Plugins**. Give at least one. Each `id` must be unique.
+- `commands`: The commands listed under **≡ → Plugins**. Each `id` must be unique. A plugin with no commands needs no `exe`, but must declare something else, such as `languages` or `previews`.
+- `previews`: Optional. See [Previews](#previews).
+
+## Previews
+
+A preview is an HTML page in your plugin folder that draws the open file. **≡ → View** opens it in a read-only tab. No program is started.
+
+```json
+"previews": [
+  {
+    "id": "diagram",
+    "title": "図を表示",
+    "titleEn": "Show Diagram",
+    "languages": ["mylang"],
+    "extensions": [".dmo"],
+    "contains": ["@diagram"],
+    "page": "preview/index.html"
+  }
+]
+```
+
+- `id`: letters, digits, `_` and `-`, unique in the plugin.
+- `title`: the command's name. `titleEn` is optional and used when PrestoIDE is in English.
+- `languages` (language IDs) and `extensions` (the last extension of the file name): give at least one. If you give both, the file must match both.
+- `contains`: optional. Plain strings (not patterns); at least one must be in the file.
+- `page`: a relative path to an `.html` file inside the plugin folder. `..`, absolute paths and links that lead out of the folder are refused.
+
+An entry with a mistake is ignored and listed in the Problems panel. If two plugins can preview the same file, yours (not a shipped one) wins, then the first by `name`.
+
+The page:
+
+- is served from a private `https` address. Only the files in the page's folder can be loaded.
+- has no network. PrestoIDE sends a `Content-Security-Policy` that allows only the page's own files, so scripts and styles must be separate files (nothing inline).
+- cannot navigate away or open windows, and has no developer tools.
+- runs also in restricted mode (untrusted folder), so treat the file's text as data, never as HTML or script.
+
+PrestoIDE and the page talk with `chrome.webview` messages:
+
+```js
+// preview/page.js
+chrome.webview.addEventListener('message', e => {
+  const m = e.data;  // { type: 'source', opening, text, fileName, languageId, uiLanguage, theme }
+  document.getElementById('out').textContent = m.text;
+});
+chrome.webview.postMessage({ type: 'ready' });
+```
+
+- The page sends `{ type: 'ready' }` when it can receive. PrestoIDE then sends `source`, and sends it again when the document or the file on disk changes. Files over 4 MiB are not sent.
+- `uiLanguage` is `ja` or `en`. `theme` holds `#RRGGBB` colours: `bg`, `panel`, `text`, `dim`, `border`, `accent`, `error`, `warning`.
+- `{ type: 'problem', text, close }` shows `text` (up to 2000 bytes) as a notice, at most once per `source`. With `close: true` in answer to the first `source` (`opening` is true), PrestoIDE also closes the new tab.
+
+Any other message is ignored.
 
 ## When a plugin starts
 
@@ -99,6 +151,14 @@ These tools are only for plugins:
 
 `openFile` also takes `"line": <1-based>` to put the caret on a line. It is ignored when `startText` is given.
 
+A plugin can pass any path to these tools. AI tools connected over MCP are more limited:
+
+- Network paths (`\\server\...`) and device paths (`\\?\...`, `\\.\...`) are refused unless they are inside a workspace folder. So are links and junctions that lead to them.
+- `openFile` asks you first when the file is outside the workspace folders and is not already open.
+- `saveDocument` is refused while the folder is in restricted mode.
+
+A diff tab belongs to the client that opened it. `close_tab`, `closeAllDiffTabs` and `openDiff` with the same `tab_name` do not touch another client's diff. After the owner disconnects, its diffs stay open and any client can close them. You can always close them yourself.
+
 ### Line colors
 
 `presto_setDecorations` is for anything that marks lines: profiler results, coverage, and so on. It is not tied to debugging.
@@ -111,7 +171,7 @@ These tools are only for plugins:
 
 ### Plugin output
 
-PrestoIDE keeps the last 200 lines that each plugin writes to `stderr`. To see them, choose **≡ → Plugins → Show Plugin Output**.
+PrestoIDE keeps the last 200 lines that each plugin writes to `stderr`. To see them, choose **≡ → Plugins → Show Plugin Output**. A `stderr` line longer than 16 KB is split. One message on `stdout` can be up to 64 MB; PrestoIDE stops a plugin that sends a longer one.
 
 ## Language servers
 
@@ -122,10 +182,17 @@ A plugin can name language servers in `plugin.json` (`languageServers`). PrestoI
 ## SDK and samples
 
 - **SDK**: `sdk/presto_plugin.h`. A single header in C++20. It needs nothing but the Win32 headers.
+- **Optional helpers**, also header-only: `sdk/presto_text.h` (UTF-8, paths, `file:` URIs), `sdk/presto_lsp.h` (`Content-Length` framing) and `sdk/presto_process.h` (run a child process with a timeout, no window, safe quoting, and only its three standard handles). `sdk/launcher/` has the shared code of the runtime launchers and of the programs that list run targets. The template below copies only `presto_plugin.h`.
 - **Sample**: `samples/plugin-hello/`. It gets the file name and the selected range with `getCurrentSelection` and draws them in a Win32 window.
 - **New plugin from a template**: Choose **≡ → Plugins → New Plugin…**. PrestoIDE creates `CMakeLists.txt`, `main.cpp`, `plugin.json`, and `sdk/presto_plugin.h`, and opens them in a new window.
 
 ## Plugins that ship with PrestoIDE
+
+Rules for the plugins in this repository:
+
+- A plugin uses only its own folder and `sdk/`. It never uses `src/` or another plugin's folder. `sdk/` uses nothing outside `sdk/`. The test `plugin_isolation_test` checks the `#include` lines and the CMake files.
+- A plugin that builds something has its own `plugins/<name>/CMakeLists.txt`. The root `CMakeLists.txt` adds every one it finds, so you can delete any plugin folder and the rest still builds. The exe files go to the top of the build folder.
+- The tests of a plugin (`tests/<name>_plugin_test.cpp`) are skipped when its folder is not there. `kotlin` also needs `java`.
 
 ### Python
 
@@ -135,22 +202,23 @@ Located in `plugins/python/`, with the `name` `python`. It runs these tools for 
 - debugpy (debugger)
 - the scripts in `[project.scripts]`, pytest, and Ruff
 
-`bin/python-launch.exe` (from `plugins/runtime-launcher/`) finds the Python installation.
+`bin/python-launch.exe` finds the Python installation.
 
 All the Python-specific code lives in this plugin, not in PrestoIDE itself. Use it as a model if you write a plugin for another language.
 
 ### GLSL
 
-Located in `plugins/glsl/`, with the `name` `glsl`. It is declarative (only a `plugin.json`, no program of its own) and covers `.vert`, `.frag`, `.geom`, `.comp`, `.tesc`, `.tese` and `.glsl` files:
+Located in `plugins/glsl/`, with the `name` `glsl`. It has one small program, `glsl-check.exe` (a diagnostics-only language server), and covers `.vert`, `.frag`, `.geom`, `.comp`, `.tesc`, `.tese` and `.glsl` files:
 
 - Syntax highlighting: the C++ lexer with a GLSL word list (types, qualifiers, built-in functions and variables).
-- No language server: GLSL gets highlighting, compile errors and the preview, but no completion, hover or go to definition.
-- Compile errors from `glslang`: PrestoIDE runs `bin/glslang.exe` on the open shader a moment after you open, edit or save it, and shows the errors as squiggles and in the Problems panel in the same way as a language server's. The stage comes from the extension. For a `.glsl` file it comes from a `.frag.glsl`-style name or `#pragma shader_stage(fragment)`, and defaults to fragment. A `.glsl` file with no `main` is treated as an include and is not checked.
+- The language server only reports errors: there is no completion, hover or go to definition.
+- Compile errors from `glslang`: `glsl-check.exe` runs `bin/glslang.exe` a moment after you open, edit or save a shader, and the errors show as squiggles and in the Problems panel. Like any language server, it does not run in restricted mode (untrusted folder). The stage comes from the extension. For a `.glsl` file it comes from a `.frag.glsl`-style name or `#pragma shader_stage(fragment)`, and defaults to fragment. A `.glsl` file with no `main` is treated as an include and is not checked.
+- `#include` is not supported: `glslang` is run without an include reader, so it opens no other file and reports an error on the `#include` line. An `#include` of a network or device path (`\\server\share`) is refused with its own message, and the file is not checked.
 - **≡ → View → Preview Shader** for fragment shaders (`.frag`, `.glsl`): see [Shader preview](#shader-preview).
 
 #### Shader preview
 
-The preview is part of PrestoIDE, not of the plugin, so the WGSL plugin uses it as well. It opens a read-only tab that runs the shader in WebGL2 (GLSL) or WebGPU (WGSL). It follows the open document while you type, or the file on disk when it is not open. If your shader stops compiling, the last working picture stays and the compile errors are listed with your own line numbers.
+The preview is a page of the plugin (`preview/`, see [Previews](#previews)). The GLSL page runs the shader in WebGL2 and the WGSL page in WebGPU; the parts they share are in `sdk/preview/` and are copied into each page folder when the plugins are packaged. The tab follows the open document while you type, or the file on disk when it is not open. If your shader stops compiling, the last working picture stays and the compile errors are listed with your own line numbers.
 
 Two forms are supported:
 
@@ -159,11 +227,11 @@ Two forms are supported:
 
 Uniforms (any you declare are filled in): `iResolution` (pixels), `iTime` (seconds), `iTimeDelta`, `iFrame`, `iMouse` (Shadertoy rules; the origin is the bottom left), plus `u_resolution`, `u_time` and `u_mouse`.
 
-The preview is WebGL2 GLSL ES (`#version 300 es` or `#version 100`), which is not desktop GLSL (`#version 450` and so on). A shader can compile with `glslang` and still fail in the preview. Compute shaders and other stages cannot be previewed.
+The preview is WebGL2 GLSL ES (`#version 300 es` or `#version 100`), which is not desktop GLSL (`#version 450` and so on). A shader can compile with `glslang` and still fail in the preview. Compute shaders and other stages cannot be previewed: **Preview Shader** says so.
 
 ### WGSL
 
-Located in `plugins/wgsl/`, with the `name` `wgsl`. It is declarative (only a `plugin.json`) and covers `.wgsl` files:
+Located in `plugins/wgsl/`, with the `name` `wgsl`. It has no program of its own (a `plugin.json` and the preview page) and covers `.wgsl` files:
 
 - Syntax highlighting: the C++ lexer with a WGSL word list (keywords, types such as `vec2f` and `mat4x4`, attributes such as `@vertex`, `@fragment`, `@compute`, `@builtin`, `@location`, `@group`, `@binding` and `@workgroup_size`, address spaces and built-in functions).
 - `wgsl-analyzer` as the language server (completion, hover, go to definition, formatting). It also reports errors, and these include the checks of `naga`, the WGSL compiler of wgpu. They show as squiggles and in the Problems panel as you type. There is no separate `naga` program to run.
@@ -221,7 +289,11 @@ To pass your own options to DXC, put a `dxc_flags.txt` next to the shader or in 
 2018
 ```
 
-`bin/hlsl-check.exe` is a small language server that runs `bin/dxc.exe`. If `dxc.exe` is missing, it says so on the first line of the file.
+A `dxc_flags.txt` can come with a project you did not write, and some DXC options write files. So only options that affect checking are passed: target profile, entry point, macros, include folders, HLSL version, warnings, optimization, matrix packing, strictness, 16-bit types, and `-spirv` with its `-fvk-*` and `-fspv-*` options. Anything else is ignored, as are input files, `@` response files, include folders on a network or device path (`\\server\share`), and a file over 64 KiB. A warning on the first line of the shader lists what was ignored.
+
+`#include` never opens a network or device path. Opening `\\server\share` sends your Windows sign-in data to that server, and checking starts as soon as you open a file. This also covers names built with macros, nested includes, and links that lead to the network. The error shows on the `#include` line. One exception: if the shader you check is itself on a network share, includes from that same share work. With `-spirv`, the options `-Zi`, `-Qembed_debug` and `-fspv-debug=...` are not passed, because they make DXC read the files named in `#line`.
+
+`bin/hlsl-check.exe` is a small language server. For each check it starts itself as a child process, which loads `bin/dxcompiler.dll` and reads the included files itself; the child is stopped after 20 seconds. If DXC is missing, it says so on the first line of the file.
 
 ### C#
 
@@ -343,7 +415,8 @@ What it profiles: the selected target of the project if it is a runnable `.exe`,
 
 Where things are:
 
-- VTune: found from `VTUNE_PROFILER_DIR` (set by `setvars.bat`), `ONEAPI_ROOT`, the default oneAPI folders under `Program Files`, then `PATH`.
+- VTune: found from `VTUNE_PROFILER_DIR` (set by `setvars.bat`), `ONEAPI_ROOT`, the default oneAPI folders under `Program Files`, then `PATH`. Folders in `PATH` that are relative or inside your project are skipped.
+- Source files: the result tab reads and opens only files on a drive letter, or inside your project if the project is on a network share. Paths in debug information cannot make it open another network path.
 - Results: `%LOCALAPPDATA%\wheatBread1306\PrestoIDE\vtune\<program name>\<analysis>-<date and time>`. They are kept outside your project.
 
 One run at a time. A path that contains `"` or `%` cannot be profiled.
@@ -376,6 +449,18 @@ It has five tools:
 - `params`: list the parameters and their values.
 - `set_param`: change parameters. The values stay until the next `load`.
 - `measure`: measure the frequency response, harmonics, intermodulation, dynamics, slow release, how one frequency range affects the others, or the processing time for each block size. The answer is a short list of numbers.
-- `render_wav`: run a WAV file through the plugin. It tells you the loudness (LUFS), the true peak and the level of each octave before and after. It can also write the result to a new file. It never replaces an existing file.
+- `render_wav`: run a WAV file through the plugin. It tells you the loudness (LUFS), the true peak and the level of each octave before and after. It can also write the result to a new `.wav` file. It never replaces an existing file.
+
+The AI tool that calls the server could be tricked into loading harmful code, so the server limits paths:
+
+- `load` reads plugins only from the folder the server was started in, the standard VST3 folders (`%CommonProgramFiles%\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`), and folders you add with `--allow <folder>`. You can repeat `--allow`.
+- `render_wav` reads its input only from the same folders as `load`. It writes only to the folder the server was started in and to `--allow` folders, not to the standard VST3 folders. The output path must not go through a link or junction. The input can be 512 MB at most.
+- The folder the server was started in does not count if it is the root of a drive, inside the Windows folder, or the folder of the program itself.
+- A link or junction counts as the place it points to. A VST3 bundle that contains one is not loaded.
+- Network paths (such as `\\server\share`) and device paths are refused in every tool. `load` and `--allow` also refuse mapped network drives.
+
+```
+plugin-dsp-scope.exe --mcp --allow C:\work\my-plugin\build
+```
 
 The frequency response uses a quiet signal (-40 dBFS) by default, so that a compressor or limiter does not change the result. Set `levelDb` to use another level.

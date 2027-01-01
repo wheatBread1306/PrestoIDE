@@ -67,6 +67,16 @@ std::filesystem::path claudeProjectsDir();
 // UTF-8 文字列を最大 maxChars 文字 (コードポイント) で切り詰め、改行や連続空白を整える
 std::string truncateSessionText(std::string_view utf8, size_t maxChars = 200);
 
+// 会話 ID として使ってよい文字列か (英数字と '-' '_'、先頭は '-' でない、128 文字まで)。
+// ID はファイル名になり、再開のコマンド行にも入る
+inline bool isSafeSessionId(std::string_view id) {
+    if (id.empty() || id.size() > 128 || id.front() == '-') return false;
+    for (const char c : id) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    }
+    return true;
+}
+
 // RFC 4122 UUID v4 を生成する (小文字ハイフン区切り)
 std::string generateUuidV4();
 

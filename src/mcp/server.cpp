@@ -4,6 +4,7 @@
 #include <exception>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 
 namespace mcp {
@@ -57,6 +58,22 @@ struct ConnState {
     std::string clientVersion;
 };
 
+// つながっている接続。ID はプラグインごとの Server も含めて一意にする
+std::mutex gLiveMutex;
+std::set<ConnectionId> gLive;
+ConnectionId gNextId = 1;
+
+ConnectionId addLive() {
+    std::lock_guard lock(gLiveMutex);
+    gLive.insert(gNextId);
+    return gNextId++;
+}
+
+void removeLive(ConnectionId id) {
+    std::lock_guard lock(gLiveMutex);
+    gLive.erase(id);
+}
+
 }  // namespace
 
 struct Server::Impl {
@@ -65,7 +82,6 @@ struct Server::Impl {
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 
     mutable std::mutex mutex;
-    ConnectionId nextId = 1;
     std::map<ConnectionId, std::shared_ptr<ConnState>> conns;
     std::vector<Tool> tools;
     std::function<void()> onClientsChanged;
@@ -100,6 +116,7 @@ Server::~Server() {
     std::lock_guard lock(impl_->mutex);
     for (auto& [id, conn] : impl_->conns) {
         conn->alive.store(false);
+        removeLive(id);
     }
     impl_->conns.clear();
     impl_->onClientsChanged = nullptr;
@@ -125,7 +142,7 @@ ConnectionId Server::attach(TransportKind transport, Send send) {
     ConnectionId id = 0;
     {
         std::lock_guard lock(impl_->mutex);
-        id = impl_->nextId++;
+        id = addLive();
         auto conn = std::make_shared<ConnState>();
         conn->id = id;
         conn->transport = transport;
@@ -144,12 +161,18 @@ void Server::detach(ConnectionId id) {
         if (it != impl_->conns.end()) {
             it->second->alive.store(false);
             impl_->conns.erase(it);
+            removeLive(id);
             removed = true;
         }
     }
     if (removed) {
         impl_->postClientsChanged();
     }
+}
+
+bool Server::connected(ConnectionId id) {
+    std::lock_guard lock(gLiveMutex);
+    return gLive.contains(id);
 }
 
 std::vector<ClientInfo> Server::clients() const {
@@ -305,16 +328,18 @@ void Server::receive(ConnectionId id, std::string_view jsonText) {
         const std::string& toolName = nameVal->string;
 
         std::function<void(const json::Value&, Respond)> callFn;
+        std::function<void(ConnectionId, const json::Value&, Respond)> callFromFn;
         {
             std::lock_guard lock(impl_->mutex);
             for (const auto& t : impl_->tools) {
                 if (t.name == toolName) {
                     callFn = t.call;
+                    callFromFn = t.callFrom;
                     break;
                 }
             }
         }
-        if (!callFn) {
+        if (!callFn && !callFromFn) {
             if (hasId) {
                 Impl::sendJson(conn, makeError(reqId, kErrInvalidParams, "Unknown tool: " + toolName));
             }
@@ -339,9 +364,10 @@ void Server::receive(ConnectionId id, std::string_view jsonText) {
 
         auto serverAlive = impl_->alive;
         auto invoke = [serverAlive = std::move(serverAlive), conn, callFn = std::move(callFn),
-                       args = std::move(args), respond = std::move(respond)]() mutable {
+                       callFromFn = std::move(callFromFn), id, args = std::move(args), respond = std::move(respond)]() mutable {
             if (!serverAlive->load() || !conn->alive.load()) return;
-            callFn(args, std::move(respond));
+            if (callFromFn) callFromFn(id, args, std::move(respond));
+            else callFn(args, std::move(respond));
         };
 
         if (impl_->post) {

@@ -90,7 +90,12 @@ inline std::optional<Target> pickTarget(const presto::Json& buildTargets) {
 // cmd.exe の "…" の中に置けない文字が含まれるか (% は展開され、" は引用を壊す)
 inline bool unsafeForCmd(const std::wstring& s) { return s.find_first_of(L"\"%") != std::wstring::npos; }
 
-inline std::wstring quoted(const std::wstring& s) { return L"\"" + s + L"\""; }
+// "…" で囲む。末尾の \ は 2 倍にする ("C:\" のままだと、受け取る側の argv では \" が引用符になり、次の引数とつながる)
+inline std::wstring quoted(const std::wstring& s) {
+    const size_t last = s.find_last_not_of(L'\\');
+    const size_t slashes = s.size() - (last == std::wstring::npos ? 0 : last + 1);
+    return L"\"" + s + std::wstring(slashes, L'\\') + L"\"";
+}
 
 struct CollectPaths {
     std::wstring vtuneExe;
@@ -119,6 +124,13 @@ inline std::wstring cmdParameters(const Analysis& a, const CollectPaths& p) {
 }
 
 // ---- 結果の読み取り ----
+
+// 関数名、ファイル、行は、計測したプログラムとそのデバッグ情報から来る。大きさを区切ってから使う
+inline constexpr size_t kMaxNameLength = 2000;   // 名前、パス、概要の 1 つの欄
+inline constexpr size_t kMaxSummaryCells = 8;
+inline constexpr double kMaxSourceLine = 10'000'000;
+
+inline std::wstring clipped(std::wstring_view w) { return std::wstring(w.substr(0, kMaxNameLength)); }
 
 inline std::vector<std::wstring_view> tabCells(std::wstring_view line) {
     std::vector<std::wstring_view> v;
@@ -159,7 +171,7 @@ inline std::vector<SummaryRow> parseSummaryCsv(std::wstring_view text, size_t ma
         if (!digits) continue;
         for (const wchar_t ch : c[0]) level = level * 10 + (ch - L'0');
         SummaryRow r{level, {}};
-        for (size_t i = 1; i < c.size(); ++i) r.cells.emplace_back(c[i]);
+        for (size_t i = 1; i < c.size() && i <= kMaxSummaryCells; ++i) r.cells.push_back(clipped(c[i]));
         while (!r.cells.empty() && r.cells.back().find_first_not_of(L" \t") == std::wstring::npos) r.cells.pop_back();
         if (r.cells.empty()) continue;
         out.push_back(std::move(r));
@@ -239,7 +251,7 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
             for (const wchar_t ch : w) s.push_back(ch == L',' ? '.' : ch < 128 ? static_cast<char>(ch) : '?');  // 小数点がカンマの地域にも対応
             double v = 0.0;
             const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
-            if (r.ec != std::errc{} || r.ptr != s.data() + s.size()) return std::nullopt;
+            if (r.ec != std::errc{} || r.ptr != s.data() + s.size() || !std::isfinite(v)) return std::nullopt;  // nan と inf は数にしない
             return v;
         };
         const auto line = number(c[static_cast<size_t>(colLine)]);
@@ -247,9 +259,9 @@ inline std::vector<HotLine> parseHotspotsCsv(std::wstring_view text) {
         const auto waited = colWait >= 0 ? number(c[static_cast<size_t>(colWait)]) : std::optional<double>(0.0);
         const double cpu = secs ? std::max(*secs, 0.0) : 0.0, wait = waited ? std::max(*waited, 0.0) : 0.0;
         if (cpu <= 0.0 && wait <= 0.0) continue;
-        const bool known = line && *line >= 1 && !c[static_cast<size_t>(colFile)].empty();
-        const auto optional = [&](int col) { return col >= 0 && static_cast<size_t>(col) < c.size() ? std::wstring(c[static_cast<size_t>(col)]) : std::wstring(); };
-        out.push_back({std::wstring(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, cpu, optional(colFunc), optional(colModule), wait});
+        const bool known = line && *line >= 1 && *line <= kMaxSourceLine && !c[static_cast<size_t>(colFile)].empty();
+        const auto optional = [&](int col) { return col >= 0 && static_cast<size_t>(col) < c.size() ? clipped(c[static_cast<size_t>(col)]) : std::wstring(); };
+        out.push_back({clipped(c[static_cast<size_t>(colFile)]), known ? static_cast<int>(*line) : 0, cpu, optional(colFunc), optional(colModule), wait});
     }
     return out;
 }
@@ -282,6 +294,33 @@ inline bool isUnder(const std::wstring& path, const std::wstring& root) {
     while (!r.empty() && r.back() == L'/') r.pop_back();
     const std::wstring p = slashed(path);
     return !r.empty() && p.size() > r.size() && p.compare(0, r.size(), r) == 0 && p[r.size()] == L'/';
+}
+
+// デバッグ情報にあるソースのパスを、読んだり開いたりしてよいか。デバッグ情報はどんなパスも書けるので、
+// \\server\share (名前を開くだけで Windows の資格情報が送られることがある) やデバイス、相対パスは使わない。
+// プロジェクトがネットワークの上にあるときは、その中だけ使う
+inline bool safeSourcePath(const std::wstring& path, const std::wstring& root) {
+    if (std::ranges::any_of(path, [](wchar_t c) { return c < 0x20; })) return false;
+    const std::wstring p = slashed(path);
+    if (p.size() >= 3 && p[0] >= L'a' && p[0] <= L'z' && p[1] == L':' && p[2] == L'/') return p.find(L':', 2) == std::wstring::npos;
+    return isUnder(path, root) && p.find(L"/../") == std::wstring::npos;
+}
+
+// PATH のうち、vtune.exe を探してよいフォルダー。相対のもの (カレントから探すことになる) と、プロジェクトの中は除く
+inline std::vector<std::filesystem::path> searchDirs(const std::wstring& pathVar, const std::wstring& root) {
+    std::vector<std::filesystem::path> out;
+    for (size_t start = 0; start <= pathVar.size();) {
+        size_t end = pathVar.find(L';', start);
+        if (end == std::wstring::npos) end = pathVar.size();
+        std::wstring dir = pathVar.substr(start, end - start);
+        start = end + 1;
+        std::erase(dir, L'"');
+        const std::filesystem::path p = std::filesystem::path(dir).lexically_normal();
+        if (dir.empty() || !p.is_absolute()) continue;
+        if (!root.empty() && (isUnder(p.wstring(), root) || slashed(p.wstring() + L"/x") == slashed(root + L"/x"))) continue;
+        out.push_back(p);
+    }
+    return out;
 }
 
 // 行別の CPU 時間から、ファイルごとの背景色を作る。

@@ -5,8 +5,8 @@
 #include <iterator>
 #include <regex>
 
-#include "../java/java_find.h"
-#include "launcher.h"
+#include "java_find.h"
+#include "launcher/launcher.h"
 
 namespace {
 

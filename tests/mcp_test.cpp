@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <sddl.h>
 
 #include <atomic>
 #include <chrono>
@@ -131,6 +132,35 @@ struct ServerFrame {
     uint8_t opcode = 0;
     std::string payload;
 };
+
+// 低整合性のラベルを付けたパイプ (他人が先回りして作ったものの代わり)。DACL は現在のユーザーに全権
+HANDLE createLowLabelPipe(const std::string& name) {
+    HANDLE token = nullptr;
+    REQUIRE(::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token));
+    alignas(TOKEN_USER) BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD got = 0;
+    REQUIRE(::GetTokenInformation(token, TokenUser, buf, sizeof(buf), &got));
+    ::CloseHandle(token);
+    LPWSTR sid = nullptr;
+    REQUIRE(::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, &sid));
+    const std::wstring sddl = std::wstring(L"D:(A;;GA;;;") + sid + L")S:(ML;;NW;;;LW)";
+    ::LocalFree(sid);
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, FALSE};
+    REQUIRE(::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+                                                                   &sa.lpSecurityDescriptor, nullptr));
+    HANDLE h = ::CreateNamedPipeW(core::toWide(name).c_str(), PIPE_ACCESS_DUPLEX,
+                                  PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 4096,
+                                  4096, 0, &sa);
+    ::LocalFree(sa.lpSecurityDescriptor);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    return h;
+}
+
+HANDLE openClient(const std::string& name) {
+    return ::CreateFileW(core::toWide(name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0,
+                         nullptr);
+}
 
 ServerFrame recvServerFrame(SOCKET s) {
     ServerFrame f;
@@ -556,6 +586,83 @@ TEST_CASE("名前付きパイプと橋渡し: initialize 往復と未起動時�
     }
 }
 
+TEST_CASE("パイプの横取り: 自分のパイプは信頼し、同じ名前を 2 つのサーバーで使える") {
+    TempDir tmp(L"pipe_trust");
+    const std::string name = mcp::pipeNameForFolder(tmp.path);
+    mcp::PipeServer first;
+    mcp::PipeServer second;  // 同じフォルダーの 2 つ目のウィンドウ
+    std::string err;
+    REQUIRE(first.start(name, {}, &err));
+    REQUIRE(second.start(name, {}, &err));
+
+    HANDLE client = openClient(name);
+    REQUIRE(client != INVALID_HANDLE_VALUE);
+    CHECK(mcp::isTrustedPipe(client));
+    ::CloseHandle(client);
+    CHECK_FALSE(mcp::isTrustedPipe(INVALID_HANDLE_VALUE));
+}
+
+TEST_CASE("パイプの横取り: 低整合性のパイプには、サーバーは加わらず、橋渡しはつながない") {
+    TempDir tmp(L"pipe_squat");
+    const std::string name = mcp::pipeNameForFolder(tmp.path);
+    HANDLE squatter = createLowLabelPipe(name);
+
+    SUBCASE("信頼せず、サーバーは開始に失敗する") {
+        CHECK_FALSE(mcp::isTrustedPipe(squatter));
+        mcp::PipeServer server;
+        std::string err;
+        CHECK_FALSE(server.start(name, {}, &err));
+        CHECK(err.find("untrusted") != std::string::npos);
+        CHECK_FALSE(server.running());
+    }
+
+    SUBCASE("PRESTOIDE_MCP_PIPE で指されても、橋渡しは何も送らない") {
+        ScopedEnv pipeEnv(L"PRESTOIDE_MCP_PIPE", core::toWide(name));
+        HANDLE inRead = nullptr, inWrite = nullptr;
+        HANDLE outRead = nullptr, outWrite = nullptr;
+        REQUIRE(::CreatePipe(&inRead, &inWrite, nullptr, 0));
+        REQUIRE(::CreatePipe(&outRead, &outWrite, nullptr, 0));
+        const std::string req = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})" "\n";
+        DWORD written = 0;
+        REQUIRE(::WriteFile(inWrite, req.data(), static_cast<DWORD>(req.size()), &written, nullptr));
+        ::CloseHandle(inWrite);
+
+        // 応答は小さく匿名パイプのバッファに収まるので、同じスレッドで呼ぶ
+        CHECK(mcp::runBridgeWithHandles(tmp.path, inRead, outWrite) != 0);
+        ::CloseHandle(outWrite);
+
+        char buf[1024];
+        DWORD got = 0;
+        REQUIRE(::ReadFile(outRead, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr));
+        CHECK(std::string(buf, got).find("not open in PrestoIDE") != std::string::npos);
+        ::CloseHandle(outRead);
+        ::CloseHandle(inRead);
+
+        DWORD available = 0;
+        ::PeekNamedPipe(squatter, nullptr, 0, nullptr, &available, nullptr);
+        CHECK(available == 0);
+    }
+
+    SUBCASE("Host は別の名前で起動する") {
+        ScopedEnv env(L"CLAUDE_CONFIG_DIR", tmp.path.wstring());
+        core::EventQueue eq;
+        mcp::Host host(eq.poster(), "0.1.10");
+        const auto res = host.start({tmp.path});
+        REQUIRE(res.ok);
+        CHECK(res.pipeName.starts_with(name + "-"));
+        CHECK(res.pipeName.size() == name.size() + 33);
+        CHECK(host.terminalEnv().back().second == res.pipeName);
+
+        HANDLE client = openClient(res.pipeName);
+        REQUIRE(client != INVALID_HANDLE_VALUE);
+        CHECK(mcp::isTrustedPipe(client));
+        ::CloseHandle(client);
+        host.stop();
+    }
+
+    ::CloseHandle(squatter);
+}
+
 TEST_CASE("lock ファイル: 一時 CLAUDE_CONFIG_DIR への書き出し・更新・破棄時削除") {
     TempDir tmp(L"ide_lock");
     ScopedEnv env(L"CLAUDE_CONFIG_DIR", tmp.path.wstring());
@@ -629,4 +736,129 @@ TEST_CASE("Host: まとめて起動・環境変数・停止") {
     host.stop();
     CHECK_FALSE(std::filesystem::exists(lockPath));
     CHECK_FALSE(host.running());
+}
+
+TEST_CASE("接続の ID: サーバーをまたいで重ならず、道具には呼び出した接続が渡る") {
+    mcp::Server a({}), b({});
+    const auto send = [](std::string_view) { return true; };
+    const auto ida = a.attach(mcp::TransportKind::WebSocket, send);
+    const auto idb = b.attach(mcp::TransportKind::Other, send);
+    CHECK(ida != idb);
+    CHECK(mcp::Server::connected(ida));
+    CHECK(mcp::Server::connected(idb));
+
+    mcp::ConnectionId seen = 0;
+    a.registerTool({.name = "who", .callFrom = [&](mcp::ConnectionId caller, const json::Value&, mcp::Respond) { seen = caller; }});
+    a.receive(ida, R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"who"}})");
+    CHECK(seen == ida);
+
+    a.detach(ida);
+    CHECK_FALSE(mcp::Server::connected(ida));
+    CHECK(mcp::Server::connected(idb));
+    {
+        mcp::Server c({});
+        const auto idc = c.attach(mcp::TransportKind::Other, send);
+        CHECK(mcp::Server::connected(idc));
+        seen = idc;
+    }
+    CHECK_FALSE(mcp::Server::connected(seen));
+}
+
+TEST_CASE("名前付きパイプ: 大きい 1 行は時間をかけずに届き、上限を超える行は接続を切る") {
+    TempDir tmp(L"pipe_big");
+    const std::string name = mcp::pipeNameForFolder(tmp.path);
+    mcp::PipeServer pipe;
+    std::atomic<size_t> received{0};
+    std::atomic<int> messages{0};
+    std::atomic<bool> closed{false};
+    mcp::PipeServer::Callbacks cb;
+    cb.onMessage = [&](uint64_t, std::string_view line) {
+        received = line.size();
+        ++messages;
+    };
+    cb.onClose = [&](uint64_t) { closed = true; };
+    std::string err;
+    REQUIRE(pipe.start(name, std::move(cb), &err));
+
+    HANDLE client = openClient(name);
+    REQUIRE(client != INVALID_HANDLE_VALUE);
+    const auto write = [&](const std::string& data) {
+        size_t at = 0;
+        while (at < data.size()) {
+            DWORD n = 0;
+            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(data.size() - at, 1u << 20));
+            if (!::WriteFile(client, data.data() + at, chunk, &n, nullptr) || n == 0) return false;
+            at += n;
+        }
+        return true;
+    };
+    const auto waitFor = [](auto done) {
+        for (int i = 0; i < 1500 && !done(); ++i) std::this_thread::sleep_for(10ms);
+        return done();
+    };
+
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(write(std::string(32u << 20, 'x') + "\nsmall\n"));
+    REQUIRE(waitFor([&] { return messages.load() == 2; }));
+    CHECK(std::chrono::steady_clock::now() - start < 10s);
+    CHECK(received.load() == 5);
+    CHECK_FALSE(closed.load());
+
+    write(std::string(mcp::kMaxLineBytes + (1u << 20), 'y'));  // 途中で切られて失敗してよい
+    CHECK(waitFor([&] { return closed.load(); }));
+    CHECK(messages.load() == 2);
+    ::CloseHandle(client);
+    pipe.stop();
+}
+
+TEST_CASE("WebSocket: 何も送らない接続が上限まで来たら、その先は切る。空けばまた受ける") {
+    mcp::WebSocketServer ws;
+    std::string err;
+    REQUIRE(ws.start("secret-token-123", {}, &err));
+    const auto refused = [](SOCKET s) {  // 300 ms のうちに切られたか
+        DWORD ms = 300;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof ms);
+        char c;
+        const int n = recv(s, &c, 1, 0);
+        return n == 0 || (n < 0 && WSAGetLastError() != WSAETIMEDOUT);
+    };
+    std::vector<SOCKET> idle;
+    for (int i = 0; i < 64; ++i) idle.push_back(connectLoopback(ws.port()));
+    CHECK_FALSE(refused(idle.back()));
+    const SOCKET extra = connectLoopback(ws.port());
+    CHECK(refused(extra));
+    closesocket(extra);
+    for (const SOCKET s : idle) closesocket(s);
+    bool accepted = false;
+    for (int i = 0; i < 50 && !accepted; ++i) {
+        const SOCKET s = connectLoopback(ws.port());
+        accepted = !refused(s);
+        closesocket(s);
+        if (!accepted) Sleep(50);
+    }
+    CHECK(accepted);
+}
+
+TEST_CASE("WebSocket: 上限を超える長さを名乗るフレームは、本文を待たずに 1009 で切る") {
+    mcp::WebSocketServer ws;
+    std::atomic<bool> closed{false};
+    mcp::WebSocketServer::Callbacks cb;
+    cb.onClose = [&](uint64_t) { closed = true; };
+    std::string err;
+    REQUIRE(ws.start("tok", std::move(cb), &err));
+    SOCKET s = connectLoopback(ws.port());
+    sendAllRaw(s,
+               "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+               "dGhlIHNhbXBsZSBub25jZQ==\r\nx-claude-code-ide-authorization: tok\r\n\r\n");
+    REQUIRE(recvHttpResponse(s).find("101") != std::string::npos);
+    // テキストフレーム、マスクあり、長さ 64 MiB + 1
+    const char header[] = {'\x81', '\xFF', 0, 0, 0, 0, '\x04', 0, 0, '\x01'};
+    sendAllRaw(s, std::string_view(header, sizeof(header)));
+    const ServerFrame f = recvServerFrame(s);
+    CHECK(f.opcode == 0x8);
+    REQUIRE(f.payload.size() >= 2);
+    CHECK(static_cast<uint8_t>(f.payload[0]) == 0x03);
+    CHECK(static_cast<uint8_t>(f.payload[1]) == 0xF1);
+    ::closesocket(s);
+    ws.stop();
 }

@@ -372,7 +372,7 @@ DocumentImpl* EditorAreaImpl::loadDoc(const fs::path& path) {
         fail(path, core::tr("64MB を超えています"));
         return nullptr;
     }
-    const auto bytes = core::readFile(path);
+    const auto bytes = core::readFile(path, kMaxFileBytes);
     if (!bytes) {
         fail(path, core::tr("読み取れません。ほかのアプリが使っていないか確かめてください"));
         return nullptr;
@@ -924,8 +924,13 @@ bool EditorAreaImpl::revert(Document* document) {
                                        core::tr("未保存の変更は失われます。"), {core::tr("元に戻す"), core::tr("キャンセル")});
         if (choice != 0 || docOf(document) != d) return false;
     }
-    const auto bytes = core::readFile(path);
+    const auto bytes = core::readFile(path, kMaxFileBytes);
     const std::string key = core::pathUtf8(path);
+    std::error_code ec;
+    if (!bytes && fs::file_size(path, ec) > kMaxFileBytes && !ec) {
+        showNotice({"revert:" + key, core::trf("{} を読み直せません。64MB を超えています", nameOf(path)), theme::error, {}, d});
+        return false;
+    }
     if (!bytes) {
         showNotice({"revert:" + key, core::trf("{} を読み直せません。ファイルが見つからないか開けません", nameOf(path)), theme::error, {}, d});
         return false;
@@ -955,6 +960,7 @@ struct EditorAreaImpl::Reread {
     fs::path path;
     uint64_t before = 0, hash = 0;
     bool missing = false;
+    bool tooLarge = false;  // 外で 64MB を超えた。読み込まない
     std::optional<FileText> text;
 };
 
@@ -970,10 +976,15 @@ void EditorAreaImpl::checkDisk(const std::vector<fs::path>& paths) {
     if (list->empty()) return;
     worker_->add([list, post = post_, alive = std::weak_ptr<bool>(alive_), self = this] {
         std::erase_if(*list, [](Reread& r) {
-            auto bytes = core::readFile(r.path);
+            std::error_code ec;
+            if (fs::file_size(r.path, ec) > kMaxFileBytes && !ec) {
+                r.tooLarge = true;
+                return false;
+            }
+            auto bytes = core::readFile(r.path, kMaxFileBytes);
             if (!bytes) {
                 Sleep(200);
-                bytes = core::readFile(r.path);
+                bytes = core::readFile(r.path, kMaxFileBytes);
             }
             if (!bytes) {
                 r.missing = GetFileAttributesW(r.path.c_str()) == INVALID_FILE_ATTRIBUTES;
@@ -1036,6 +1047,10 @@ void EditorAreaImpl::applyReread(Reread& r) {
         return;
     }
     if (std::exchange(d->missing, false)) clearNotice(id);
+    if (r.tooLarge) {
+        showNotice({id, core::trf("{} は外で 64MB を超えたので、読み直していません。保存すると上書きします", name), theme::warning, {}, d});
+        return;
+    }
     if (r.hash == r.before || !r.text) return;
     if (!d->dirty()) {
         acceptDisk(path, *r.text, r.hash);

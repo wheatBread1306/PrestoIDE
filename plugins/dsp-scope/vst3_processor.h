@@ -144,6 +144,10 @@ public:
             return false;
         }
         const auto& workDir = detail::tempWorkDir();
+        if (workDir.empty()) {
+            err = "一時フォルダーを作れませんでした";
+            return false;
+        }
         fs::create_directories(workDir, ec);
         copyDir_ = workDir / (L"vst3_" + std::to_wstring(detail::nextCopySeq()));
         fs::create_directories(copyDir_, ec);
@@ -268,7 +272,7 @@ private:
             Cls c;
             std::memcpy(c.cid, info.cid, 16);
             info.name[sizeof(info.name) - 1] = '\0';
-            c.name = info.name;
+            c.name = detail::validUtf8(info.name);
             classes.push_back(std::move(c));
         }
         return true;
@@ -447,6 +451,7 @@ public:
         bool ok = false;
         if (!guarded("getParamStringByValue", ignore, [&] { ok = c->getParamStringByValue(id, value, buf) == S::kResultOk; }) || !ok)
             return {};
+        buf[127] = 0;  // 終わりの 0 がなくても、配列の外を読まない
         return utf16ToUtf8(buf);
     }
 
@@ -642,6 +647,8 @@ private:
             if (pi.flags & (V::ParameterInfo::kIsReadOnly | V::ParameterInfo::kIsHidden | V::ParameterInfo::kIsProgramChange |
                             V::ParameterInfo::kIsBypass))
                 continue;
+            pi.title[127] = 0;
+            pi.units[127] = 0;
             ParamInfo info;
             info.id = std::to_string(pi.id);
             info.name = utf16ToUtf8(pi.title);

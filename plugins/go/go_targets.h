@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include "../runtime-launcher/targets.h"
+#include "launcher/targets.h"
 
 namespace go_targets {
 

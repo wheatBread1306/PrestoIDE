@@ -43,6 +43,96 @@ void setProblem(project::Problem* out, std::string title, std::string detail, st
     out->fix = std::move(fix);
 }
 
+constexpr size_t kMaxPreviews = 16;
+constexpr size_t kMaxPreviewList = 32;
+constexpr size_t kMaxContains = 16;
+constexpr size_t kMaxShortText = 200;
+
+// base の中 (base そのものは含まない) か。リンクをたどった後のパスで比べる
+bool isInside(const fs::path& base, const fs::path& full) {
+    const fs::path rel = full.lexically_relative(base);
+    if (rel.empty() || rel.is_absolute() || rel == L".") return false;
+    return std::ranges::none_of(rel, [](const fs::path& part) { return part == L".."; });
+}
+
+// page の相対パスを調べて、実体の絶対パスを返す。使えなければ空
+fs::path resolvePreviewPage(const fs::path& dir, const std::string& page) {
+    if (page.empty() || page.size() > 260 || page.find(':') != std::string::npos || page.find('\0') != std::string::npos) return {};
+    const fs::path rel = core::pathFromUtf8(page);
+    if (rel.has_root_name() || rel.has_root_directory()) return {};
+    if (std::ranges::any_of(rel, [](const fs::path& part) { return part == L".."; })) return {};
+    const std::wstring ext = lowerExtW(core::toUtf8(rel.extension().wstring()));
+    if (ext != L".html" && ext != L".htm") return {};
+    std::error_code ec;
+    const fs::path base = fs::canonical(dir, ec);
+    if (ec) return {};
+    const fs::path full = fs::canonical(dir / rel, ec);
+    if (ec || !fs::is_regular_file(full, ec) || !isInside(base, full)) return {};
+    return full;
+}
+
+// 文字列の配列を読む。無ければ true。空の要素、長すぎる要素、多すぎる要素は false
+bool readStringList(const json::Value& item, std::string_view key, size_t maxCount, std::vector<std::string>& out) {
+    const json::Value* v = item.find(key);
+    if (!v) return true;
+    if (!v->isArray() || v->array.size() > maxCount) return false;
+    for (const auto& s : v->array) {
+        if (!s.isString() || s.string.empty() || s.string.size() > kMaxShortText) return false;
+        out.push_back(s.string);
+    }
+    return true;
+}
+
+// "previews" を読む。不正な項目は捨てて warnings に理由を足す (ほかの宣言は使えるままにする)
+std::vector<PluginPreviewDef> readPreviews(const json::Value& root, const fs::path& dir, const std::string& pathStr,
+                                           std::vector<project::Problem>& warnings) {
+    std::vector<PluginPreviewDef> out;
+    const json::Value* list = root.find("previews");
+    if (!list) return out;
+    const auto warn = [&](std::string reason) {
+        warnings.push_back({core::trf("プラグイン定義の previews の項目を無視しました: {}", pathStr), std::move(reason),
+                            core::tr("plugin.json の \"previews\" を直してください")});
+    };
+    if (!list->isArray()) {
+        warn(core::tr("previews は配列にしてください"));
+        return out;
+    }
+    std::set<std::string> seen;
+    for (const auto& item : list->array) {
+        if (out.size() >= kMaxPreviews) break;
+        PluginPreviewDef def;
+        def.id = item.isObject() ? item["id"].str() : std::string();
+        def.title = item.isObject() ? item["title"].str() : std::string();
+        def.titleEn = item.isObject() ? item["titleEn"].str() : std::string();
+        if (!isValidId(def.id) || def.title.empty() || def.title.size() > kMaxShortText || def.titleEn.size() > kMaxShortText || seen.contains(def.id)) {
+            warn(core::tr("項目はオブジェクトにし、id には英数字と _ - だけを、title には空でない文字列を指定してください (id は重複できません)"));
+            continue;
+        }
+        std::vector<std::string> extensions;
+        const bool lists = readStringList(item, "languages", kMaxPreviewList, def.languages) &&
+                           readStringList(item, "extensions", kMaxPreviewList, extensions) &&
+                           std::ranges::all_of(def.languages, isValidLanguageId) &&
+                           std::ranges::all_of(extensions, [](const std::string& e) { return e.size() >= 2 && e[0] == '.'; });
+        if (!lists || (def.languages.empty() && extensions.empty())) {
+            warn(core::tr("languages は言語 ID の配列、extensions は \".ext\" の配列にし、少なくとも片方を指定してください"));
+            continue;
+        }
+        for (const auto& e : extensions) def.extensions.push_back(lowerExtW(e));
+        if (!readStringList(item, "contains", kMaxContains, def.contains)) {
+            warn(core::tr("contains は短い空でない文字列の配列にしてください (16 個まで、200 バイトまで)"));
+            continue;
+        }
+        def.page = resolvePreviewPage(dir, item["page"].str());
+        if (def.page.empty()) {
+            warn(core::tr("page にはプラグインのフォルダーの中にある .html ファイルを、相対パスで指定してください"));
+            continue;
+        }
+        seen.insert(def.id);
+        out.push_back(std::move(def));
+    }
+    return out;
+}
+
 std::string makeCMakeLists(std::string_view name) {
     return expandTemplate(
         "cmake_minimum_required(VERSION 3.25)\n"
@@ -217,6 +307,16 @@ std::string pluginCommandId(std::string_view pluginName, std::string_view comman
 
 std::string pluginCommandTitle(std::string_view pluginTitle, std::string_view commandTitle) {
     return std::string(pluginTitle) + ": " + std::string(commandTitle);
+}
+
+bool previewApplies(const PluginPreviewDef& def, const fs::path& path, std::string_view languageId, const std::function<std::string()>& text) {
+    if (!def.languages.empty() && std::ranges::find(def.languages, languageId) == def.languages.end()) return false;
+    if (!def.extensions.empty() &&
+        std::ranges::find(def.extensions, lowerExtW(core::toUtf8(path.extension().wstring()))) == def.extensions.end())
+        return false;
+    if (def.contains.empty()) return true;
+    const std::string body = text();
+    return std::ranges::any_of(def.contains, [&](const std::string& s) { return body.find(s) != std::string::npos; });
 }
 
 std::optional<PluginManifest> loadPluginManifest(const fs::path& manifestPath, project::Problem* problem) {
@@ -579,7 +679,14 @@ std::optional<PluginManifest> loadPluginManifest(const fs::path& manifestPath, p
         }
     }
 
-    if (commands.empty() && languages.empty() && !targets && languageServers.empty() && debuggers.empty()) {
+    std::vector<project::Problem> warnings;
+    std::vector<PluginPreviewDef> previews = readPreviews(root, dir, pathStr, warnings);
+
+    if (commands.empty() && languages.empty() && !targets && languageServers.empty() && debuggers.empty() && previews.empty()) {
+        if (!warnings.empty()) {
+            if (problem) *problem = std::move(warnings.front());
+            return std::nullopt;
+        }
         setProblem(problem, core::trf("プラグインが何も宣言していません: {}", pathStr),
                    core::trf("プラグイン '{}' に commands も languages も targets も languageServers も debuggers もありません", name),
                    core::tr("plugin.json に \"commands\"、\"languages\"、\"targets\"、\"languageServers\"、または \"debuggers\" を足してください"));
@@ -642,6 +749,8 @@ std::optional<PluginManifest> loadPluginManifest(const fs::path& manifestPath, p
     m.targets = std::move(targets);
     m.languageServers = std::move(languageServers);
     m.debuggers = std::move(debuggers);
+    m.previews = std::move(previews);
+    m.warnings = std::move(warnings);
     return m;
 }
 
@@ -674,6 +783,7 @@ void loadPluginsFromDir(const fs::path& pluginsRoot, PluginLoadResult& result, s
                  core::tr("plugin.json の \"name\" を別の名前に変えるか、重複したフォルダーを消してください")});
             continue;
         }
+        result.problems.insert(result.problems.end(), m->warnings.begin(), m->warnings.end());
         result.plugins.push_back(std::move(*m));
     }
 }

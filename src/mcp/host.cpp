@@ -2,6 +2,7 @@
 
 #include <map>
 #include <mutex>
+#include <string>
 #include <utility>
 
 #include "mcp/ide_lock.h"
@@ -107,9 +108,16 @@ Host::StartResult Host::start(const std::vector<std::filesystem::path>& folders)
             }
             impl_->server.detach(sid);
         };
-        if (!impl_->pipe.start(pipeName, std::move(pipeCb), &res.error)) {
-            impl_->ws.stop();
-            return res;
+        if (!impl_->pipe.start(pipeName, pipeCb, &res.error)) {
+            // 名前を先に取られていても、端末 (PRESTOIDE_MCP_PIPE) と WebSocket は使えるように、推測できない名前にする
+            std::string random = generateAuthToken();
+            std::erase(random, '-');
+            pipeName += "-" + random;
+            if (!impl_->pipe.start(pipeName, std::move(pipeCb), &res.error)) {
+                impl_->ws.stop();
+                return res;
+            }
+            res.error.clear();
         }
     }
 

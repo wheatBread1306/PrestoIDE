@@ -178,9 +178,9 @@ MainWindow::MainWindow(std::optional<OpenTarget> target, json::Value state, HAND
     features_.push_back(makeBrowserFeature(*this));
     features_.push_back(makeMarkdownFeature(*this));
     features_.push_back(makeMediaFeature(*this));
-    features_.push_back(makeShaderFeature(*this));
     features_.push_back(makeAiFeature(*this));
     features_.push_back(makePluginFeature(*this));
+    features_.push_back(makePreviewFeature(*this));  // プラグインの定義を読むので、その後
     features_.push_back(makeAgentsFeature(*this));
 
     const json::Value view = saved_["layout"];
@@ -638,12 +638,12 @@ void MainWindow::quit() {
         instance_ = nullptr;
     }
     KillTimer(hwnd_, kSaveTimer);
-    ShowWindow(hwnd_, SW_HIDE);
-    // 状態は書き終えた。後始末が固まっても、見えないプロセスを残さない (子は Job Object で一緒に終わる)
+    // 状態は書き終えた。後始末が固まっても、見えないプロセスを残さない。ウィンドウを隠すところでも、WebView の応答待ちで固まることがある (子は Job Object で一緒に終わる)
     std::thread([] {
         Sleep(3000);
         TerminateProcess(GetCurrentProcess(), 0);
     }).detach();
+    ShowWindow(hwnd_, SW_HIDE);
     if (discord_) {
         discord_->stop();
         discord_.reset();

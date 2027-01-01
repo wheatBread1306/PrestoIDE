@@ -293,3 +293,53 @@ TEST_CASE("ClaudeSessionAdapter: 壊れた行・知らない種類・選んだ�
     REQUIRE(okRes.ok);
     REQUIRE(fs::is_regular_file(okRes.newFilePath));
 }
+
+TEST_CASE("会話 ID: ファイル名や再開のコマンドに使えないものは断る") {
+    CHECK(app::isSafeSessionId("0b1c2d3e-1111-4222-8333-444455556666"));
+    CHECK(app::isSafeSessionId("sess_1"));
+    for (const char* bad : {"", "-x", "--help", "a b", "a;calc", "a|b", "$(x)", "a\nb", "..", "..\\x", "a/b", "a\"b"}) {
+        CHECK_FALSE_MESSAGE(app::isSafeSessionId(bad), bad);
+    }
+    CHECK_FALSE(app::isSafeSessionId(std::string(129, 'a')));
+    app::ClaudeSessionAdapter adapter;
+    CHECK(adapter.resumeCommand("abc-1") == "claude --resume abc-1");
+    CHECK(adapter.resumeCommand("abc; calc").empty());
+}
+
+TEST_CASE("表示する文: 端末の制御文字と、文字の向きを変える記号を落とす") {
+    CHECK(app::truncateSessionText("a\x1b]0;t\x07" "b") == "a]0;tb");
+    CHECK(app::truncateSessionText("a\xC2\x9B" "b\xE2\x80\xAE" "c\xE2\x81\xA6" "d\x7f") == "abcd");
+    CHECK(app::truncateSessionText("日本語\n  text") == "日本語 text");
+}
+
+TEST_CASE("ClaudeSessionAdapter: 怪しい名前のファイルは並べず、フォルダーの外を指す ID は開かない。長すぎる行は飛ばす") {
+    const fs::path base = fs::temp_directory_path() / (L"presto_session_limits_" + std::to_wstring(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    const fs::path projects = base / L"projects";
+    const fs::path cwd = L"C:\\work\\limits";
+    const fs::path dir = projects / app::claudeProjectFolderName(cwd);
+    fs::create_directories(dir);
+    const std::string line = R"({"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"hello"}})";
+    for (const wchar_t* name : {L"good.jsonl", L"bad;calc.jsonl", L"-flag.jsonl"}) {
+        std::ofstream f(dir / name, std::ios::binary);
+        f << line << "\n";
+    }
+    {
+        std::ofstream f(dir / L"long.jsonl", std::ios::binary);
+        f << std::string(33u * 1024u * 1024u, 'x') << "\n" << std::string(200000, ' ') << line << "\n";
+        std::ofstream(projects / L"outside.jsonl", std::ios::binary) << line << "\n";
+    }
+    app::ClaudeSessionAdapter adapter(projects);
+    const auto list = adapter.listSessions(cwd);
+    REQUIRE(list.sessions.size() == 2);
+    for (const auto& s : list.sessions) {
+        CHECK((s.id == "good" || s.id == "long"));
+        CHECK(s.promptCount == 1);
+        CHECK(s.title == "hello");
+    }
+    CHECK(adapter.prompts("long").prompts.size() == 1);
+    CHECK_FALSE(adapter.prompts("..\\outside").ok);
+    CHECK_FALSE(adapter.fork("..\\outside", "u1", cwd).ok);
+    fs::remove_all(base, ec);
+}

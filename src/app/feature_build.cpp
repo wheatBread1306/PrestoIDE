@@ -64,12 +64,15 @@ std::optional<project::LaunchSpec> withUtf8Console(const project::LaunchSpec& sp
     std::error_code ec;
     wchar_t system[MAX_PATH] = L"";
     if (!GetSystemDirectoryW(system, MAX_PATH) || !std::filesystem::exists(spec.exe, ec)) return {};
+    // 改行を含む引数は cmd を通せないので、直接起動に回す (バッチならそこで断る)
+    const auto line = core::cmdExpandedLine(spec.exe, spec.args);
+    if (!line) return {};
     project::LaunchSpec r = spec;
     r.exe = std::filesystem::path(system) / L"cmd.exe";
-    r.args = {L"/d", L"/s", L"/c", L"chcp 65001>nul & echo %CPP_EDITOR_HEADING%& %CPP_EDITOR_RUN%"};
+    r.args = {L"/e:ON", L"/v:OFF", L"/d", L"/s", L"/c", L"chcp 65001>nul & echo %CPP_EDITOR_HEADING%& %CPP_EDITOR_RUN%"};
     if (r.env.empty()) r.env = core::currentEnvironment();
-    r.env[L"CPP_EDITOR_RUN"] = core::buildCommandLine(spec.exe, spec.args);
-    r.env[L"CPP_EDITOR_HEADING"] = core::toWide(heading);
+    r.env[L"CPP_EDITOR_RUN"] = *line;
+    r.env[L"CPP_EDITOR_HEADING"] = core::cmdEscape(core::toWide(heading));  // ターゲット名に & があってもよいように
     return r;
 }
 

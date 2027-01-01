@@ -576,7 +576,7 @@ struct Client::Impl {
                     }
                 }
                 if (!foundOpen) {
-                    if (auto disk = core::readFile(file)) {
+                    if (auto disk = core::readFile(file, 64ull * 1024 * 1024)) {
                         if (disk->size() >= 3 && static_cast<unsigned char>((*disk)[0]) == 0xEF &&
                             static_cast<unsigned char>((*disk)[1]) == 0xBB &&
                             static_cast<unsigned char>((*disk)[2]) == 0xBF) {

@@ -1,17 +1,31 @@
 # インストーラーを作る: dist/PrestoIDE-Setup-<版>.exe
-#   pwsh -File scripts/package.ps1 [-Dir build] [-NoTest]     版は res/prestoide.rc の FileVersion
-param([string]$Dir = 'build', [switch]$NoTest)
+#   pwsh -File scripts/package.ps1 [-Dir build] [-NoTest] [-Nsis makensis.exe]     版は res/prestoide.rc の FileVersion
+# 配る PrestoIDE.exe は、テスト用の窓口を外して別のフォルダー (<Dir>-pkg) で作る。<Dir> は窓口ありのまま残る
+param([string]$Dir = 'build', [switch]$NoTest, [string]$Nsis = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $build = Join-Path $root $Dir; $tools = Join-Path $root 'tools'; $dist = Join-Path $root 'dist'
-$nsis = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $nsis) { throw 'NSIS (makensis.exe) が見つかりません' }
+# tools/ は Git に入らないので、worktree では本体のものを使う (build.ps1 と同じ)
+if (-not (Test-Path (Join-Path $tools 'cmake'))) {
+  $common = git -C $root rev-parse --path-format=absolute --git-common-dir
+  $tools = Join-Path (Split-Path $common) 'tools'
+}
+# -Nsis を指定したら、それだけを使う (GitHub のリリースは、版を固定した tools/nsis を指定する)
+if ($Nsis) { if (-not (Test-Path -LiteralPath $Nsis)) { throw "NSIS がありません: $Nsis" } }
+else {
+  $Nsis = @((Join-Path $tools 'nsis\makensis.exe'), "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $Nsis) { throw 'NSIS (makensis.exe) が見つかりません' }
+}
+Write-Host "NSIS $(& $Nsis /VERSION): $Nsis"
 if ((Get-Content -Raw (Join-Path $root 'res/prestoide.rc')) -notmatch '"FileVersion", "([\d.]+)"') { throw '版が読めません' }
 $version = $Matches[1]
 # -NoTest: ビルドだけ (GitHub のリリース用。テストは手元で流す)
 $t = if ($NoTest) { @() } else { @('-Test', '.', '-Retry', '2') }
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') -Dir $Dir @t
 if ($LASTEXITCODE) { throw 'ビルドかテストに失敗しました' }
+$app = "$build-pkg"
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'build.ps1') -Dir "$Dir-pkg" -Target PrestoIDE -TestHooks OFF
+if ($LASTEXITCODE) { throw '配る PrestoIDE.exe のビルドに失敗しました' }
 $lic = Join-Path $build 'licenses'; New-Item -ItemType Directory -Force $lic, $dist | Out-Null
 foreach ($p in @(@('scintilla','License.txt'), @('lexilla','License.txt'), @('libvterm','LICENSE'), @('md4c','LICENSE.md'), @('seti','LICENSE.md'), @('vst3sdk','public.sdk/LICENSE.txt'))) {
   Copy-Item (Join-Path $root "third_party/$($p[0])/$($p[1])") (Join-Path $lic "$($p[0]).txt") -Force
@@ -27,7 +41,7 @@ Copy-Item (Join-Path $root 'sdk/presto_dsp.h') (Join-Path $dspPlugin 'sdk/presto
 $webPlugin = Join-Path $build 'plugins/web'
 if (Test-Path $webPlugin) { Remove-Item -Recurse -Force $webPlugin }
 New-Item -ItemType Directory -Force (Join-Path $webPlugin 'tsgo/lib') | Out-Null
-Copy-Item (Join-Path $root 'plugins/web/*') $webPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/web/*') $webPlugin -Recurse -Force -Exclude CMakeLists.txt, *.cpp
 New-Item -ItemType Directory -Force (Join-Path $webPlugin 'bin') | Out-Null
 Copy-Item (Join-Path $build 'node-launch.exe') (Join-Path $webPlugin 'bin/node-launch.exe') -Force
 Copy-Item (Join-Path $tools 'tsgo/lib/*') (Join-Path $webPlugin 'tsgo/lib') -Force
@@ -39,7 +53,7 @@ Copy-Item (Join-Path $tools 'js-debug/LICENSE') (Join-Path $lic 'vscode-js-debug
 $pyPlugin = Join-Path $build 'plugins/python'
 if (Test-Path $pyPlugin) { Remove-Item -Recurse -Force $pyPlugin }
 New-Item -ItemType Directory -Force (Join-Path $pyPlugin 'bin') | Out-Null
-Get-ChildItem (Join-Path $root 'plugins/python') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $pyPlugin -Recurse -Force
+Get-ChildItem (Join-Path $root 'plugins/python') | Where-Object { $_.Name -notin 'licenses', 'CMakeLists.txt' -and $_.Extension -ne '.cpp' } | Copy-Item -Destination $pyPlugin -Recurse -Force
 Copy-Item (Join-Path $build 'python-launch.exe') (Join-Path $pyPlugin 'bin/python-launch.exe') -Force
 Copy-Item (Join-Path $tools 'ty/ty.exe'), (Join-Path $tools 'ruff/ruff.exe') (Join-Path $pyPlugin 'bin') -Force
 Copy-Item (Join-Path $tools 'debugpy') (Join-Path $pyPlugin 'lib') -Recurse -Force
@@ -47,11 +61,14 @@ Copy-Item (Join-Path $root 'plugins/python/licenses/ty.txt') (Join-Path $lic 'ty
 Copy-Item (Join-Path $root 'plugins/python/licenses/ruff.txt') (Join-Path $lic 'ruff.txt') -Force
 Copy-Item (Join-Path $tools 'debugpy/debugpy-1.8.22.dist-info/licenses/LICENSE') (Join-Path $lic 'debugpy.txt') -Force
 Copy-Item (Join-Path $tools 'debugpy/debugpy/ThirdPartyNotices.txt') (Join-Path $lic 'debugpy-ThirdPartyNotices.txt') -Force
-# 同梱プラグイン glsl: glslang (コンパイルの検査。保存時に実行する)
+# 同梱プラグイン glsl: glsl-check.exe (言語サーバー) と glslang
 $glslPlugin = Join-Path $build 'plugins/glsl'
 if (Test-Path $glslPlugin) { Remove-Item -Recurse -Force $glslPlugin }
 New-Item -ItemType Directory -Force (Join-Path $glslPlugin 'bin') | Out-Null
-Get-ChildItem (Join-Path $root 'plugins/glsl') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $glslPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'plugins/glsl/plugin.json') $glslPlugin -Force
+Copy-Item (Join-Path $root 'plugins/glsl/preview') $glslPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'sdk/preview/shader_player.*') (Join-Path $glslPlugin 'preview') -Force
+Copy-Item (Join-Path $build 'glsl-check.exe') (Join-Path $glslPlugin 'bin') -Force
 Copy-Item (Join-Path $tools 'glslang/bin/glslang.exe') (Join-Path $glslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/glsl/licenses/glslang.txt') (Join-Path $lic 'glslang.txt') -Force
 # 同梱プラグイン wgsl: wgsl-analyzer (言語サーバー。診断は naga の検査を含む)
@@ -59,6 +76,7 @@ $wgslPlugin = Join-Path $build 'plugins/wgsl'
 if (Test-Path $wgslPlugin) { Remove-Item -Recurse -Force $wgslPlugin }
 New-Item -ItemType Directory -Force (Join-Path $wgslPlugin 'bin') | Out-Null
 Get-ChildItem (Join-Path $root 'plugins/wgsl') | Where-Object Name -ne 'licenses' | Copy-Item -Destination $wgslPlugin -Recurse -Force
+Copy-Item (Join-Path $root 'sdk/preview/shader_player.*') (Join-Path $wgslPlugin 'preview') -Force
 Copy-Item (Join-Path $tools 'wgsl-analyzer/wgsl-analyzer.exe') (Join-Path $wgslPlugin 'bin') -Force
 Copy-Item (Join-Path $root 'plugins/wgsl/licenses/wgsl-analyzer.txt') (Join-Path $lic 'wgsl-analyzer.txt') -Force
 # 同梱プラグイン csharp: csharp-ls (言語サーバー)、netcoredbg (デバッガー)、csharp-launch.exe (.NET を探して起動)、csharp-targets.exe (実行の対象)
@@ -121,6 +139,6 @@ foreach ($p in (Get-ChildItem (Join-Path $build 'plugins') -Directory).Name) {
   if ($nsi -notmatch "!insertmacro (Plugin|Files) `"$([regex]::Escape($p))`"") { throw "installer/prestoide.nsi に $p の項目がありません" }
 }
 $out = Join-Path $dist "PrestoIDE-Setup-$version.exe"
-& $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
+& $Nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DBUILD=$build" "/DAPP=$app" "/DTOOLS=$tools" "/DOUT=$out" (Join-Path $root 'installer/prestoide.nsi')
 if ($LASTEXITCODE) { throw 'インストーラーを作れませんでした' }
 Get-Item $out | Select-Object FullName, @{n='MB';e={[math]::Round($_.Length/1MB)}} | Format-List

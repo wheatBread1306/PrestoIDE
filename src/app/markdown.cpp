@@ -426,9 +426,78 @@ std::string markdownToHtml(std::string_view markdown) {
     return annotateHtml(rawHtml, scan);
 }
 
-std::string markdownCsp() {
-    return "default-src 'none'; script-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; "
-           "font-src data:; frame-src 'none'; child-src 'none'; object-src 'none'; form-action 'none'";
+std::string markdownCsp(bool remoteImages) {
+    return std::string("default-src 'none'; script-src 'none'; img-src ") +
+           (remoteImages ? "https: http: data:" : "https://markdown.local data:") +
+           "; style-src 'unsafe-inline'; font-src data:; frame-src 'none'; child-src 'none'; object-src 'none'; form-action 'none'";
+}
+
+namespace {
+
+bool isHtmlSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'; }
+
+// 属性の値 (小文字にしたもの) が、仮のホストでない外の場所を指すか
+bool isRemoteUrl(std::string_view url) {
+    while (!url.empty() && (isHtmlSpace(url.front()) || url.front() == '"' || url.front() == '\'')) url.remove_prefix(1);
+    if (url.starts_with("https://markdown.local/")) return false;
+    if (url.starts_with("http:") || url.starts_with("https:")) return true;
+    // "//server" と、ブラウザーが同じに読む "\\server"
+    return url.size() >= 2 && (url[0] == '/' || url[0] == '\\') && (url[1] == '/' || url[1] == '\\');
+}
+
+}  // namespace
+
+bool hasRemoteImages(std::string_view bodyHtml) {
+    std::string html(bodyHtml);
+    for (char& c : html)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    const std::string_view s = html;
+    for (size_t at = s.find('<'); at != std::string_view::npos; at = s.find('<', at + 1)) {
+        size_t i = at + 1;
+        while (i < s.size() && !isHtmlSpace(s[i]) && s[i] != '>' && s[i] != '/') ++i;
+        const std::string_view tag = s.substr(at + 1, i - at - 1);
+        const bool link = tag == "a" || tag == "area";  // href は押すまで読まない
+        while (i < s.size() && s[i] != '>') {
+            if (isHtmlSpace(s[i]) || s[i] == '/') {
+                ++i;
+                continue;
+            }
+            const size_t nameAt = i;
+            while (i < s.size() && !isHtmlSpace(s[i]) && s[i] != '=' && s[i] != '>' && s[i] != '/') ++i;
+            const std::string_view name = s.substr(nameAt, i - nameAt);
+            while (i < s.size() && isHtmlSpace(s[i])) ++i;
+            if (i >= s.size() || s[i] != '=') {
+                if (name.empty()) ++i;
+                continue;
+            }
+            ++i;
+            while (i < s.size() && isHtmlSpace(s[i])) ++i;
+            std::string_view value;
+            if (i < s.size() && (s[i] == '"' || s[i] == '\'')) {
+                const size_t end = std::min(s.find(s[i], i + 1), s.size());
+                value = s.substr(i + 1, end - i - 1);
+                i = std::min(end + 1, s.size());
+            } else {
+                const size_t valueAt = i;
+                while (i < s.size() && !isHtmlSpace(s[i]) && s[i] != '>') ++i;
+                value = s.substr(valueAt, i - valueAt);
+            }
+            if (name == "src" || name == "poster" || name == "background" || ((name == "href" || name == "xlink:href") && !link)) {
+                if (isRemoteUrl(value)) return true;
+            } else if (name == "srcset") {
+                for (size_t from = 0; from < value.size(); from = std::min(value.find(',', from), value.size()) + 1)
+                    if (isRemoteUrl(value.substr(from))) return true;
+            } else if (name == "style") {
+                for (size_t u = value.find("url("); u != std::string_view::npos; u = value.find("url(", u + 4)) {
+                    std::string_view inner = value.substr(u + 4);
+                    while (inner.starts_with("&quot;")) inner.remove_prefix(6);
+                    if (isRemoteUrl(inner)) return true;
+                }
+            }
+        }
+        if (i >= s.size()) break;
+    }
+    return false;
 }
 
 std::string markdownCss() {
@@ -482,17 +551,19 @@ std::string markdownCss() {
     return css;
 }
 
-std::string markdownDocument(std::string_view bodyHtml, std::string_view baseUrl) {
+std::string markdownDocument(std::string_view bodyHtml, std::string_view baseUrl, bool remoteImages) {
     std::string doc;
     doc.reserve(bodyHtml.size() + 3000);
     doc += "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n";
-    doc += "<meta http-equiv=\"Content-Security-Policy\" content=\"" + htmlAttrEscape(markdownCsp()) + "\">\n";
+    doc += "<meta http-equiv=\"Content-Security-Policy\" content=\"" + htmlAttrEscape(markdownCsp(remoteImages)) + "\">\n";
     if (!baseUrl.empty()) {
         doc += "<base href=\"" + htmlAttrEscape(baseUrl) + "\">\n";
     }
     doc += "<style>\n";
     doc += markdownCss();
-    doc += "</style>\n</head>\n<body>\n<main id=\"md-body\">";
+    // data-remote は、中身だけを差し替えるときに、許可の違う文書へ入れないための印
+    doc += "</style>\n</head>\n<body>\n";
+    doc += remoteImages ? "<main id=\"md-body\" data-remote>" : "<main id=\"md-body\">";
     doc += bodyHtml;
     doc += "</main>\n</body>\n</html>\n";
     return doc;

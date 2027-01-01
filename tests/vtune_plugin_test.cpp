@@ -10,6 +10,8 @@
 #include <fstream>
 #include <set>
 
+#include <shellapi.h>
+
 using namespace app;
 namespace fs = std::filesystem;
 
@@ -321,4 +323,55 @@ TEST_CASE("行別の時間から、ファイルごとの色を作る") {
 
     CHECK(vtune::buildHeat({}, L"C:\\p").empty());
     CHECK(vtune::buildHeat({{L"C:\\x\\a.cpp", 1, 1.0}}, L"C:\\p").empty());  // 全部外
+}
+
+TEST_CASE("引用符: 末尾の \\ で次の引数とつながらない") {
+    CHECK(vtune::quoted(L"C:\\a\\b") == L"\"C:\\a\\b\"");
+    CHECK(vtune::quoted(L"C:\\") == L"\"C:\\\\\"");
+    const std::wstring line = L"x.exe -source-search-dir " + vtune::quoted(L"D:\\") + L" -- " + vtune::quoted(L"D:\\a.exe");
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(line.c_str(), &argc);
+    REQUIRE(argv);
+    REQUIRE(argc == 5);
+    CHECK(std::wstring(argv[2]) == L"D:\\");
+    CHECK(std::wstring(argv[4]) == L"D:\\a.exe");
+    LocalFree(argv);
+}
+
+TEST_CASE("デバッグ情報のパス: ネットワーク、デバイス、相対は読まない") {
+    CHECK(vtune::safeSourcePath(L"C:\\src\\a.cpp", L"C:\\p"));
+    CHECK(vtune::safeSourcePath(L"d:/src/a.cpp", L""));
+    for (const wchar_t* bad : {L"\\\\host.invalid\\share\\a.cpp", L"//host.invalid/share/a.cpp", L"\\\\?\\C:\\a.cpp", L"\\\\.\\pipe\\x",
+                               L"\\??\\UNC\\host.invalid\\a", L"a.cpp", L"..\\a.cpp", L"\\src\\a.cpp", L"C:a.cpp", L"C:\\a.cpp:stream",
+                               L"[Unknown]", L""})
+        CHECK_FALSE(vtune::safeSourcePath(bad, L"C:\\p"));
+    // プロジェクトがネットワークの上にあるときは、その中だけ
+    const std::wstring unc = L"\\\\server.invalid\\share\\proj";
+    CHECK(vtune::safeSourcePath(unc + L"\\a.cpp", unc));
+    CHECK_FALSE(vtune::safeSourcePath(unc + L"\\..\\x\\a.cpp", unc));
+    CHECK_FALSE(vtune::safeSourcePath(L"\\\\host.invalid\\share\\a.cpp", unc));
+}
+
+TEST_CASE("vtune.exe を探すフォルダー: 相対とプロジェクトの中は除く") {
+    const auto d = vtune::searchDirs(L".;;bin;C:\\p;C:\\P\\build;\"C:\\tools\\vtune\";\\x;C:\\p2", L"C:\\p");
+    REQUIRE(d.size() == 2);
+    CHECK(d[0] == L"C:\\tools\\vtune");
+    CHECK(d[1] == L"C:\\p2");
+    CHECK(vtune::searchDirs(L"", L"C:\\p").empty());
+}
+
+TEST_CASE("CSV の上限: 長すぎる名前、多すぎる欄、数でない値") {
+    const std::wstring name(5000, L'f');
+    const std::wstring csv = L"Function\tSource File Path\tSource Line\tCPU Time\n" + name + L"\tC:\\a.cpp\t1e300\t1.0\n" +
+                             L"g\tC:\\a.cpp\t1\tnan\nh\tC:\\a.cpp\t1\tinf\n";
+    const auto rows = vtune::parseHotspotsCsv(csv);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].function.size() == vtune::kMaxNameLength);
+    CHECK(rows[0].line == 0);  // 大きすぎる行番号は「行が分からない」
+    std::wstring summary = L"0\tname";
+    for (int i = 0; i < 100; ++i) summary += L"\tv";
+    const auto s = vtune::parseSummaryCsv(summary + L"\n0\t" + name);
+    REQUIRE(s.size() == 2);
+    CHECK(s[0].cells.size() == vtune::kMaxSummaryCells);
+    CHECK(s[1].cells[0].size() == vtune::kMaxNameLength);
 }

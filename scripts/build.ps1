@@ -1,6 +1,7 @@
 # 開発用ビルド。同梱の CMake / Ninja と、検出した MSVC を使う (PATH は変えない)
-#   pwsh -File scripts/build.ps1 [-Config Release|Debug] [-Dir build] [-Target 名前] [-Test 正規表現]
-param([string]$Config = 'Release', [string]$Dir = 'build', [string]$Target = '', [string]$Test = '', [int]$Retry = 1)
+#   pwsh -File scripts/build.ps1 [-Config Release|Debug] [-Dir build] [-Target 名前] [-Test 正規表現] [-TestHooks ON|OFF]
+# -TestHooks: GUI の確認が使うテスト用の窓口。いつも値を渡すので、前に OFF にしたフォルダーでも ON に戻る
+param([string]$Config = 'Release', [string]$Dir = 'build', [string]$Target = '', [string]$Test = '', [int]$Retry = 1, [ValidateSet('ON', 'OFF')][string]$TestHooks = 'ON')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 # tools/ は Git に入らないので、worktree では本体のものを使う
@@ -19,7 +20,7 @@ cmd /s /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object
 }
 $env:PATH = "$tools\cmake\bin;$tools\ninja;$env:PATH"
 $out = Join-Path $root $Dir
-cmake -S $root -B $out -G Ninja "-DCMAKE_BUILD_TYPE=$Config" | Select-Object -Last 3
+cmake -S $root -B $out -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DPRESTO_TEST_HOOKS=$TestHooks" | Select-Object -Last 3
 if ($LASTEXITCODE) { exit 1 }
 $a = @('--build', $out); if ($Target) { $a += @('--target') + $Target.Split(',') }
 cmake @a

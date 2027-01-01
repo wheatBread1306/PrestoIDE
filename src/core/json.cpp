@@ -65,7 +65,7 @@ void appendUtf8(std::string& out, uint32_t cp) {
 
 class Parser {
 public:
-    explicit Parser(std::string_view s) : s_(s) {}
+    Parser(std::string_view s, size_t maxValues) : s_(s), maxValues_(maxValues) {}
 
     Value document() {
         Value v = value(0);
@@ -77,6 +77,8 @@ public:
 private:
     std::string_view s_;
     size_t i_ = 0;
+    size_t maxValues_;
+    size_t values_ = 0;
 
     [[noreturn]] void fail(const std::string& msg) const {
         throw std::runtime_error(core::trf("JSON: {} (位置 {})", msg, i_));
@@ -108,6 +110,7 @@ private:
         if (i_ >= s_.size()) fail(core::tr("途中で終わっています"));
         const char c = s_[i_];
         if ((c == '{' || c == '[') && depth >= kMaxDepth) fail(core::tr("入れ子が深すぎます"));
+        if (++values_ > maxValues_) fail(core::tr("値が多すぎます"));
         if (c == '{') {
             ++i_;
             Value v = Value::makeObject();
@@ -321,9 +324,9 @@ void dumpTo(std::string& out, const Value& v) {
 
 }  // namespace
 
-Value parse(std::string_view text) {
+Value parse(std::string_view text, size_t maxValues) {
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);  // UTF-8 BOM
-    return Parser(text).document();
+    return Parser(text, maxValues).document();
 }
 
 std::string dump(const Value& v) {

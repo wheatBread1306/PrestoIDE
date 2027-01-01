@@ -70,9 +70,18 @@ with App(exe, data, proj, shots=work) as app:
         s = app.wait("取り込んだファイルの誤り", lambda st: of(st, ok) and st, 20)
         c.ok("#include の行に出る", of(s, ok)[0]["line"] == 1 and "common.hlsli:1" in of(s, ok)[0]["message"], of(s, ok))
 
+    def network():
+        net = proj / "net.hlsl"
+        # .invalid は決してつながらない名前。開かずに断るので、取り込みの行に専用の文が出る
+        net.write_text('#define P "//nowhere.invalid/s/a.hlsli"\n#include P\n', "utf-8")
+        app.open(net, 0, 0)
+        s = app.wait("ネットワークの取り込みを断る", lambda st: of(st, net) and st, 30)
+        c.ok("#include の行に断りが出る", of(s, net)[0]["line"] == 2 and "取り込めません" in of(s, net)[0]["message"], of(s, net))
+
     c.step("errors", errors)
     c.step("clean", clean)
     c.step("include", include)
+    c.step("network", network)
     c.step("閉じる", lambda: app.kill())
 
 (plugin / "bin/dxc.exe").unlink()

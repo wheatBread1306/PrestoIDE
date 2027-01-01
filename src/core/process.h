@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,7 +28,17 @@ void prependPath(Environment& env, const std::filesystem::path& dir);
 std::filesystem::path findOnPath(const Environment& env, std::wstring_view exeName);
 
 std::wstring quoteArg(std::wstring_view arg);  // CommandLineToArgvW / MSVC CRT の規則
+// cmd の /c に続けて書く形。バッチは cmd.exe の規則で囲み、'%' の展開も打ち消す
 std::wstring buildCommandLine(const std::filesystem::path& exe, const std::vector<std::wstring>& args);
+struct Command {
+    std::filesystem::path application;
+    std::wstring commandLine;
+};
+// CreateProcessW に渡す組。バッチは cmd.exe を挟む。バッチの引数に改行か NUL があれば nullopt
+std::optional<Command> createCommand(const std::filesystem::path& exe, const std::vector<std::wstring>& args);
+// 環境変数に入れて cmd の %名前% で実行させる行。引数に改行か NUL があれば nullopt
+std::optional<std::wstring> cmdExpandedLine(const std::filesystem::path& exe, const std::vector<std::wstring>& args);
+std::wstring cmdEscape(std::wstring_view text);  // cmd の引用符の外に置く文字列を、そのままの文字にする
 
 HANDLE jobObject();  // プロセス内で 1 つ。JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 bool assignToJob(HANDLE process);
@@ -71,8 +82,10 @@ struct RunResult {
     int exitCode = -1;
     std::string out;  // 標準出力 (mergeStderr なら両方)
     std::string err;  // 標準エラー、または起動失敗の理由
+    bool tooLarge = false;  // 出力が maxOutput を超えたので止めた。out と err は途中まで
 };
-// 終わるまで待つ。UI スレッドからは呼ばないこと
-RunResult run(const ProcessOptions& o, DWORD timeoutMs = 60000, std::string_view input = {});
+// 終わるまで待つ。UI スレッドからは呼ばないこと。標準出力と標準エラーは、それぞれ maxOutput までしか溜めない
+inline constexpr size_t kMaxRunOutput = 64u * 1024 * 1024;
+RunResult run(const ProcessOptions& o, DWORD timeoutMs = 60000, std::string_view input = {}, size_t maxOutput = kMaxRunOutput);
 
 }  // namespace core

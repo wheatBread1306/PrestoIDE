@@ -369,6 +369,10 @@ ListResult listTargets(const fs::path& exe, const std::vector<std::wstring>& arg
         res.error = rr.err.empty() ? std::string(core::tr("起動できませんでした")) : rr.err;
         return res;
     }
+    if (rr.tooLarge) {
+        res.error = core::tr("出力が大きすぎます");
+        return res;
+    }
     if (rr.timedOut) {
         res.error = core::tr("10 秒待っても答えがありませんでした");
         return res;

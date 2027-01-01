@@ -793,6 +793,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
+    // 読み込む DLL の依存を、カレントディレクトリ (--mcp ではプロジェクトのフォルダー) から探させない
+    SetDllDirectoryW(L"");
     // --mcp: 窓も IDE も使わず、標準入出力の MCP サーバーとして動く
     if (cmdLine && std::wstring_view(cmdLine).find(L"--mcp") != std::wstring_view::npos) return scope::runMcpStdio();
 

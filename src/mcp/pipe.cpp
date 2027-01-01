@@ -1,6 +1,6 @@
 #include "mcp/pipe.h"
 
-#include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 
 #include <algorithm>
@@ -18,7 +18,6 @@ namespace mcp {
 
 namespace {
 
-constexpr size_t kMaxLineBytes = 64u * 1024u * 1024u;
 constexpr DWORD kPipeBufSize = 64u * 1024u;
 
 uint64_t fnv1a64(std::string_view bytes) {
@@ -57,6 +56,33 @@ PSECURITY_DESCRIPTOR createCurrentUserSecurityDescriptor() {
     }
     ::CloseHandle(token);
     return sd;
+}
+
+// 現在のユーザーの SID か BUILTIN\Administrators か
+bool isOwnSid(PSID owner) {
+    if (::IsWellKnownSid(owner, WinBuiltinAdministratorsSid)) return true;
+    HANDLE token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    alignas(TOKEN_USER) BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD got = 0;
+    const bool ok = ::GetTokenInformation(token, TokenUser, buf, sizeof(buf), &got) &&
+                    ::EqualSid(owner, reinterpret_cast<TOKEN_USER*>(buf)->User.Sid);
+    ::CloseHandle(token);
+    return ok;
+}
+
+// ラベルが無いオブジェクトは中整合性の扱い
+bool isMediumOrHigher(PACL sacl) {
+    if (!sacl) return true;
+    for (DWORD i = 0; i < sacl->AceCount; ++i) {
+        void* ace = nullptr;
+        if (!::GetAce(sacl, i, &ace)) return false;
+        if (static_cast<ACE_HEADER*>(ace)->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
+        PSID sid = &static_cast<SYSTEM_MANDATORY_LABEL_ACE*>(ace)->SidStart;
+        const DWORD last = static_cast<DWORD>(*::GetSidSubAuthorityCount(sid)) - 1;
+        if (*::GetSidSubAuthority(sid, last) < SECURITY_MANDATORY_MEDIUM_RID) return false;
+    }
+    return true;
 }
 
 struct PipeConn {
@@ -157,6 +183,22 @@ std::string pipeNameForFolder(const std::filesystem::path& folder) {
     return std::string(R"(\\.\pipe\PrestoIDE-mcp-)") + hex;
 }
 
+bool isTrustedPipe(HANDLE pipe) {
+    // INVALID_HANDLE_VALUE は自分のプロセスを指す疑似ハンドルと同じ値で、調べると通ってしまう
+    if (pipe == INVALID_HANDLE_VALUE) return false;
+    // サーバーのプロセス ID ではなくオブジェクトを調べる (ID の使い回しが無く、昇格の有無が違っても調べられる)
+    PSID owner = nullptr;
+    PACL sacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (::GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, &owner,
+                          nullptr, nullptr, &sacl, &sd) != ERROR_SUCCESS) {
+        return false;
+    }
+    const bool ok = owner && isOwnSid(owner) && isMediumOrHigher(sacl);
+    ::LocalFree(sd);
+    return ok;
+}
+
 struct PipeServer::Impl {
     std::atomic<bool> running{false};
     std::atomic<bool> stopping{false};
@@ -172,12 +214,13 @@ struct PipeServer::Impl {
     std::vector<std::shared_ptr<PipeConn>> finishedConns;
     std::thread acceptThread;
 
-    HANDLE createInstance() const {
+    // 失敗したら INVALID_HANDLE_VALUE。理由は error に入れる
+    HANDLE createInstance(std::string* error = nullptr) const {
         SECURITY_ATTRIBUTES sa{};
         sa.nLength = sizeof(sa);
         sa.lpSecurityDescriptor = sd;
         sa.bInheritHandle = FALSE;
-        return ::CreateNamedPipeW(
+        const HANDLE h = ::CreateNamedPipeW(
             pipeNameW.c_str(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
@@ -186,6 +229,18 @@ struct PipeServer::Impl {
             kPipeBufSize,
             0,
             sd ? &sa : nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            if (error) *error = "CreateNamedPipeW failed: " + std::to_string(::GetLastError());
+            return h;
+        }
+        // 同じ名前が既にあると、黙ってその仲間になる。セキュリティ記述子は最初に作った側のものなので、
+        // 自分のハンドルを調べれば他人のパイプと分かる。同じフォルダーの別ウィンドウとは名前を共有してよい
+        if (!isTrustedPipe(h)) {
+            ::CloseHandle(h);
+            if (error) *error = "Pipe name is already taken by an untrusted process: " + pipeName;
+            return INVALID_HANDLE_VALUE;
+        }
+        return h;
     }
 
     void joinFinished() {
@@ -242,21 +297,24 @@ struct PipeServer::Impl {
                 }
                 if (bytesRead == 0) break;
 
+                // 改行は新しく届いた分だけを探す (先頭から探し直すと、長い 1 行で時間が大きさの 2 乗になる)
+                size_t from = buf.size();
                 buf.append(chunk, bytesRead);
-                if (buf.size() > kMaxLineBytes) {
-                    break;
-                }
 
                 size_t nl = std::string::npos;
-                while ((nl = buf.find('\n')) != std::string::npos) {
+                while ((nl = buf.find('\n', from)) != std::string::npos) {
                     std::string line = buf.substr(0, nl);
                     buf.erase(0, nl + 1);
+                    from = 0;
                     if (!line.empty() && line.back() == '\r') {
                         line.pop_back();
                     }
                     if (!line.empty() && !stopping.load() && cb.onMessage) {
                         cb.onMessage(conn->id, line);
                     }
+                }
+                if (buf.size() > kMaxLineBytes) {
+                    break;
                 }
             }
             ::CloseHandle(readEvent);
@@ -369,9 +427,8 @@ bool PipeServer::start(std::string pipeName, Callbacks cb, std::string* error) {
         return false;
     }
 
-    HANDLE first = impl_->createInstance();
+    HANDLE first = impl_->createInstance(error);
     if (first == INVALID_HANDLE_VALUE) {
-        if (error) *error = "CreateNamedPipeW failed: " + std::to_string(::GetLastError());
         stop();
         return false;
     }

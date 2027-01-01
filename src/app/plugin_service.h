@@ -25,6 +25,11 @@ struct PluginDebugger {
     PluginDebuggerDef def;
 };
 
+struct PluginPreview {
+    std::string plugin;  // プラグイン名
+    PluginPreviewDef def;
+};
+
 class PluginService {
 public:
     virtual ~PluginService() = default;
@@ -32,8 +37,8 @@ public:
     virtual void refreshTargets() = 0;                             // 取り直す
     virtual std::string pluginTitle(const std::string& pluginName) const = 0;
     virtual std::vector<PluginLanguageServer> languageServers() const = 0;
-    virtual std::filesystem::path pluginDir(const std::string& pluginName) const = 0;  // 読み込めたプラグインのフォルダー。なければ空
     virtual std::vector<PluginDebugger> debuggers() const = 0;
+    virtual std::vector<PluginPreview> previews() const = 0;  // 利用者のプラグインが先、次に同梱
     ui::Signal<> targetsChanged;
     ui::Signal<> manifestsChanged;
 };

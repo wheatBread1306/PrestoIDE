@@ -23,6 +23,8 @@ namespace {
 
 constexpr size_t kMaxMessageBytes = 64u * 1024u * 1024u;  // 64 MB
 constexpr size_t kMaxHandshakeBytes = 16u * 1024u;
+// 同時の接続の数。トークンを確かめる前の接続もスレッドを 1 本使うので、つなぎ続けられても増やし続けない
+constexpr size_t kMaxConnections = 64;
 constexpr auto kPingInterval = std::chrono::seconds(30);
 constexpr std::string_view kWsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -490,6 +492,10 @@ struct WebSocketServer::Impl {
                 if (stopping.load()) {
                     ::closesocket(client);
                     break;
+                }
+                if (conns.size() >= kMaxConnections) {
+                    ::closesocket(client);
+                    continue;
                 }
                 conn->id = nextConnId++;
                 conns.emplace(conn->id, conn);

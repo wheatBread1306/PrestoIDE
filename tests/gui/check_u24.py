@@ -272,6 +272,71 @@ def ws_recv_text(s, extra=b""):
     return data.decode("utf-8"), bytes(buf)
 
 
+def diff_owners(app, first, pipe_name, proposed):
+    """差分タブは開いた接続のもの。ほかの接続は閉じたり置き換えたりできず、持ち主が切れた後は片付けられる。"""
+    second = PipeClient(pipe_name)
+    got = {}
+
+    def call(client, name, args, timeout=20.0):
+        return client.request("tools/call", {"name": name, "arguments": args}, timeout=timeout)["result"]
+
+    def open_diff(key, client, tab):
+        try:
+            got[key] = call(client, "openDiff", {"old_file_path": str(target_file), "new_file_path": str(target_file),
+                                                 "new_file_contents": proposed, "tab_name": tab})
+        except Exception as e:
+            got[key] = str(e)
+
+    def diffs():
+        return app.state()["ai"]["diffTabs"]
+
+    def texts(key):
+        return [x["text"] for x in got.get(key, {}).get("content", [])]
+
+    a = threading.Thread(target=open_diff, args=("a", first, "same"))
+    a.start()
+    app.wait("1 つ目の接続の差分", lambda st: len(st["ai"]["diffTabs"]) == 1, 10)
+    b = threading.Thread(target=open_diff, args=("b", second, "same"))
+    b.start()
+    app.wait("同じ名前の差分が 2 つ並ぶ", lambda st: len(st["ai"]["diffTabs"]) == 2, 10)
+    c.ok("同じ tab_name でもタブの ID と持ち主が分かれる",
+         len({d["tabId"] for d in diffs()}) == 2 and len({d["owner"] for d in diffs()}) == 2, diffs())
+
+    third = PipeClient(pipe_name)
+    r = call(third, "close_tab", {"tab_name": "same"})
+    c.ok("ほかの接続の close_tab は断られる",
+         r.get("isError") is True and r["content"][0]["text"].startswith("TAB_NOT_CLOSED") and len(diffs()) == 2, r)
+    r = call(third, "closeAllDiffTabs", {})
+    c.ok("ほかの接続の closeAllDiffTabs は何も閉じない",
+         r["content"][0]["text"] == "CLOSED_0_DIFF_TABS" and len(diffs()) == 2, r)
+    third.close()
+
+    r = call(second, "close_tab", {"tab_name": "same"})
+    b.join(10)
+    c.ok("close_tab は自分の差分だけを閉じる",
+         r["content"][0]["text"] == "TAB_CLOSED" and texts("b") == ["DIFF_REJECTED", "same"] and len(diffs()) == 1
+         and a.is_alive(), (r, got, diffs()))
+
+    # 持ち主が切れても差分は残り、つなぎ直した接続が片付けられる
+    b = threading.Thread(target=open_diff, args=("c", second, "kept"))
+    b.start()
+    app.wait("2 つ目の接続の差分", lambda st: len(st["ai"]["diffTabs"]) == 2, 10)
+    n = len(app.state()["ai"]["clients"])
+    second.close()
+    app.wait("切断が伝わる", lambda st: len(st["ai"]["clients"]) == n - 1, 10)
+    c.ok("持ち主が切れても差分のタブは残る", len(diffs()) == 2, diffs())
+    again = PipeClient(pipe_name)
+    r = call(again, "closeAllDiffTabs", {})
+    c.ok("つなぎ直した接続の closeAllDiffTabs は、持ち主の切れた差分だけを閉じる",
+         r["content"][0]["text"] == "CLOSED_1_DIFF_TABS" and [d["tabName"] for d in diffs()] == ["same"] and a.is_alive(),
+         (r, diffs()))
+    again.close()
+
+    app.ask("ai.pressDiff", tab="same", id="accept")
+    a.join(10)
+    c.ok("残った差分は利用者が承諾でき、持ち主に返る", texts("a") == ["FILE_SAVED", proposed] and not diffs(), got)
+
+
 def run_checks(app):
     s = app.wait("MCP サーバーが起動する", lambda st: st["ai"]["running"] and st["ai"]["port"] > 0 and st, 10)
     ai = s["ai"]
@@ -354,6 +419,45 @@ def run_checks(app):
         r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(target_file), "line": 99999}})
         c.ok("パイプ: openFile の line が範囲外でも失敗しない", not r["result"].get("isError"), r)
 
+        # ネットワークのパスは、ファイルに触る前に断る (127.0.0.1 の無い共有なので、どこにもつながらない)
+        unc = "\\\\127.0.0.1\\none\\x.txt"
+        for tool, args in (("openFile", {"filePath": unc}),
+                           ("checkDocumentDirty", {"filePath": unc}),
+                           ("saveDocument", {"filePath": unc}),
+                           ("openDiff", {"old_file_path": unc, "new_file_path": unc,
+                                         "new_file_contents": "x", "tab_name": "unc"})):
+            r = pipe.request("tools/call", {"name": tool, "arguments": args})
+            c.ok(f"パイプ: {tool} は UNC のパスを断る",
+                 r["result"].get("isError") is True and "not allowed" in r["result"]["content"][0]["text"], r)
+
+        # フォルダーの外のファイルは、利用者が許したときだけ開く
+        outside = work / "outside.txt"
+        outside.write_text("secret\n", "utf-8")
+
+        def open_outside(button):
+            got = []
+            t = threading.Thread(target=lambda: got.append(pipe.request(
+                "tools/call", {"name": "openFile", "arguments": {"filePath": str(outside), "startText": "secret"}})))
+            t.start()
+            d = app.wait("フォルダーの外を開く確認", lambda st: st["dialog"], 10)
+            c.ok("確認にファイルのパスが出る", "outside.txt" in d["detail"], d)
+            app.ask("dialog", button=button)
+            t.join(10)
+            app.wait("確認が閉じる", lambda st: st["dialog"] is None, 5)
+            return got[0]["result"] if got else {}
+
+        def outside_open():
+            r = pipe.request("tools/call", {"name": "getOpenEditors", "arguments": {}})
+            return "outside.txt" in r["result"]["content"][0]["text"]
+
+        for button, how in ((-1, "閉じる"), (0, "開かない")):
+            r = open_outside(button)
+            c.ok(f"確認を「{how}」にすると開かない", r.get("isError") is True and not outside_open(), r)
+        r = open_outside(1)
+        c.ok("確認を「開く」にすると開く", r.get("isError") is False and outside_open(), r)
+        r = pipe.request("tools/call", {"name": "openFile", "arguments": {"filePath": str(outside)}})
+        c.ok("開いているファイルは確認しない", not r["result"].get("isError"), r)
+
         diag_res = pipe.request("tools/call", {"name": "getDiagnostics", "arguments": {}})
         diag_json = json.loads(diag_res["result"]["content"][0]["text"])
         c.ok("パイプ: getDiagnostics が JSON 配列を返す", isinstance(diag_json, list), diag_json)
@@ -419,6 +523,8 @@ def run_checks(app):
              r2)
         c.ok("openDiff 拒否でもファイルは書き換わらない",
              target_file.read_text("utf-8") == original_content)
+
+        diff_owners(app, pipe, pipe_name, proposed)
     finally:
         pipe.close()
 
@@ -491,6 +597,33 @@ def run_checks(app):
             p_out.wait(timeout=5)
 
 
+def run_restricted(app):
+    """信頼していないフォルダーでは、AI は保存できない。端末を開くと MCP は動く。"""
+    app.wait("信頼の確認", lambda st: st["dialog"], 20)
+    app.ask("dialog", button=0)
+    app.wait("確認が閉じる", lambda st: st["dialog"] is None, 5)
+    app.command("terminal.new")
+    s = app.wait("制限モードでも端末から MCP が始まる", lambda st: st["ai"]["running"] and st["ai"]["pipeName"] and st, 15)
+    pipe = PipeClient(s["ai"]["pipeName"])
+    try:
+        def call(name, args):
+            return pipe.request("tools/call", {"name": name, "arguments": args})["result"]
+
+        r = call("openFile", {"filePath": str(target_file)})
+        c.ok("制限モード: openFile はできる", not r.get("isError"), r)
+        app.type("// dirty")
+        before = target_file.read_text("utf-8")
+        r = call("saveDocument", {"filePath": str(target_file)})
+        c.ok("制限モード: saveDocument は断られ、ファイルは変わらない",
+             r.get("isError") is True and "restricted mode" in r["content"][0]["text"]
+             and target_file.read_text("utf-8") == before, r)
+    finally:
+        pipe.close()
+
+
 with App(exe, work / "data", proj, shots=work, extra_env={"CLAUDE_CONFIG_DIR": str(claude_dir)}) as app:
     c.step("ai_mcp", lambda: run_checks(app))
+with App(exe, work / "data-restricted", proj, shots=work, trust=False,
+         extra_env={"CLAUDE_CONFIG_DIR": str(claude_dir)}) as app:
+    c.step("restricted", lambda: run_restricted(app))
 c.finish()

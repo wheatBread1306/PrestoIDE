@@ -7,6 +7,9 @@
 
 #include "app/plugin_manifest.cpp"
 #include "app/project_template.cpp"
+#include "../plugins/glsl/glsl_check.h"
+#include "presto_lsp.h"
+#include "presto_text.h"
 #include "editor/file_text.cpp"
 
 using namespace app;
@@ -57,8 +60,7 @@ TEST_CASE("同梱プラグイン glsl の定義") {
     // 変数名によく使う語は色を付けない
     for (const char* w : {"location", "binding", "index", "offset", "set", "input", "output"}) CHECK_MESSAGE(set.count(w) == 0, w);
 
-    // GLSL には言語サーバーを付けない (診断は glslang、ハイライトは字句の解析)
-    CHECK(m->languageServers.empty());
+    REQUIRE(m->languageServers.size() == 1);  // 診断は glsl-check.exe
 }
 
 TEST_CASE("同梱プラグイン glsl を重ねると、.frag などが glsl として認識される") {
@@ -75,4 +77,70 @@ TEST_CASE("同梱プラグイン glsl を重ねると、.frag などが glsl と
     REQUIRE(spec.keywords.size() == 1);
     CHECK(spec.keywords[0].find("smoothstep") != std::string::npos);
     editor::setPluginLanguages({});
+}
+
+TEST_CASE("glsl-check: URI、区切り、ログ、検査の対象") {
+    CHECK(presto::pathUtf8(presto::uriToPath("file:///c%3A/a%20b/%E3%81%82.frag")) == "C:\\a b\\\xE3\x81\x82.frag");
+    CHECK(presto::uriToPath("untitled:x").empty());
+
+    presto::FrameDecoder d(glsl::kMaxFrame);
+    const std::string frame = presto::encodeFrame("{}");
+    CHECK(d.feed(frame.substr(0, 5)).empty());
+    CHECK(d.feed(frame.substr(5) + frame).size() == 2);
+    presto::FrameDecoder big(glsl::kMaxFrame);
+    CHECK(big.feed("Content-Length: 999999999999\r\n\r\n").empty());
+    CHECK(big.broken());
+
+    const auto list = glsl::parseLog("ERROR: stdin:5: 'x' : undeclared identifier \nERROR: stdin:5: '' : compilation terminated \n"
+                                     "ERROR: 1 compilation errors.  No code generated.\n");
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].line == 5);
+
+    CHECK_FALSE(glsl::isCheckable("/* void main() {} */"));
+    CHECK(glsl::stageOf(fs::path(L"a.glsl"), "#pragma shader_stage(vertex)") == "vert");
+    CHECK(glsl::checkSource("void mainImage(out vec4 c, vec2 p){}").find("#line 1\nvoid mainImage") != std::string::npos);
+}
+
+TEST_CASE("glsl-check: 長い行のログでも行が取れる") {
+    const std::string name(200000, 'a');
+    const auto list = glsl::parseLog("ERROR: stdin:3: '" + name + "' : undeclared identifier\nWARNING: " + name + "\n");
+    REQUIRE(list.size() == 2);
+    CHECK(list[0].line == 3);
+    CHECK(list[0].error);
+    CHECK(list[0].text.size() > name.size());
+    CHECK(list[1].line == 1);
+    CHECK_FALSE(list[1].error);
+}
+
+TEST_CASE("glsl-check: ネットワークやデバイスの #include は、行を付けて断る") {
+    for (const char* name : {"\\\\nowhere.invalid\\s\\a.h", "//nowhere.invalid/s/a.h", "\\/nowhere.invalid/s", "/\\nowhere.invalid\\s",
+                             "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "\\??\\UNC\\nowhere.invalid\\s"}) {
+        for (const auto& [open, close] : {std::pair{"\"", "\""}, std::pair{"<", ">"}}) {
+            const auto list = glsl::remoteIncludes("#version 450\n#include " + std::string(open) + name + close + "\n");
+            REQUIRE_MESSAGE(list.size() == 1, name);
+            CHECK(list[0].line == 2);
+            CHECK(list[0].error);
+            CHECK(list[0].text.find(name) != std::string::npos);
+        }
+    }
+    // 行の継ぎ、コメント、改行コードをまたいでも見つけ、行番号はずれない
+    const auto one = [](const char* text) {
+        const auto list = glsl::remoteIncludes(text);
+        return list.size() == 1 ? list[0].line : 0;
+    };
+    CHECK(one("\n#inc\\\nlude \"//nowhere.invalid/a\"\n") == 2);
+    CHECK(one("a \\\n b\n#include \"//nowhere.invalid/a\"") == 3);
+    CHECK(one("/* x\n y */ #/**/include/* z\n */\"//nowhere.invalid/a\"") == 2);
+    CHECK(one("/* x\n y */\n\n  #  include \"//nowhere.invalid/a\" // c") == 4);
+    CHECK(one("#/*\n*/include \"//nowhere.invalid/a\"\n") == 1);
+    CHECK(one("\xEF\xBB\xBF#include \"//nowhere.invalid/a\"") == 1);
+    CHECK(one("x\r#include \"//nowhere.invalid/a\"\r") == 2);
+    CHECK(one("#include \"\\\n//nowhere.invalid/a\"") == 1);
+    CHECK(one("// c \\\n still comment\r\n#include \"\\\\nowhere.invalid\\a\"") == 3);
+    // 手元の相対パス、コメントの中、取り込みでない行は、そのまま glslang に渡す
+    for (const char* text : {"#include \"a.h\"", "#include <sub/a.h>", "#include \"../up.h\" // //x", "// #include \"//nowhere.invalid/a\"",
+                             "/*\n#include \"//nowhere.invalid/a\"\n*/", "#define X \"//nowhere.invalid/a\"", "float a = b // c\n;",
+                             "// \\\n#include \"//nowhere.invalid/a\""}) {
+        CHECK_MESSAGE(glsl::remoteIncludes(text).empty(), text);
+    }
 }

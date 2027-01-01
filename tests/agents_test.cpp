@@ -364,3 +364,44 @@ TEST_CASE("gitCreateWorktreeFromCurrentState: 未コミット変更も含めて�
     const auto st = app::queryWorktreeSummary(gitExe, wt1, "main");
     CHECK(st.hasUncommitted);
 }
+
+TEST_CASE("保存されたタスクの復元: 端末に打ち込むコマンド、git の引数、会話 ID を確かめる") {
+    const auto task = [](const char* command, const char* branch, const char* base, const char* session,
+                         const char* worktree = "C:\\wt\\a", const char* tool = "claude") {
+        return json::Value::makeObject()
+            .set("id", "1")
+            .set("name", "a")
+            .set("branch", branch)
+            .set("baseBranch", base)
+            .set("worktree", worktree)
+            .set("toolId", tool)
+            .set("toolCommand", command)
+            .set("sessionId", session);
+    };
+    const auto one = [](json::Value v) {
+        auto arr = json::Value::makeArray();
+        arr.push(std::move(v));
+        return app::deserializeAgentTasks(arr);
+    };
+    auto r = one(task("claude --resume abc-123", "agent/a", "main", "abc-123"));
+    REQUIRE(r.size() == 1);
+    CHECK(r[0].toolCommand == "claude --resume abc-123");
+    CHECK(r[0].sessionId == "abc-123");
+
+    for (const char* bad : {"calc", "claude; calc", "claude --resume x; calc", "claude --resume -x", "claude\ncalc",
+                            "claude --resume $(calc)"}) {
+        r = one(task(bad, "agent/a", "main", ""));
+        REQUIRE(r.size() == 1);
+        CHECK_MESSAGE(r[0].toolCommand == "claude", bad);
+    }
+    r = one(task("calc", "agent/a", "main", "x y", "C:\\wt\\a", "shell"));
+    REQUIRE(r.size() == 1);
+    CHECK(r[0].toolCommand.empty());
+    CHECK(r[0].sessionId.empty());
+
+    CHECK(one(task("claude", "--force", "main", "")).empty());
+    CHECK(one(task("claude", "agent/a", "main", "", "relative\\dir")).empty());
+    r = one(task("claude", "agent/a", "--upload-pack=calc", ""));
+    REQUIRE(r.size() == 1);
+    CHECK(r[0].baseBranch.empty());
+}

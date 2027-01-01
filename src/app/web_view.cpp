@@ -14,6 +14,7 @@
 
 #pragma warning(push, 0)
 #include "WebView2.h"
+#include "WebView2EnvironmentOptions.h"
 #pragma warning(pop)
 
 #include <algorithm>
@@ -30,6 +31,7 @@
 #include "core/i18n.h"
 
 #include "core/files.h"
+#include "core/safe_path.h"
 #include "core/text.h"
 
 namespace app {
@@ -278,36 +280,13 @@ std::optional<ParsedUri> parseHttpUri(std::string_view uri) {
     return ParsedUri{toLowerAscii(authority), std::string(rest)};
 }
 
-// フォルダの外に出るパスは nullopt を返す
-std::optional<fs::path> resolveVirtualPath(const fs::path& root, std::string_view rawPath) {
+// フォルダの外に出るパスや、返してはいけないファイルは nullopt を返す
+std::optional<fs::path> resolveVirtualPath(const fs::path& root, std::string_view rawPath, bool allowDotNames) {
     const auto decoded = percentDecode(rawPath);
     if (!decoded) return std::nullopt;
     std::string rel = *decoded;
     if (rel.empty() || rel.back() == '/') rel += "index.html";
-    if (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
-    if (rel.find('\\') != std::string::npos || rel.find(':') != std::string::npos) return std::nullopt;
-
-    fs::path relPath;
-    size_t start = 0;
-    while (start < rel.size()) {
-        const size_t end = rel.find('/', start);
-        const std::string_view seg = end == std::string::npos ? std::string_view(rel).substr(start) : std::string_view(rel).substr(start, end - start);
-        if (seg == "..") return std::nullopt;
-        if (!seg.empty() && seg != ".") relPath /= core::pathFromUtf8(seg);
-        if (end == std::string::npos) break;
-        start = end + 1;
-    }
-
-    std::error_code ec;
-    const fs::path base = fs::weakly_canonical(root, ec);
-    if (ec || base.empty()) return std::nullopt;
-    const fs::path full = fs::weakly_canonical(base / relPath, ec);
-    if (ec) return std::nullopt;
-    const fs::path check = full.lexically_relative(base);
-    if (check.empty() || check.is_absolute()) return std::nullopt;
-    for (const auto& part : check)
-        if (part == L"..") return std::nullopt;
-    return full;
+    return core::resolveUnder(root, rel, allowDotNames);
 }
 
 ComPtr<ICoreWebView2WebResourceResponse> makeResponse(ICoreWebView2Environment* env, int status, const wchar_t* reason,
@@ -324,21 +303,34 @@ ComPtr<ICoreWebView2WebResourceResponse> makeResponse(ICoreWebView2Environment* 
 // 仮想ホストのファイル 1 本の読み込み結果。Range が付いていれば、その範囲だけ読む (動画・音声のシーク用)
 struct LoadedFile {
     bool found = false;
-    int status = 200;  // 200 全体 / 206 一部 / 416 範囲が外
+    int status = 200;  // 200 全体 / 206 一部 / 413 大きすぎる / 416 範囲が外
     std::string body;
     std::string contentRange;  // 206 / 416 のときの Content-Range の値
 };
 
 // 1 回の応答で返す最大のバイト数 (大きな動画を丸ごとメモリに載せない。続きは次の Range 要求で来る)
 constexpr uint64_t kMaxRangeChunk = 16ull * 1024 * 1024;
+// 範囲の指定が無いときに、丸ごと返す上限
+constexpr uint64_t kMaxWholeFile = 512ull * 1024 * 1024;
+
+void loadWhole(const fs::path& path, LoadedFile& out) {
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    if (!ec && size > kMaxWholeFile) {
+        out.found = true;
+        out.status = 413;
+        return;
+    }
+    if (auto all = core::readFile(path, kMaxWholeFile)) {
+        out.found = true;
+        out.body = std::move(*all);
+    }
+}
 
 LoadedFile loadVirtualFile(const fs::path& path, const std::string& rangeHeader) {
     LoadedFile out;
     if (rangeHeader.empty()) {
-        if (auto all = core::readFile(path)) {
-            out.found = true;
-            out.body = std::move(*all);
-        }
+        loadWhole(path, out);
         return out;
     }
     std::error_code ec;
@@ -348,10 +340,7 @@ LoadedFile loadVirtualFile(const fs::path& path, const std::string& rangeHeader)
     ByteRange range;
     const RangeKind kind = parseByteRange(rangeHeader, size, range);
     if (kind == RangeKind::None) {
-        if (auto all = core::readFile(path)) {
-            out.found = true;
-            out.body = std::move(*all);
-        }
+        loadWhole(path, out);
         return out;
     }
     out.found = true;
@@ -546,7 +535,15 @@ struct WebView::Impl {
                 return S_OK;
             });
 
-        const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, userDataDir.c_str(), nullptr, envHandler.Get());
+        ComPtr<CoreWebView2EnvironmentOptions> envOptions;
+        if (options.offline) {
+            envOptions = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+            // WebRTC の UDP は CSP でもプロキシーでも止まらないので、別に止める
+            envOptions->put_AdditionalBrowserArguments(
+                L"--proxy-server=http://127.0.0.1:1 --proxy-bypass-list=<-loopback> --webrtc-ip-handling-policy=disable_non_proxied_udp "
+                L"--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+        }
+        const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, userDataDir.c_str(), envOptions.Get(), envHandler.Get());
         if (FAILED(hr)) {
             setError(hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? core::tr("WebView2 Runtime が見つかりません")
                                                                     : core::tr("WebView2 を初期化できません"),
@@ -797,6 +794,19 @@ struct WebView::Impl {
             }).Get(),
             &tok);
 
+        webview->add_WebMessageReceived(
+            Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                [this, weak](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                    if (weak.expired() || !args || !self->onMessage) return S_OK;
+                    LPWSTR rawSource = nullptr, rawJson = nullptr;
+                    if (FAILED(args->get_Source(&rawSource))) return S_OK;
+                    const std::string source = takeCoString(rawSource);
+                    if (FAILED(args->get_WebMessageAsJson(&rawJson))) return S_OK;
+                    self->onMessage(source, takeCoString(rawJson));
+                    return S_OK;
+                }).Get(),
+            &tok);
+
         // 権限要求はすべて拒否
         webview->add_PermissionRequested(
             Callback<ICoreWebView2PermissionRequestedEventHandler>(
@@ -866,16 +876,6 @@ struct WebView::Impl {
                     const auto parsed = parseHttpUri(uri);
                     if (!parsed || parsed->host != toLowerAscii(virtualHost->host)) return S_OK;
 
-                    if (!virtualHost->indexHtml.empty()) {  // 組み込みの 1 ページだけを返す。フォルダは見ない
-                        const std::string& p = parsed->path;
-                        const bool index = p.empty() || p == "/" || p == "/index.html";
-                        const auto resp = index ? makeResponse(env.Get(), 200, L"OK", virtualHost->indexHtml,
-                                                               "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store")
-                                                : makeResponse(env.Get(), 404, L"Not Found", "Not Found", "Content-Type: text/plain; charset=utf-8");
-                        if (resp) args->put_Response(resp.Get());
-                        return S_OK;
-                    }
-
                     ComPtr<ICoreWebView2Deferral> deferral;
                     if (FAILED(args->GetDeferral(&deferral)) || !deferral) return S_OK;
 
@@ -894,9 +894,14 @@ struct WebView::Impl {
 
                     std::thread([this, weak, postFn = std::move(postFn), id, vh = std::move(vh), reqPath = std::move(reqPath),
                                  rangeHeader = std::move(rangeHeader)]() mutable {
-                        const auto filePath = resolveVirtualPath(vh.root, reqPath);
+                        std::optional<fs::path> filePath;
                         LoadedFile file;
-                        if (filePath) file = loadVirtualFile(*filePath, rangeHeader);
+                        try {
+                            filePath = resolveVirtualPath(vh.root, reqPath, vh.allowDotNames);
+                            if (filePath) file = loadVirtualFile(*filePath, rangeHeader);
+                        } catch (const std::exception&) {  // メモリーが足りないなど。無いものとして返す
+                            file = {};
+                        }
                         postFn([this, weak, id, vh = std::move(vh), filePath, file = std::move(file)]() mutable {
                             if (weak.expired()) return;
                             const auto it = pendingResources.find(id);
@@ -909,6 +914,8 @@ struct WebView::Impl {
                                     resp = makeResponse(env.Get(), 403, L"Forbidden", "Forbidden", "Content-Type: text/plain; charset=utf-8");
                                 } else if (!file.found) {
                                     resp = makeResponse(env.Get(), 404, L"Not Found", "Not Found", "Content-Type: text/plain; charset=utf-8");
+                                } else if (file.status == 413) {
+                                    resp = makeResponse(env.Get(), 413, L"Payload Too Large", "File too large", "Content-Type: text/plain; charset=utf-8");
                                 } else {
                                     std::string headers = std::string("Content-Type: ") + mimeForPath(*filePath) + "\r\nAccept-Ranges: bytes";
                                     if (!file.contentRange.empty()) headers += "\r\nContent-Range: " + file.contentRange;
@@ -918,6 +925,7 @@ struct WebView::Impl {
                                         headers += "\r\nCross-Origin-Resource-Policy: same-origin";
                                     }
                                     if (vh.noStore) headers += "\r\nCache-Control: no-store";
+                                    if (!vh.contentSecurityPolicy.empty()) headers += "\r\nContent-Security-Policy: " + vh.contentSecurityPolicy + "\r\nX-Content-Type-Options: nosniff";
                                     resp = makeResponse(env.Get(), file.status,
                                                         file.status == 206 ? L"Partial Content" : file.status == 416 ? L"Range Not Satisfiable" : L"OK",
                                                         file.body, headers);
@@ -1000,6 +1008,10 @@ void WebView::script(const std::string& expression, std::function<void(bool ok, 
         impl_->pendingScripts.emplace_back(expression, std::move(done));
         impl_->start();
     }
+}
+
+void WebView::postJson(const std::string& json) {
+    if (impl_->ready && impl_->webview) impl_->webview->PostWebMessageAsJson(core::toWide(json).c_str());
 }
 
 void WebView::back() {

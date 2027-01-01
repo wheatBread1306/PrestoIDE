@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -18,6 +20,7 @@
 #include "app/markdown.h"
 #include "app/web_view.h"
 #include "core/i18n.h"
+#include "core/safe_path.h"
 #include "core/text.h"
 
 namespace app {
@@ -107,35 +110,9 @@ std::optional<ParsedHttp> parseHttpUrl(std::string_view url) {
 }
 
 std::optional<fs::path> resolveInsideRoot(const fs::path& root, std::string_view rawPath) {
-    if (root.empty()) return std::nullopt;
     const auto decoded = percentDecode(rawPath);
     if (!decoded) return std::nullopt;
-    std::string rel = *decoded;
-    if (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
-    if (rel.empty() || rel.find('\\') != std::string::npos || rel.find(':') != std::string::npos) return std::nullopt;
-
-    fs::path relPath;
-    size_t start = 0;
-    while (start < rel.size()) {
-        const size_t end = rel.find('/', start);
-        const std::string_view seg = end == std::string_view::npos ? std::string_view(rel).substr(start) : std::string_view(rel).substr(start, end - start);
-        if (seg == "..") return std::nullopt;
-        if (!seg.empty() && seg != ".") relPath /= core::pathFromUtf8(seg);
-        if (end == std::string_view::npos) break;
-        start = end + 1;
-    }
-    if (relPath.empty()) return std::nullopt;
-
-    std::error_code ec;
-    const fs::path base = fs::weakly_canonical(root, ec);
-    if (ec || base.empty()) return std::nullopt;
-    const fs::path full = fs::weakly_canonical(base / relPath, ec);
-    if (ec) return std::nullopt;
-    const fs::path check = full.lexically_relative(base);
-    if (check.empty() || check.is_absolute()) return std::nullopt;
-    for (const auto& part : check)
-        if (part == L"..") return std::nullopt;
-    return full;
+    return core::resolveUnder(root, *decoded, true);
 }
 
 std::optional<int> parseJsonInt(std::string_view s) {
@@ -147,7 +124,10 @@ std::optional<int> parseJsonInt(std::string_view s) {
     return val;
 }
 
-// 右側パネルに載せるコンテナ (WebView と 200ms デバウンスタイマーを持つ)
+constexpr float kBarHeight = 34.0f;
+
+// 右側パネルに載せるコンテナ (WebView と 200ms デバウンスタイマー、外の画像の帯を持つ)。
+// 帯はアプリが描くので、Markdown の中身からは押せず、まねた表示を押しても何も起きない
 class MarkdownSide : public ui::Widget {
 public:
     MarkdownSide(HWND parent, core::Post post) : Widget(parent, {.focusable = true}) {
@@ -166,15 +146,59 @@ public:
     void scheduleUpdate(UINT ms) { startTimer(kUpdateTimer, ms); }
     void cancelUpdate() { stopTimer(kUpdateTimer); }
 
+    bool barShown() const { return bar_; }
+    void showBar(bool on) {
+        if (bar_ == on) return;
+        bar_ = on;
+        hover_ = false;
+        layout();
+    }
+
     std::function<void()> onDue;
+    std::function<void()> onLoadImages;
 
 protected:
     void layout() override {
         if (!web_) return;
         RECT rc{};
         GetClientRect(hwnd(), &rc);
+        if (bar_) rc.top = std::min<LONG>(px(kBarHeight), rc.bottom);
         web_->setBounds(rc);
+        invalidate();
     }
+
+    void paint(ui::Canvas& c) override {
+        c.fill(client(), theme::editorBg);
+        if (!bar_) return;
+        const ui::Rect r = client();
+        c.fill({0, 0, r.w, kBarHeight}, theme::panelBg);
+        c.line(0, kBarHeight - 0.5f, r.w, kBarHeight - 0.5f, theme::warning);
+        const char* label = core::tr("画像を読み込む");
+        const float w = std::ceil(ui::measureText(label, ui::Font::UiSmall)) + 20;
+        button_ = {std::max(0.0f, r.w - w - 8), 5, w, kBarHeight - 10};
+        c.fill(button_, hover_ ? theme::hover : theme::editorBg, 4);
+        c.frame(button_, theme::border, 4);
+        c.text(label, button_, theme::text, ui::Font::UiSmall, ui::Align::Center);
+        c.text(core::tr("外部の画像は読み込んでいません"), {10, 0, std::max(0.0f, button_.x - 16), kBarHeight}, theme::textDim,
+               ui::Font::UiSmall);
+    }
+
+    void mouse(const ui::MouseEvent& e) override {
+        using Kind = ui::MouseEvent::Kind;
+        const bool over = bar_ && e.kind != Kind::Leave && button_.contains(e.x, e.y);
+        if (over != hover_) {
+            hover_ = over;
+            invalidate();
+        }
+        if (e.button != ui::MouseEvent::Button::Left) return;
+        if (e.kind == Kind::Down) {
+            down_ = over;
+        } else if (e.kind == Kind::Up && std::exchange(down_, false) && over && onLoadImages) {
+            onLoadImages();
+        }
+    }
+
+    HCURSOR cursor(float, float) override { return hover_ ? LoadCursorW(nullptr, IDC_HAND) : nullptr; }
 
     void onTimer(UINT_PTR id) override {
         stopTimer(id);
@@ -194,6 +218,10 @@ protected:
 private:
     static constexpr UINT_PTR kUpdateTimer = 1;
     std::unique_ptr<WebView> web_;
+    ui::Rect button_{};
+    bool bar_ = false;
+    bool hover_ = false;
+    bool down_ = false;
 };
 
 class MarkdownFeature final : public Feature {
@@ -277,6 +305,7 @@ private:
 
         side_ = std::make_unique<MarkdownSide>(shell_.sideParent(), shell_.post());
         side_->onDue = [this] { renderCurrent(false); };
+        side_->onLoadImages = [this] { loadRemoteImages(); };
         side_->web().onKey = [this](const ui::KeyChord& k) { return shell_.handleKey(k); };
         side_->web().onNavigate = [this](const std::string& url, bool newWindow) { return onNavigate(url, newWindow); };
         side_->web().onStateChanged = [this] { onWebStateChanged(); };
@@ -337,7 +366,17 @@ private:
         side_->scheduleUpdate(kDebounceMs);
     }
 
+    // 今の文書のタブに限り、外の画像を読み込む。覚えておかない
+    void loadRemoteImages() {
+        if (!open_ || shownPath_.empty()) return;
+        remoteAllowed_.insert(core::pathKey(shownPath_));
+        renderCurrent(true);
+    }
+
+    bool remoteAllowed() const { return !shownPath_.empty() && remoteAllowed_.contains(core::pathKey(shownPath_)); }
+
     void onClosing(editor::Document* d) {
+        if (d) remoteAllowed_.erase(core::pathKey(d->path()));
         if (!open_ || !d || shownPath_.empty()) return;
         if (!core::samePath(d->path(), shownPath_)) return;
         close();
@@ -410,7 +449,11 @@ private:
 
         if (vhostRoot_.empty() || !core::samePath(vhostRoot_, root)) {
             vhostRoot_ = root;
-            if (side_) side_->web().setVirtualHost(VirtualHost{kVirtualHost, vhostRoot_, false, true});
+            VirtualHost vh;
+            vh.host = kVirtualHost;
+            vh.root = vhostRoot_;
+            vh.allowDotNames = true;  // スクリプトは動かない。.github などの画像を出せるように
+            if (side_) side_->web().setVirtualHost(std::move(vh));
         }
     }
 
@@ -444,18 +487,22 @@ private:
     void applyHtml(std::string bodyHtml, bool fullReload) {
         if (!open_ || !side_) return;
         lastBodyHtml_ = std::move(bodyHtml);
+        const bool remote = remoteAllowed();
+        side_->showBar(!remote && hasRemoteImages(lastBodyHtml_));
 
         if (fullReload || !docLoaded_ || !side_->web().ready()) {
             docLoaded_ = false;
             lastScrollY_ = 0;
-            side_->web().html(markdownDocument(lastBodyHtml_, baseUrl_));
+            side_->web().html(markdownDocument(lastBodyHtml_, baseUrl_, remote));
             ++renderSeq_;
             return;
         }
 
         const uint64_t gen = gen_;
         const std::string js =
-            "(function(){var el=document.getElementById('md-body');if(!el)return -1;"
+            "(function(){var el=document.getElementById('md-body');if(!el||el.hasAttribute('data-remote')!==" +
+            std::string(remote ? "true" : "false") +
+            ")return -1;"
             "var y=window.scrollY;el.innerHTML=" +
             jsonEscapeForScript(lastBodyHtml_) +
             ";window.scrollTo(0,y);return Math.round(window.scrollY);})()";
@@ -465,7 +512,7 @@ private:
             const auto y = ok ? parseJsonInt(res) : std::nullopt;
             if (!y || *y < 0) {
                 docLoaded_ = false;
-                side_->web().html(markdownDocument(lastBodyHtml_, baseUrl_));
+                side_->web().html(markdownDocument(lastBodyHtml_, baseUrl_, remoteAllowed()));
             } else {
                 lastScrollY_ = *y;
             }
@@ -545,6 +592,8 @@ private:
             .set("scrollY", lastScrollY_)
             .set("html", htmlPart)
             .set("renderSeq", renderSeq_)
+            .set("remoteBar", open_ && side_ && side_->barShown())
+            .set("remoteAllowed", open_ && remoteAllowed())
             .set("scriptSeq", scriptSeq_)
             .set("scriptOk", scriptOk_)
             .set("scriptResult", scriptResult_);
@@ -554,6 +603,11 @@ private:
     json::Value testOp(const json::Value& v) {
         if (!open_ || !side_) return json::Value::makeObject().set("error", "Markdown プレビューが開いていない");
         const std::string action = v["action"].str();
+        if (action == "loadImages") {  // 帯のボタンと同じ
+            if (!side_->barShown()) return json::Value::makeObject().set("error", "no remote image bar");
+            loadRemoteImages();
+            return json::Value::makeObject();
+        }
         if (action == "script") {
             const int nextSeq = scriptSeq_ + 1;
             side_->web().script(v["code"].str(), [this, weak = std::weak_ptr<bool>(alive_), nextSeq](bool ok, std::string res) {
@@ -592,6 +646,7 @@ private:
     bool scrollScheduled_ = false;
     uint64_t gen_ = 0;
 
+    std::set<std::wstring> remoteAllowed_;  // 外の画像を許した、開いている文書
     fs::path shownPath_;
     fs::path vhostRoot_;
     std::string baseUrl_;

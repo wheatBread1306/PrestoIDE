@@ -287,6 +287,38 @@ TEST_CASE("JSON の入れ子は 512 段まで") {
 
 // ---- 文字とパス ----
 
+TEST_CASE("JSON の値の数の上限と、int に入らない数") {
+    CHECK_NOTHROW(json::parse("[1,2,3]", 4));
+    CHECK_THROWS(json::parse("[1,2,3]", 3));
+    CHECK_THROWS(json::parse("{\"a\":{\"b\":[]}}", 2));
+    CHECK(json::Value(1e20).integer(-7) == -7);
+    CHECK(json::Value(-1e20).integer(-7) == -7);
+    CHECK(json::Value(std::numeric_limits<double>::quiet_NaN()).integer(-7) == -7);
+    CHECK(json::Value(2147483647.0).integer() == 2147483647);
+    CHECK(json::Value(-2147483648.0).integer() == -2147483647 - 1);
+}
+
+TEST_CASE("run は出力が上限を超えたら止める") {
+    const auto env = core::currentEnvironment();
+    core::ProcessOptions o;
+    o.exe = core::findOnPath(env, L"cmd.exe");
+    o.rawArgs = L"/d /c for /l %i in (0,0,1) do @echo 0123456789";  // 終わらずに出し続ける
+    const auto r = core::run(o, 60000, {}, 1000);
+    CHECK(r.tooLarge);
+    CHECK_FALSE(r.timedOut);
+    CHECK(r.out.size() == 1000);
+    o.rawArgs = L"/d /c echo ok";
+    CHECK_FALSE(core::run(o, 60000).tooLarge);
+}
+
+TEST_CASE("readFile は上限より大きいファイルを読まない") {
+    const fs::path p = fs::temp_directory_path() / (L"presto-read-limit-" + std::to_wstring(GetCurrentProcessId()));
+    std::ofstream(p, std::ios::binary) << "12345";
+    CHECK(core::readFile(p, 5) == "12345");
+    CHECK_FALSE(core::readFile(p, 4));
+    fs::remove(p);
+}
+
 TEST_CASE("文字コード") {
     CHECK(core::toWide("日本😀") == L"日本😀");
     CHECK(core::toUtf8(L"日本😀") == "日本😀");
@@ -339,7 +371,8 @@ TEST_CASE("quoteArg を CommandLineToArgvW で戻す") {
     const std::vector<std::wstring> args = {L"",          L"plain",  L"a b",      L"tab\there", L"\"",     L"a\"b",   L"\\",   L"a\\",
                                             L"a b\\",     L"a b\\\\", L"\\\"",    L"\\\\\"x\\", L"日本 語", L"-DX=\"y z\"", L"a\\\\b", L"C:\\Program Files\\",
                                             L"a&b|c^d%e%", L"line\nbreak"};
-    for (const wchar_t* exe : {L"C:\\a b\\x.exe", L"C:\\a b\\x.bat"}) {
+    {
+        const wchar_t* exe = L"C:\\a b\\x.exe";
         int n = 0;
         wchar_t** back = CommandLineToArgvW(core::buildCommandLine(exe, args).c_str(), &n);
         REQUIRE(back);
@@ -439,6 +472,84 @@ TEST_CASE("rawArgs とバッチ") {
     CHECK(core::run(b, 5000).out == "[][]\r\n");
     b.exe = dir.path / L"無い.bat";
     CHECK_FALSE(core::run(b, 5000).started);
+}
+
+namespace {
+
+// cmd が解釈すると壊れやすい引数
+const std::vector<std::wstring> kNasty = {
+    L"a\"&echo INJECTED&\"", L"\"&echo INJECTED", L"a\\\"&echo INJECTED&", L"x&echo INJECTED", L"|echo INJECTED",
+    L"%PATH%", L"100%", L"%", L"%%", L"%cd:~,%", L"%1", L"%~f0", L"a^b", L"a^^b", L"a!b!", L"!PATH!", L"<a>b",
+    L"(x)", L"a,b;c=d", L"a b", L"tab\there", L"\\", L"a\\", L"a b\\\\", L"a\\\"b", L"\"", L"", L"日本 語",
+    L"-DX=\"y z\"", L"'`+~[]{}@", L"plain"};
+
+std::string lines(const std::vector<std::wstring>& args) {
+    std::string out;
+    for (const auto& a : args) out += core::toUtf8(a) + "\n";
+    return out;
+}
+
+// 引数をそのまま子に渡すバッチ。名前に cmd の特殊文字を含むフォルダに置く
+fs::path forwardingBatch(const fs::path& base) {
+    const fs::path dir = base / L"a&b c%PATH% (d)^!";
+    fs::create_directories(dir);
+    std::ofstream(dir / L"f.bat") << "@\"" << selfExe().string() << "\" --child args %*\r\n";
+    return dir / L"f.bat";
+}
+
+// withUtf8Console と同じ形で、環境変数に入れた行を cmd に実行させる
+core::RunResult runExpanded(const fs::path& exe, const std::vector<std::wstring>& args) {
+    const auto line = core::cmdExpandedLine(exe, args);
+    REQUIRE(line);
+    core::Environment env = core::currentEnvironment();
+    env[L"CPP_EDITOR_RUN"] = *line;
+    env[L"CPP_EDITOR_HEADING"] = core::cmdEscape(L"H&echo INJECTED \"|<>^()!");
+    core::ProcessOptions o;
+    o.exe = fs::path(env[L"SystemRoot"]) / L"System32\\cmd.exe";
+    o.args = {L"/e:ON", L"/v:OFF", L"/d", L"/s", L"/c", L"echo %CPP_EDITOR_HEADING%& %CPP_EDITOR_RUN%"};
+    o.env = &env;
+    return core::run(o, 30000);
+}
+
+}  // namespace
+
+TEST_CASE("バッチの引数は変わらず届き、コマンドにならない") {
+    const TempDir dir;
+    core::ProcessOptions o;
+    o.exe = forwardingBatch(dir.path);
+    o.args = kNasty;
+    const auto r = core::run(o, 30000);
+    CHECK(r.err == "");
+    CHECK(r.out == lines(kNasty));
+    CHECK(r.exitCode == 0);
+
+    for (const wchar_t* bad : {L"a\nb", L"a\r&echo INJECTED"}) {
+        o.args = {bad};
+        const auto refused = core::run(o);
+        CHECK_FALSE(refused.started);
+        CHECK_FALSE(refused.err.empty());
+    }
+    o.args = {std::wstring(L"a\0b", 3)};
+    CHECK_FALSE(core::run(o).started);
+
+    std::ofstream(dir.path / L"e.cmd") << "@exit /b 6\r\n";
+    o.exe = dir.path / L"e.cmd";
+    o.args = {L"a b"};
+    CHECK(core::run(o).exitCode == 6);
+}
+
+TEST_CASE("環境変数に入れた行を cmd が実行しても変わらない") {
+    const TempDir dir;
+    const std::string heading = "H&echo INJECTED \"|<>^()!\r\n";
+    for (const fs::path& exe : {selfExe(), forwardingBatch(dir.path)}) {
+        CAPTURE(core::pathUtf8(exe));
+        std::vector<std::wstring> args = kNasty;
+        if (exe == selfExe()) args.insert(args.begin(), {L"--child", L"args"});
+        const auto r = runExpanded(exe, args);
+        CHECK(r.err == "");
+        CHECK(r.out == heading + lines(kNasty));
+    }
+    CHECK_FALSE(core::cmdExpandedLine(selfExe(), {L"a\nb"}));
 }
 
 TEST_CASE("kill は孫まで止める") {

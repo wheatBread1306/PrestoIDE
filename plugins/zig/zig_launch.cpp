@@ -1,7 +1,7 @@
 // zig プラグインが同梱する Zig の起動役。探す順は PATH の zig.exe、%ProgramFiles%\Zig、%LOCALAPPDATA%\Programs\Zig
 #include <filesystem>
 
-#include "launcher.h"
+#include "launcher/launcher.h"
 
 namespace {
 

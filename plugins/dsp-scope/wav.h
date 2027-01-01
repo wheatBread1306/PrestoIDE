@@ -1,15 +1,25 @@
 // WAV の読み書き。読むのは 16 / 24 / 32 ビットの整数と 32 ビットの float、書くのは 32 ビットの float だけ
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
 
 namespace scope {
+
+// 全部をメモリに読むので、大きさと標本化周波数に上限を付ける
+inline constexpr uintmax_t kMaxWavBytes = 512u * 1024 * 1024;
+inline constexpr int kMaxWavRate = 768000;
 
 struct Wav {
     int sampleRate = 0;
@@ -17,8 +27,14 @@ struct Wav {
 };
 
 inline bool readWav(const std::filesystem::path& path, Wav& out, std::string& err) {
+    std::error_code ec;
+    const uintmax_t length = std::filesystem::file_size(path, ec);
+    if (!ec && length > kMaxWavBytes) {
+        err = "The WAV file is too large (512 MB at most)";
+        return false;
+    }
     std::ifstream f(path, std::ios::binary);
-    if (!f) {
+    if (ec || !f) {
         err = "Could not open the WAV file";
         return false;
     }
@@ -41,7 +57,7 @@ inline bool readWav(const std::filesystem::path& path, Wav& out, std::string& er
             if (format == 0xFFFE && size >= 26) format = u16(body + 24);
         } else if (std::memcmp(d.data() + p, "data", 4) == 0) {
             const bool known = (format == 1 && (bits == 16 || bits == 24 || bits == 32)) || (format == 3 && bits == 32);
-            if (!known || channels < 1 || channels > 2 || out.sampleRate < 8000) {
+            if (!known || channels < 1 || channels > 2 || out.sampleRate < 8000 || out.sampleRate > kMaxWavRate) {
                 err = "Only mono or stereo WAV in 16, 24 or 32 bit is supported";
                 return false;
             }
@@ -70,7 +86,9 @@ inline bool readWav(const std::filesystem::path& path, Wav& out, std::string& er
     return false;
 }
 
-inline bool writeWav(const std::filesystem::path& path, const Wav& w, std::string& err) {
+// 新しいファイルだけを作る (同じ名前があれば、調べた後にできたものでも失敗する。リンクはたどらない)。
+// accept があれば、作ったファイルを見て false なら消してやめる
+inline bool writeWav(const std::filesystem::path& path, const Wav& w, std::string& err, const std::function<bool(HANDLE)>& accept = {}) {
     std::string b;
     const auto put = [&](uint32_t v, int n) { b.append(reinterpret_cast<const char*>(&v), static_cast<size_t>(n)); };
     const uint32_t nch = static_cast<uint32_t>(w.ch.size());
@@ -95,11 +113,23 @@ inline bool writeWav(const std::filesystem::path& path, const Wav& w, std::strin
     for (size_t i = 0; i < frames; ++i) {
         for (const auto& c : w.ch) b.append(reinterpret_cast<const char*>(&c[i]), 4);
     }
-    std::ofstream f(path, std::ios::binary);
-    f.write(b.data(), static_cast<std::streamsize>(b.size()));
-    f.close();
-    if (!f) err = "Could not write the WAV file";
-    return static_cast<bool>(f);
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        err = GetLastError() == ERROR_FILE_EXISTS ? "The output file already exists" : "Could not write the WAV file";
+        return false;
+    }
+    DWORD wrote = 0;
+    bool ok = !accept || accept(h);
+    if (!ok) err = "The output file is not in an allowed folder";
+    else if (!(ok = WriteFile(h, b.data(), static_cast<DWORD>(b.size()), &wrote, nullptr) && wrote == b.size()))
+        err = "Could not write the WAV file";
+    if (!ok) {
+        FILE_DISPOSITION_INFO gone{TRUE};
+        SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone));
+    }
+    CloseHandle(h);
+    return ok;
 }
 
 }  // namespace scope

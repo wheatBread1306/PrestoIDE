@@ -404,7 +404,7 @@ document.getElementById('meta').textContent='%FSIZE%';
 seek.title='%SEEK%';vol.title='%VOLUME%';
 %EXTRA%
 window.PrestoMedia={
-  reload:function(url,sizeText){document.getElementById('meta').textContent=sizeText;hooks.sizeText(sizeText);st.resume=a.currentTime;a.pause();load(url);},
+  reload:function(url,sizeText){document.getElementById('meta').textContent=sizeText;hooks.sizeText(sizeText);if(a.readyState>0)st.resume=a.currentTime;a.pause();load(url);},
   play:function(){toggle();},pause:function(){a.pause();},
   seek:function(t){if(st.ok)a.currentTime=t;},setVolume:function(v){a.muted=false;a.volume=Math.max(0,Math.min(1,v));},
   state:function(){return JSON.stringify({ok:st.ok,error:st.error,duration:dur(),readyState:a.readyState,paused:a.paused,

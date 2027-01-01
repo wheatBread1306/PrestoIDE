@@ -115,6 +115,34 @@ TEST_CASE("CSP と完全な HTML 文書") {
     CHECK(doc.find("Cascadia Mono") != std::string::npos);
 }
 
+TEST_CASE("外の画像は、許すまで読み込まない CSP にする") {
+    const std::string closed = markdownCsp();
+    CHECK(closed.find("img-src https://markdown.local data:;") != std::string::npos);
+    CHECK(closed.find("http:") == std::string::npos);
+    CHECK(markdownCsp(true).find("img-src https: http: data:;") != std::string::npos);
+    const std::string doc = markdownDocument("<p>a</p>", "https://markdown.local/", true);
+    CHECK(doc.find("<main id=\"md-body\" data-remote><p>a</p></main>") != std::string::npos);
+    CHECK(doc.find("img-src https: http:") != std::string::npos);
+    CHECK(markdownDocument("<p>a</p>").find("img-src https://markdown.local data:") != std::string::npos);
+}
+
+TEST_CASE("外の画像があるかを見分ける (帯を出すかどうか)") {
+    for (const char* md : {"![a](https://a.invalid/x.png)", "![a](HTTP://a.invalid/x.png)", "![a](//a.invalid/x.png)",
+                           "<img src=\"\\\\a.invalid\\x.png\">", "<img alt='>' src='//a.invalid/x.png'>", "<IMG SRC=https://a.invalid/x.png>",
+                           "<img srcset=\"a.png 1x, https://a.invalid/x.png 2x\">", "<video poster=\"https://a.invalid/p.png\"></video>",
+                           "<div style=\"background:url('https://a.invalid/b.png')\">x</div>",
+                           "<svg><image href=\"https://a.invalid/s.png\"/></svg>"}) {
+        CAPTURE(md);
+        CHECK(hasRemoteImages(markdownToHtml(md)));
+    }
+    for (const char* md : {"![a](img/x.png)", "![a](data:image/png;base64,AA==)", "[a](https://a.invalid/)", "<a href=\"//a.invalid/\">a</a>",
+                           "`<img src=https://a.invalid/x.png>`", "![a](https://markdown.local/x.png)", "text https://a.invalid/x.png",
+                           "![a](\\\\a.invalid\\x.png)"}) {  // Markdown の \\ は 1 つの \ になり、仮のホストの中の名前になる
+        CAPTURE(md);
+        CHECK_FALSE(hasRemoteImages(markdownToHtml(md)));
+    }
+}
+
 TEST_CASE("jsonEscapeForScript の安全性") {
     const std::string raw = "</script>\"\\\n\r\t\xE2\x80\xA8\xE2\x80\xA9日本語";
     const std::string escaped = jsonEscapeForScript(raw);
