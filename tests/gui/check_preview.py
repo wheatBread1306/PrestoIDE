@@ -216,7 +216,9 @@ with App(exe, data, proj, shots=work) as app:
         s = focus(app, other)
         p = s["preview"]
         c.ok("合わない文書では、メニューにあるが選べない", p["inMenu"] and not p["enabled"], p)
-        c.ok("題はプラグインのもの", p["title"] == "図を表示", p)
+        # package.ps1 の後は、ビルドフォルダーに同梱のプレビュー (題が違う) もある。そのときは共通の題になる
+        shipped = [f for f in (exe.parent / "plugins").glob("*/plugin.json") if '"previews"' in f.read_text("utf-8")]
+        c.ok("題は、プレビューが 1 種類ならプラグインのもの、違う題が並ぶなら共通のもの", p["title"] == ("プレビュー" if shipped else "図を表示"), p)
         s = focus(app, cond)
         c.ok("contains の言葉が無ければ選べない", not s["preview"]["enabled"], s["preview"])
         app.type("@diagram ")

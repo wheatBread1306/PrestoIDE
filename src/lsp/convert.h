@@ -34,6 +34,8 @@ std::vector<FileEdit> parseWorkspaceEdit(const json::Value& v, const ToPath& toP
 std::vector<CodeAction> parseCodeActions(const json::Value& list, const ToPath& toPath);  // edit の無いものは捨てる
 TokenLegend parseLegend(const json::Value& capabilities);
 std::vector<SemanticToken> parseTokens(const json::Value& v, const TokenLegend& legend);
+// col と length を UTF-16 の単位からバイトに直す。tokens は行の順、text はそのトークンが指す文書の全文
+void tokensToByte(std::vector<SemanticToken>& tokens, std::string_view text);
 std::vector<InlayHint> parseInlayHints(const json::Value& list);
 
 }  // namespace lsp::detail

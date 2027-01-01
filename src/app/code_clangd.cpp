@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "app/code_logic.h"
+#include "app/code_colors.h"
 #include "core/files.h"
 #include "core/i18n.h"
 #include "core/text.h"
@@ -299,11 +299,7 @@ void ClangdHost::requestColors(editor::Document* d) {
     if (!client_) return;
     flush();
     documents_[d].recolor = false;
-    client_->semanticTokens(d->path(), [this, path = d->path(), version = d->version()](std::vector<lsp::SemanticToken> tokens) {
-        auto* now = shell_.editor().find(path);
-        // 空は、解析がまだか失敗。今の色を消さない
-        if (now && handles(now) && now->version() == version && !tokens.empty()) applyColors(now, tokens);
-    });
+    requestSemanticColors(*client_, shell_.editor(), d, true, [this](const editor::Document* now) { return handles(now); });
     requestHints(d);
 }
 
@@ -324,22 +320,6 @@ void ClangdHost::applyHints(editor::Document* d, const std::vector<lsp::InlayHin
         list.push_back({h.pos.line, h.pos.col, truncateHint(h.label)});
     }
     d->setHints(std::move(list));
-}
-
-void ClangdHost::applyColors(editor::Document* d, const std::vector<lsp::SemanticToken>& tokens) {
-    std::vector<editor::TextColor> colors;
-    colors.reserve(tokens.size());
-    for (const auto& t : tokens) {
-        const auto color = tokenColor(t);
-        if (!color || *color == theme::code) continue;  // 地の文字と同じ色は塗らなくてよい
-        // auto は型として届くが、キーワードの色のままにする
-        if (t.length == 4 && *color == theme::type) {
-            const std::string line = d->lineText(t.line);
-            if (static_cast<size_t>(t.col) < line.size() && line.compare(static_cast<size_t>(t.col), 4, "auto") == 0) continue;
-        }
-        colors.push_back({t.line, t.col, t.length, *color});
-    }
-    d->setTextColors(std::move(colors));
 }
 
 }  // namespace app

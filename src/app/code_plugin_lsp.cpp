@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "app/code_colors.h"
 #include "app/plugin_targets.h"
 #include "core/files.h"
 #include "core/i18n.h"
@@ -16,7 +17,10 @@ namespace theme = ui::theme;
 namespace {
 
 constexpr size_t kMaxBytes = 4 * 1024 * 1024;
-constexpr UINT kSendDelay = 150;
+constexpr UINT kSendDelay = 150, kColorDelay = 400;
+
+// C/C++ の色分けは clangd のもの。プラグインのサーバーが同じ言語を扱っても、触らない
+bool colorable(const editor::Document* d) { return d->languageId() != "c" && d->languageId() != "cpp"; }
 
 bool sameDef(const PluginLanguageServer& a, const PluginLanguageServer& b) {
     return a.plugin == b.plugin && a.title == b.title && core::samePath(a.dir, b.dir) &&
@@ -25,7 +29,9 @@ bool sameDef(const PluginLanguageServer& a, const PluginLanguageServer& b) {
 
 }  // namespace
 
-PluginLspHost::PluginLspHost(Shell& shell) : shell_(shell), sendTimer_([this] { flush(); }) {
+PluginLspHost::PluginLspHost(Shell& shell)
+    : shell_(shell), sendTimer_([this] { flush(); }), colorTimer_([this] { recolorPending(); }),
+      retryTimer_([this] { recolorPending(); }) {
     auto& e = shell_.editor();
     e.opened.connect([this](editor::Document* d) {
         if (!d || d->text().size() >= kMaxBytes) return;
@@ -58,8 +64,10 @@ PluginLspHost::PluginLspHost(Shell& shell) : shell_(shell), sendTimer_([this] { 
     e.changed.connect([this](editor::Document* d) {
         const auto it = documents_.find(d);
         if (it == documents_.end()) return;
-        it->second.pending = true;
+        it->second.pending = it->second.recolor = true;
+        it->second.retries = 0;
         sendTimer_.start(kSendDelay);
+        colorTimer_.start(kColorDelay);
     });
     e.saved.connect([this](editor::Document* d) {
         if (!handles(d)) return;
@@ -100,7 +108,9 @@ void PluginLspHost::rebuild() {
     }
 
     for (auto& [key, srv] : servers_) {
-        if (srv) stopServer(*srv);
+        if (!srv) continue;  // そのまま引き継いだ
+        clearColors(*srv);
+        stopServer(*srv);
     }
     servers_ = std::move(nextServers);
     publishProblems();
@@ -120,6 +130,7 @@ void PluginLspHost::syncDocuments() {
             lsp_.erase(pathKey);
             if (diagnostics_.erase(pathKey)) diagDirty = true;
             const_cast<editor::Document*>(d)->setSquiggles({});
+            if (colorable(d)) const_cast<editor::Document*>(d)->setTextColors({});
             it = documents_.erase(it);
         } else {
             ++it;
@@ -199,6 +210,8 @@ void PluginLspHost::stopServer(Server& s) {
         if (sync.serverKey == s.key) {
             sync.pending = false;
             sync.analyzed = false;
+            sync.recolor = false;
+            sync.retries = 0;
         }
     }
     updateStatus();
@@ -219,6 +232,7 @@ void PluginLspHost::exited(const std::string& serverKey, const std::string& reas
         s.failDetail = reason;
         s.failFix = core::tr("プラグインの設定や言語サーバーの状態を確認してください");
         publishProblems();
+        clearColors(s);  // もう更新されないので、古いまま残さない
         shell_.editor().showNotice({"plugin-lsp", core::trf("{} の言語サーバーが何度も終了するため停止しました", s.def.title),
                                     theme::warning, {}, nullptr});
         for (auto* d : shell_.editor().documents()) {
@@ -238,9 +252,10 @@ void PluginLspHost::received(const std::string& serverKey, const fs::path& file,
     editor::Document* d = shell_.editor().find(file);
     const auto it = documents_.find(d);
     if (!d || it == documents_.end() || it->second.serverKey != serverKey) return;
-    it->second.analyzed = true;
+    const bool first = !std::exchange(it->second.analyzed, true);
     lsp_[core::pathKey(file)] = std::move(list);
     refresh(d);
+    if (first) requestColors(d);
 }
 
 void PluginLspHost::refresh(editor::Document* d) {
@@ -263,8 +278,13 @@ void PluginLspHost::send(editor::Document* d, bool open) {
     const auto srvIt = servers_.find(it->second.serverKey);
     if (srvIt == servers_.end() || !srvIt->second->client) return;
     it->second.pending = false;
-    if (open) srvIt->second->client->open(d->path(), d->text(), d->languageId());
-    else srvIt->second->client->change(d->path(), d->text());
+    if (!open) {
+        srvIt->second->client->change(d->path(), d->text());
+        return;
+    }
+    it->second.retries = 0;
+    srvIt->second->client->open(d->path(), d->text(), d->languageId());
+    requestColors(d);
 }
 
 void PluginLspHost::flush() {
@@ -272,6 +292,39 @@ void PluginLspHost::flush() {
     for (auto* d : shell_.editor().documents()) {
         if (const auto it = documents_.find(d); it != documents_.end() && it->second.pending) send(d, false);
     }
+}
+
+// ---- 意味の色分け ----
+
+void PluginLspHost::requestColors(editor::Document* d) {
+    lsp::Client* client = clientFor(d);
+    if (!client || !colorable(d)) return;
+    // flush() は使わない。起動し直しの途中は、まだ開いていない文書があり、didOpen より先に送ってしまう
+    if (documents_[d].pending) send(d, false);
+    documents_[d].recolor = false;
+    requestSemanticColors(*client, shell_.editor(), d, false, [this](const editor::Document* now) { return handles(now); },
+                          [this](editor::Document* now) { retryColors(now); });
+}
+
+void PluginLspHost::recolorPending() {
+    for (auto* d : shell_.editor().documents())
+        if (const auto it = documents_.find(d); it != documents_.end() && it->second.recolor) requestColors(d);
+}
+
+// 解析が済む前は空や失敗が返る。診断を送らないサーバーもあるので、間を空けて何度か頼み直す
+void PluginLspHost::retryColors(editor::Document* d) {
+    static constexpr UINT delays[] = {1000, 3000, 10000};
+    const lsp::Client* client = clientFor(d);
+    const auto it = documents_.find(d);
+    if (!client || !client->supports(lsp::Feature::SemanticTokens) || it == documents_.end()) return;
+    if (it->second.retries >= static_cast<int>(std::size(delays))) return;
+    it->second.recolor = true;
+    retryTimer_.start(delays[it->second.retries++]);
+}
+
+void PluginLspHost::clearColors(const Server& s) {
+    for (auto* d : shell_.editor().documents())
+        if (const auto it = documents_.find(d); it != documents_.end() && it->second.serverKey == s.key && colorable(d)) d->setTextColors({});
 }
 
 void PluginLspHost::publishProblems() {

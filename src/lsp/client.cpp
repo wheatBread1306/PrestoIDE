@@ -8,6 +8,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -51,7 +52,14 @@ Value initializeParams(const Options& o) {
     signature.set("documentationFormat", plain).set("parameterInformation", object().set("labelOffsetSupport", true));
     Value tokens = object();
     tokens.set("requests", object().set("full", true)).set("formats", strings({"relative"}));
-    tokens.set("tokenTypes", Value::makeArray()).set("tokenModifiers", Value::makeArray());
+    if (o.exe.empty()) {
+        tokens.set("tokenTypes", Value::makeArray()).set("tokenModifiers", Value::makeArray());
+    } else {  // 知らせた種類だけを返すサーバーがある (空だと何も届かない)
+        tokens.set("tokenTypes", strings({"namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter",
+                                          "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword",
+                                          "modifier", "comment", "string", "number", "regexp", "operator", "decorator"}));
+        tokens.set("tokenModifiers", strings({"declaration", "definition", "readonly"}));
+    }
     Value text = object();
     text.set("publishDiagnostics",
              object().set("codeActionsInline", true).set("relatedInformation", true).set("versionSupport", true));
@@ -113,7 +121,7 @@ uint32_t computeFeatures(const Value& caps, bool isClangd) {
     set(Feature::Rename, hasCap(caps, "renameProvider"));
     set(Feature::Format, hasCap(caps, "documentFormattingProvider"));
     set(Feature::CodeAction, hasCap(caps, "codeActionProvider"));
-    set(Feature::SemanticTokens, hasCap(caps, "semanticTokensProvider"));
+    set(Feature::SemanticTokens, hasCap(caps["semanticTokensProvider"], "full"));  // 全体の要求だけを使う
     set(Feature::InlayHints, hasCap(caps, "inlayHintProvider"));
     set(Feature::SwitchSourceHeader, isClangd);
     return mask;
@@ -157,6 +165,7 @@ struct Client::Impl {
         Value params;
         OnReply reply;  // 空なら通知
         Clock::time_point deadline = Clock::time_point::max();
+        std::optional<Feature> need;  // 起動前に溜めた分は、サーバーが対応していなければ送らない
     };
     struct Document {
         fs::path path;  // open された綴り
@@ -384,6 +393,8 @@ struct Client::Impl {
             lock.unlock();
             if (q.reply && q.deadline <= Clock::now())
                 expire(q.reply);
+            else if (q.reply && q.need && !supports(*q.need))
+                refuse(q.reply, {});
             else
                 transmit(std::move(q));
             lock.lock();
@@ -519,14 +530,16 @@ struct Client::Impl {
         submit(std::move(q));
     }
 
-    void request(std::string method, Value params, std::chrono::milliseconds timeout, OnReply reply) {
-        submit({std::move(method), std::move(params), std::move(reply), Clock::now() + timeout});
+    void request(std::string method, Value params, std::chrono::milliseconds timeout, OnReply reply,
+                 std::optional<Feature> need = {}) {
+        submit({std::move(method), std::move(params), std::move(reply), Clock::now() + timeout, need});
     }
 
     // 応答を parse で直して cb に渡す。失敗したら空の T。parse は応答を受けたスレッドで動く
     template <class T, class Parse>
-    void ask(std::string method, Value params, std::chrono::milliseconds timeout, std::function<void(T)> cb, Parse parse) {
-        request(std::move(method), std::move(params), timeout, [this, cb = std::move(cb), parse = std::move(parse)](const rpc::Reply& r) {
+    void ask(std::string method, Value params, std::chrono::milliseconds timeout, std::function<void(T)> cb, Parse parse,
+             std::optional<Feature> need = {}) {
+        OnReply reply = [this, cb = std::move(cb), parse = std::move(parse)](const rpc::Reply& r) {
             T result{};
             try {
                 if (r.ok) result = parse(r.result);
@@ -536,7 +549,8 @@ struct Client::Impl {
             deliver([cb, result = std::move(result)]() mutable {
                 if (cb) cb(std::move(result));
             });
-        });
+        };
+        request(std::move(method), std::move(params), timeout, std::move(reply), need);
     }
 
     // ---- ファイルと位置変換 ----
@@ -609,6 +623,12 @@ struct Client::Impl {
     }
     detail::ToPath pathMaker() {
         return [this](const std::string& uri) { return toPath(uri); };
+    }
+
+    std::string textOf(const fs::path& file) {  // 開いている文書の、最後に送った内容
+        std::lock_guard lock(mutex);
+        const auto it = documents.find(core::pathKey(file));
+        return it == documents.end() ? std::string() : it->second.text;
     }
 
     Value documentId(const fs::path& file) {
@@ -904,7 +924,12 @@ void Client::semanticTokens(const fs::path& file, std::function<void(std::vector
     }
     impl_->ask<std::vector<SemanticToken>>("textDocument/semanticTokens/full", object().set("textDocument", impl_->documentId(file)),
                                            kNormal, std::move(cb),
-                                           [impl = impl_.get()](const Value& v) { return detail::parseTokens(v, impl->legend); });
+                                           [impl = impl_.get(), file](const Value& v) {
+                                               auto tokens = detail::parseTokens(v, impl->legend);
+                                               if (impl->isUtf16()) detail::tokensToByte(tokens, impl->textOf(file));
+                                               return tokens;
+                                           },
+                                           Feature::SemanticTokens);
 }
 
 void Client::inlayHints(const fs::path& file, Range range, std::function<void(std::vector<InlayHint>)> cb) {

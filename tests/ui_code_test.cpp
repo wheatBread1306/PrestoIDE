@@ -58,6 +58,22 @@ TEST_CASE("色") {
     t.type = "unknown-kind"; CHECK_FALSE(tokenColor(t));
 }
 
+TEST_CASE("意味の色の一覧") {
+    const std::vector<lsp::SemanticToken> tokens{{0, 0, 4, "type", false, false},     {0, 5, 1, "variable", false, false},
+                                                 {0, 9, 1, "keyword", false, false},  {1, 2, 3, "function", false, false}};
+    const auto line = [](int n) { return std::string(n == 0 ? "auto x = y;" : "  f()"); };
+    const auto cpp = semanticColors(tokens, line);  // auto はキーワードの色のまま
+    REQUIRE(cpp.size() == 1);
+    CHECK(cpp[0].line == 1);
+    CHECK(cpp[0].col == 2);
+    CHECK(cpp[0].length == 3);
+    CHECK(cpp[0].color == ui::theme::function);
+    const auto other = semanticColors(tokens);  // ほかの言語では、型は型の色
+    REQUIRE(other.size() == 2);
+    CHECK(other[0].color == ui::theme::type);
+    CHECK(semanticColors({}).empty());
+}
+
 TEST_CASE("Markdown を普通の文に") {
     CHECK(plainText("### function `area`\n\n---\n→ `int`\n\n\n\n```cpp\nint area(const Shape &s)\n```\n") ==
           "function area\n\n→ int\n\nint area(const Shape &s)");

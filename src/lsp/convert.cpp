@@ -244,6 +244,20 @@ std::vector<SemanticToken> parseTokens(const json::Value& v, const TokenLegend& 
     return out;
 }
 
+void tokensToByte(std::vector<SemanticToken>& tokens, std::string_view text) {
+    size_t start = 0;  // line 行目の先頭。行の順に並んでいるので、先頭からは数え直さない
+    int line = 0;
+    for (auto& t : tokens) {
+        for (; line < t.line && start < text.size(); ++line) start = std::min(text.find('\n', start), text.size() - 1) + 1;
+        std::string_view s;
+        if (line == t.line) s = text.substr(start, std::min(text.find('\n', start), text.size()) - start);
+        if (s.ends_with('\r')) s.remove_suffix(1);
+        const int end = utf16ToByte(s, t.col + t.length);
+        t.col = utf16ToByte(s, t.col);
+        t.length = end - t.col;
+    }
+}
+
 std::vector<InlayHint> parseInlayHints(const json::Value& list) {
     std::vector<InlayHint> out;
     out.reserve(list.array.size());
