@@ -143,6 +143,40 @@ TEST_CASE("branch_name") {
     CHECK_FALSE(app::isValidBranchName("a\nb"));
 }
 
+TEST_CASE("remote_branch_local_name") {
+    CHECK(app::remoteBranchLocalName("origin/main") == "main");
+    CHECK(app::remoteBranchLocalName("origin/feature/x") == "feature/x");
+    CHECK(app::remoteBranchLocalName("upstream/release/v1.0") == "release/v1.0");
+    CHECK(app::remoteBranchLocalName("main").empty());
+    CHECK(app::remoteBranchLocalName("").empty());
+    CHECK(app::remoteBranchLocalName("/main").empty());
+    CHECK(app::remoteBranchLocalName("origin/").empty());
+    CHECK(app::remoteBranchLocalName("origin/-bad").empty());
+    CHECK(app::remoteBranchLocalName("origin/a..b").empty());
+}
+
+TEST_CASE("branch_not_merged") {
+    CHECK(app::isBranchNotMerged("error: the branch 'feat' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D feat'."));
+    CHECK(app::isBranchNotMerged("error: The branch 'feat' is not fully merged."));
+    CHECK(app::isBranchNotMerged("not fully merged"));
+    CHECK_FALSE(app::isBranchNotMerged("error: branch 'feat' not found."));
+    CHECK_FALSE(app::isBranchNotMerged("error: cannot delete branch 'main' used by worktree"));
+    CHECK_FALSE(app::isBranchNotMerged(""));
+}
+
+TEST_CASE("valid_commit_hash") {
+    CHECK(app::isValidCommitHash("abcd"));
+    CHECK(app::isValidCommitHash("0123456789abcdefABCDEF"));
+    CHECK(app::isValidCommitHash(std::string(40, 'a')));
+    CHECK(app::isValidCommitHash(std::string(64, 'F')));
+    CHECK_FALSE(app::isValidCommitHash(""));
+    CHECK_FALSE(app::isValidCommitHash("abc"));
+    CHECK_FALSE(app::isValidCommitHash(std::string(65, 'a')));
+    CHECK_FALSE(app::isValidCommitHash("abcdg"));
+    CHECK_FALSE(app::isValidCommitHash("-abcd"));
+    CHECK_FALSE(app::isValidCommitHash("abc def"));
+}
+
 // gh を動かさない純粋な部分だけ。GitHub には触れない
 TEST_CASE("repo_name") {
     for (const char* ok : {"a", "my-repo", "My_Repo.2", "x.y", "...a", "a.gita"})

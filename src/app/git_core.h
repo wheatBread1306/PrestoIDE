@@ -44,8 +44,14 @@ struct GitCommit {
 GitStatus parseStatus(std::string_view out);
 // git log --decorate=full -z --format=%H%x1f%P%x1f%D%x1f%an%x1f%ct%x1f%s の出力
 std::vector<GitCommit> parseLog(std::string_view out);
-// git branch --format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short) の出力。切り離し中の行は飛ばす
+// git branch --format=%(HEAD)%1f%(refname:short)%1f%(upstream:short) の出力。切り離し中の行は飛ばす
 std::vector<GitBranch> parseBranches(std::string_view out);
+// リモート追跡ブランチ名 (例: "origin/main") からローカル名 ("main") を取り出す。使えない形なら空
+std::string remoteBranchLocalName(std::string_view remoteRef);
+// git branch -d が未マージで拒否した出力か
+bool isBranchNotMerged(std::string_view out);
+// コミットハッシュとして使えるか (長さ 4〜64 の 16 進数)
+bool isValidCommitHash(std::string_view hash);
 // 新しいブランチの名前として使えるか (git check-ref-format --branch と同じ決まり。先頭の "-" も不可)
 bool isValidBranchName(std::string_view name);
 // git push の失敗出力が「送り先が進んでいて拒否」か

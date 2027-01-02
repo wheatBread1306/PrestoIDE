@@ -247,8 +247,22 @@ void GitClient::branches(core::Environment search, std::function<void(GitBranchL
     add<GitBranchList>([this, search = std::move(search)] { return readBranches(search); }, std::move(done));
 }
 
-void GitClient::switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done) {
-    add<GitSwitchResult>([this, name = std::move(name), create] { return makeSwitch(name, create); }, std::move(done));
+void GitClient::switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done, std::string startPoint) {
+    add<GitSwitchResult>([this, name = std::move(name), create, startPoint = std::move(startPoint)] { return makeSwitch(name, create, startPoint); }, std::move(done));
+}
+
+void GitClient::checkoutCommit(std::string hash, std::function<void(GitSwitchResult)> done) {
+    add<GitSwitchResult>([this, hash = std::move(hash)] { return makeCheckoutCommit(hash); }, std::move(done));
+}
+
+void GitClient::checkoutRemoteBranch(std::string remoteRef, std::string localName, std::function<void(GitSwitchResult)> done) {
+    add<GitSwitchResult>(
+        [this, remoteRef = std::move(remoteRef), localName = std::move(localName)] { return makeCheckoutRemoteBranch(remoteRef, localName); },
+        std::move(done));
+}
+
+void GitClient::deleteBranch(std::string name, bool force, std::function<void(GitDeleteBranchResult)> done) {
+    add<GitDeleteBranchResult>([this, name = std::move(name), force] { return makeDeleteBranch(name, force); }, std::move(done));
 }
 
 void GitClient::stashList(std::function<void(GitStashList)> done) {
@@ -535,7 +549,7 @@ GitBranchList GitClient::readBranches(const core::Environment& search) {
         list.error = core::tr("Git のリポジトリではありません");
         return list;
     }
-    const Output o = run({root_, {L"branch", L"--no-color", L"--format=%(HEAD)%x1f%(refname:short)%x1f%(upstream:short)"}});
+    const Output o = run({root_, {L"branch", L"--no-color", L"--format=%(HEAD)%1f%(refname:short)%1f%(upstream:short)"}});
     if (!o.ok()) {
         list.error = o.text();
         return list;
@@ -545,18 +559,64 @@ GitBranchList GitClient::readBranches(const core::Environment& search) {
     return list;
 }
 
-GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create) {
+GitSwitchResult GitClient::makeSwitch(const std::string& name, bool create, const std::string& startPoint) {
     if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
     if (create && !isValidBranchName(name)) return {false, core::trf("ブランチ名に使えない文字や形式です: {}", name)};
     if (!create && (name.empty() || name.front() == '-')) return {false, core::trf("ブランチ名が正しくありません: {}", name)};
+    if (create && !startPoint.empty() && !isValidCommitHash(startPoint))
+        return {false, core::trf("コミットハッシュが正しくありません: {}", startPoint)};
     // --force や --discard-changes は付けない。作業中の変更と衝突すれば git が断る
     Run r{root_, {L"switch"}};
     r.args.push_back(create ? L"-c" : L"--no-guess");
     r.args.push_back(core::toWide(name));
+    if (create && !startPoint.empty()) r.args.push_back(core::toWide(startPoint));
     r.readOnly = false;
     r.timeoutMs = INFINITE;  // フックの長さは分からない
     const Output o = run(r);
     return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitSwitchResult GitClient::makeCheckoutCommit(const std::string& hash) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    if (!isValidCommitHash(hash)) return {false, core::trf("コミットハッシュが正しくありません: {}", hash)};
+    Run r{root_, {L"switch", L"--detach", core::toWide(hash)}};
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitSwitchResult GitClient::makeCheckoutRemoteBranch(const std::string& remoteRef, const std::string& localName) {
+    if (exe_.empty() || root_.empty()) return {false, core::tr("Git のリポジトリではありません")};
+    if (!isValidBranchName(localName)) return {false, core::trf("ブランチ名に使えない文字や形式です: {}", localName)};
+    if (remoteRef.empty() || remoteRef.front() == '-') return {false, core::trf("リモートブランチ名が正しくありません: {}", remoteRef)};
+    const Output exists = run({root_, {L"show-ref", L"--verify", L"--quiet", L"refs/heads/" + core::toWide(localName)}});
+    Run r{root_, {L"switch"}};
+    if (exists.ok()) {
+        r.args.push_back(L"--no-guess");
+        r.args.push_back(core::toWide(localName));
+    } else {
+        r.args.push_back(L"-c");
+        r.args.push_back(core::toWide(localName));
+        r.args.push_back(L"--track");
+        r.args.push_back(core::toWide(remoteRef));
+    }
+    r.readOnly = false;
+    r.timeoutMs = INFINITE;
+    const Output o = run(r);
+    return {o.ok(), o.ok() ? std::string() : o.text()};
+}
+
+GitDeleteBranchResult GitClient::makeDeleteBranch(const std::string& name, bool force) {
+    if (exe_.empty() || root_.empty()) return {false, false, core::tr("Git のリポジトリではありません")};
+    if (name.empty() || name.front() == '-') return {false, false, core::trf("ブランチ名が正しくありません: {}", name)};
+    Run r{root_, {L"branch", force ? L"-D" : L"-d", core::toWide(name)}};
+    r.readOnly = false;
+    const Output o = run(r);
+    if (o.ok()) return {true, false, {}};
+    std::string text = o.text();
+    const bool notMerged = !force && isBranchNotMerged(text);
+    return {false, notMerged, std::move(text)};
 }
 
 GitStashList GitClient::readStashes() {
