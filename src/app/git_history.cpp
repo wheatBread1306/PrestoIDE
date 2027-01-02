@@ -140,6 +140,7 @@ public:
     }
 
     void setLoadingMore(bool loading) { loadingMore_ = loading; }
+    void setBusy(bool busy) { busy_ = busy; }
 
     int rowCount() const { return static_cast<int>(commits_.size()) + offset(); }
     int selectedRow() const { return selected_; }
@@ -186,6 +187,11 @@ public:
     std::function<void()> onLoadMore;
     std::function<void(const std::string& hash)> onCommitSelected;
     std::function<void(bool focus)> onUncommittedSelected;
+    std::function<void(const std::string& name)> onSwitchBranch;
+    std::function<void(const std::string& remoteRef)> onCheckoutRemote;
+    std::function<void(const std::string& hash)> onCreateBranchAt;
+    std::function<void(const std::string& hash)> onCheckoutCommit;
+    std::function<void(const std::string& name)> onDeleteBranch;
 
 protected:
     void layout() override {
@@ -342,10 +348,69 @@ private:
     void openContextMenu(int row, float x, float y) {
         const int idx = row - offset();
         if (idx < 0 || idx >= static_cast<int>(commits_.size())) return;
-        const std::string hash = commits_[static_cast<size_t>(idx)].hash;
+        if (selected_ != row) {
+            selected_ = row;
+            invalidate();
+            emitSelection(false);
+        }
+        if (idx >= static_cast<int>(commits_.size())) return;
+        const GitCommit& commit = commits_[static_cast<size_t>(idx)];
+        const bool canAct = !busy_;
+        const std::string hash = commit.hash;
+
+        std::vector<ui::MenuItem> items;
+        for (const GitRef& ref : commit.refs) {
+            if (ref.kind == GitRef::Kind::Local) {
+                items.push_back({core::trf("ブランチ {} に切り替え", ref.name),
+                                 [cb = onSwitchBranch, name = ref.name] {
+                                     if (cb) cb(name);
+                                 },
+                                 canAct});
+            }
+        }
+        for (const GitRef& ref : commit.refs) {
+            if (ref.kind == GitRef::Kind::Remote) {
+                items.push_back({core::trf("リモート {} をチェックアウト", ref.name),
+                                 [cb = onCheckoutRemote, name = ref.name] {
+                                     if (cb) cb(name);
+                                 },
+                                 canAct});
+            }
+        }
+        if (!items.empty()) items.push_back({});
+
+        items.push_back({core::tr("このコミットから新しいブランチを作成…"),
+                         [cb = onCreateBranchAt, hash] {
+                             if (cb) cb(hash);
+                         },
+                         canAct});
+        items.push_back({core::tr("このコミットをチェックアウト (detached HEAD)…"),
+                         [cb = onCheckoutCommit, hash] {
+                             if (cb) cb(hash);
+                         },
+                         canAct});
+
+        bool hasLocalDelete = false;
+        for (const GitRef& ref : commit.refs) {
+            if (ref.kind == GitRef::Kind::Local) {
+                if (!hasLocalDelete) {
+                    items.push_back({});
+                    hasLocalDelete = true;
+                }
+                items.push_back({core::trf("ブランチ {} を削除…", ref.name),
+                                 [cb = onDeleteBranch, name = ref.name] {
+                                     if (cb) cb(name);
+                                 },
+                                 canAct});
+            }
+        }
+
+        items.push_back({});
+        items.push_back({core::tr("ハッシュをコピー"), [h = hwnd(), hash] { copyToClipboard(h, hash); }});
+
         POINT p{px(x), px(y)};
         ClientToScreen(hwnd(), &p);
-        ui::popupMenu(hwnd(), p, {{core::tr("ハッシュをコピー"), [h = hwnd(), hash] { copyToClipboard(h, hash); }}});
+        ui::popupMenu(hwnd(), p, items);
     }
 
     void paintUncommitted(ui::Canvas& c, const ui::Rect& area, float y, float h, float graphW) const {
@@ -448,7 +513,7 @@ private:
     std::string emptyText_;
     int uncommitted_ = 0;
     int selected_ = -1, hover_ = -1;
-    bool hasMore_ = false, loadingMore_ = false;
+    bool hasMore_ = false, loadingMore_ = false, busy_ = false;
 };
 
 // ---- GitHistoryPanel ----
@@ -470,6 +535,22 @@ void GitHistoryPanel::build() {
     list_->onUncommittedSelected = [this](bool focus) {
         if (uncommittedSelected) uncommittedSelected(focus);
     };
+    list_->onSwitchBranch = [this](const std::string& name) {
+        if (switchBranch) switchBranch(name);
+    };
+    list_->onCheckoutRemote = [this](const std::string& remoteRef) {
+        if (checkoutRemote) checkoutRemote(remoteRef);
+    };
+    list_->onCreateBranchAt = [this](const std::string& hash) {
+        if (createBranchAt) createBranchAt(hash);
+    };
+    list_->onCheckoutCommit = [this](const std::string& hash) {
+        if (checkoutCommit) checkoutCommit(hash);
+    };
+    list_->onDeleteBranch = [this](const std::string& name) {
+        if (deleteBranch) deleteBranch(name);
+    };
+    list_->setBusy(busy_);
     sci_ = editor::createSci(hwnd());
     if (sci_) {
         sci(sci_, SCI_SETUNDOCOLLECTION, 0);
@@ -522,6 +603,11 @@ void GitHistoryPanel::appendCommits(std::vector<GitCommit> commits, bool hasMore
 
 void GitHistoryPanel::setLoadingMore(bool loading) {
     if (list_) list_->setLoadingMore(loading);
+}
+
+void GitHistoryPanel::setBusy(bool busy) {
+    busy_ = busy;
+    if (list_) list_->setBusy(busy_);
 }
 
 void GitHistoryPanel::setDiff(const std::string& text) {

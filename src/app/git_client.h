@@ -75,6 +75,11 @@ struct GitSwitchResult {
     bool ok = false;
     std::string output;  // 失敗したときに見せるもの (git の出力のまま)
 };
+struct GitDeleteBranchResult {
+    bool ok = false;
+    bool notMerged = false;  // 未マージのため -d で拒否された
+    std::string output;
+};
 struct GitRemoteResult {
     enum class Stage { Done, NoGit, GhMissing, NotLoggedIn, OriginExists, NameTaken, InitFailed, CreateFailed, PushFailed };
     Stage stage = Stage::CreateFailed;
@@ -124,8 +129,14 @@ public:
     bool pull(std::string branch, core::Environment search, std::function<void(GitSyncResult)> done);
     // ローカルのブランチの一覧
     void branches(core::Environment search, std::function<void(GitBranchList)> done);
-    // git switch。create なら今の HEAD から作って切り替える。作業中の変更で失敗しても、強制はしない
-    void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done);
+    // git switch。create なら今の HEAD (startPoint があればそのコミット) から作って切り替える。作業中の変更で失敗しても、強制はしない
+    void switchBranch(std::string name, bool create, std::function<void(GitSwitchResult)> done, std::string startPoint = {});
+    // 指定コミットへ detached HEAD で切り替える
+    void checkoutCommit(std::string hash, std::function<void(GitSwitchResult)> done);
+    // リモート追跡ブランチを切り替える (同名ローカルがあればそちらへ、なければ --track で作成)
+    void checkoutRemoteBranch(std::string remoteRef, std::string localName, std::function<void(GitSwitchResult)> done);
+    // ローカルブランチを削除する (force なら -D、そうでなければ -d)
+    void deleteBranch(std::string name, bool force, std::function<void(GitDeleteBranchResult)> done);
     // 1 ファイルの変更を捨てる。実行の直前に状態を読み直し、entry と違っていたら (画面が古い) 何もせず失敗する。
     // 触るのは entry のパスだけ。リポジトリ全体の reset / checkout / clean はしない
     void discard(GitEntry entry, std::function<void(GitDiscardResult)> done);
@@ -173,7 +184,10 @@ private:
     std::string readCommitDiff(const std::string& hash);
     GitHeadContent readHead(const std::filesystem::path& file, const core::Environment& search);
     GitBranchList readBranches(const core::Environment& search);
-    GitSwitchResult makeSwitch(const std::string& name, bool create);
+    GitSwitchResult makeSwitch(const std::string& name, bool create, const std::string& startPoint = {});
+    GitSwitchResult makeCheckoutCommit(const std::string& hash);
+    GitSwitchResult makeCheckoutRemoteBranch(const std::string& remoteRef, const std::string& localName);
+    GitDeleteBranchResult makeDeleteBranch(const std::string& name, bool force);
     GitRemoteResult makeRemote(const GhCreateOptions& options, const core::Environment& search);
     GitDiscardResult makeDiscard(const GitEntry& expected);
     GitStashList readStashes();

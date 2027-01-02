@@ -15,6 +15,8 @@
 #include "core/files.h"
 #include "core/i18n.h"
 #include "core/text.h"
+#include "editor/diff_view.h"
+#include "editor/file_text.h"
 #include "editor/line_diff.h"
 #include "editor/worker.h"
 
@@ -76,6 +78,8 @@ public:
         panel_.discard = [this](const GitEntry& e) { discard(e); };
         panel_.openHistory = [this] { openHistory(); };
         panel_.openBranches = [this] { openBranches(); };
+        panel_.stashSave = [this] { stashSave(); };
+        panel_.openStashes = [this] { openStashes(); };
         panel_.selectionChanged = [this](const GitEntry& e) {
             history_.clearOutput();
             shell_.showPanel("git", false);
@@ -87,6 +91,7 @@ public:
             requestCommitDiff(hash);
         };
         panel_.open = [this](const GitEntry& e) { openFile(e); };
+        panel_.openDiff = [this](const GitEntry& e) { openDiffView(e); };
 
         LeftPanel lp;
         lp.id = "git";
@@ -100,6 +105,11 @@ public:
         history_.loadMore = [this] { loadMoreHistory(); };
         history_.commitSelected = [this](const std::string& hash) { requestCommitDiff(hash); };
         history_.uncommittedSelected = [this](bool focus) { shell_.showLeft("git", focus); };
+        history_.switchBranch = [this](const std::string& name) { switchTo(name, false); };
+        history_.checkoutRemote = [this](const std::string& remoteRef) { checkoutRemote(remoteRef); };
+        history_.createBranchAt = [this](const std::string& hash) { createBranchAt(hash); };
+        history_.checkoutCommit = [this](const std::string& hash) { checkoutCommit(hash); };
+        history_.deleteBranch = [this](const std::string& name) { deleteBranch(name); };
 
         Panel p;
         p.id = "git";
@@ -126,12 +136,18 @@ public:
         shell_.commands().add({"git.history", core::tr("グラフ"), {}, [this] { openHistory(); }, folder, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.branch", core::tr("ブランチの切り替え…"), {}, [this] { openBranches(); },
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.deleteBranch", core::tr("ブランチを削除…"), {}, [this] { openDeleteBranches(); },
+                               [this] { return !shell_.root().empty() && repository_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.createRemote", core::tr("GitHub にリポジトリを作成…"), {}, [this] { createRemote(); },
                                [this] { return !shell_.root().empty() && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.fetch", core::tr("フェッチ"), {}, [this] { fetch(); },
                                [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.pull", core::tr("プル"), {}, [this] { pull(); },
                                [this] { return !shell_.root().empty() && !pushing_ && !syncing_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
+        shell_.commands().add({"git.openDiff", core::tr("選んだファイルの差分をエディタで開く"), {}, [this] {
+                                   if (const GitEntry* e = panel_.selected()) openDiffView(*e);
+                                   else refuse(core::tr("差分を見るファイルを一覧から選んでください"));
+                               }, [this] { return !shell_.root().empty() && repository_; }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.discard", core::tr("選んだファイルの変更を破棄…"), {}, [this] { discardSelected(); },
                                [this] { return !shell_.root().empty() && repository_ && !busyWithGit(); }, false, Focus::Other, Group::Git});
         shell_.commands().add({"git.stash", core::tr("変更を退避…"), {}, [this] { stashSave(); },
@@ -164,6 +180,11 @@ public:
 
         shell_.addTestState("git", [this] { return testState(); });
         shell_.addTestOp("git", [this](const json::Value& v) { return testOp(v); });
+    }
+
+    ~GitFeature() override {
+        for (auto& [tabId, _] : diffTabs_) shell_.removeTab(tabId);
+        diffTabs_.clear();
     }
 
     bool canQuit() override {
@@ -446,6 +467,68 @@ private:
         shell_.editor().open(root_ / core::pathFromUtf8(e.path));
     }
 
+    void openDiffView(const GitEntry& e) {
+        if (!repository_ || e.path.ends_with('/')) return;
+        const fs::path fullPath = root_ / core::pathFromUtf8(e.path);
+        const bool deleted = e.work == 'D' || (e.index == 'D' && e.work == '.');
+        std::string rightText;
+        if (!deleted) {
+            if (const editor::Document* d = shell_.editor().find(fullPath)) {
+                rightText = d->text();
+            } else {
+                const auto bytes = core::readFile(fullPath);
+                if (!bytes) return refuse(core::tr("バイナリファイルまたは読めないファイルのため差分を表示できません"));
+                const auto decoded = editor::decodeFile(*bytes);
+                if (!decoded) return refuse(core::tr("バイナリファイルまたは読めないファイルのため差分を表示できません"));
+                rightText = std::move(decoded->text);
+            }
+        }
+        if (e.index == '?') {
+            showDiffTab(e, fullPath, deleted, {}, std::move(rightText));
+            return;
+        }
+        const fs::path headPath = e.oldPath.empty() ? fullPath : (root_ / core::pathFromUtf8(e.oldPath));
+        const project::Project* p = shell_.project();
+        git_.showHead(headPath, p ? p->environment() : core::currentEnvironment(),
+                      [this, e, fullPath, deleted, rightText = std::move(rightText)](GitHeadContent h) mutable {
+                          showDiffTab(e, fullPath, deleted, h.tracked ? std::move(h.text) : std::string(), std::move(rightText));
+                      });
+    }
+
+    void showDiffTab(const GitEntry& e, const fs::path& fullPath, bool deleted, std::string leftText, std::string rightText) {
+        const std::string tabId = "git.diff:" + e.path;
+        editor::DiffOptions opt;
+        opt.leftTitle = e.index == '?' ? core::tr("新規ファイル") : ("HEAD — " + (e.oldPath.empty() ? e.path : e.oldPath));
+        opt.rightTitle = deleted ? core::tr("削除") : (std::string(core::tr("作業ツリー")) + " — " + e.path);
+        opt.leftText = std::move(leftText);
+        opt.rightText = std::move(rightText);
+        opt.filePath = fullPath;
+        opt.editableRight = false;
+        opt.showDecisionButtons = false;
+
+        if (auto it = diffTabs_.find(tabId); it != diffTabs_.end()) {
+            it->second->setTexts(std::move(opt.leftText), std::move(opt.rightText));
+            shell_.showTab(tabId, true);
+            return;
+        }
+        auto view = editor::DiffView::create(shell_.sideParent(), shell_.post(), std::move(opt));
+        if (!view) return refuse(core::tr("差分の画面を作れませんでした"));
+        editor::DiffView* rawPtr = view.get();
+        diffTabs_[tabId] = std::move(view);
+        const std::string title = core::pathUtf8(fullPath.filename()) + " (差分)";
+        shell_.addDocumentTab(tabId, title, ui::Icon::Git, rawPtr, [this, tabId] { closeDiffTab(tabId); });
+        shell_.showTab(tabId, true);
+    }
+
+    void closeDiffTab(const std::string& tabId) {
+        shell_.removeTab(tabId);
+        auto it = diffTabs_.find(tabId);
+        if (it == diffTabs_.end()) return;
+        std::unique_ptr<editor::DiffView> view = std::move(it->second);
+        diffTabs_.erase(it);
+        shell_.post()([v = std::shared_ptr<editor::DiffView>(std::move(view))] {});
+    }
+
     void commit() {
         if (committing_ || !repository_) return;
         if (syncing_) return refuse(core::tr("フェッチ・プルが終わってからコミットしてください"));
@@ -578,6 +661,7 @@ private:
             if (busyWithGit()) return;
             std::vector<ui::PickItem> items;
             items.push_back({core::tr("新しいブランチを作成…"), core::tr("今の HEAD から作って切り替える"), "", ui::Icon::Git});
+            items.push_back({core::tr("ブランチを削除…"), core::tr("ローカルのブランチを削除する"), "", ui::Icon::Git});
             for (const GitBranch& b : list.branches) {
                 ui::PickItem item;
                 item.text = b.name;
@@ -588,11 +672,12 @@ private:
             const int current = static_cast<int>(std::ranges::find(list.branches, true, &GitBranch::current) - list.branches.begin());
             ui::PickOptions options;
             options.placeholder = core::tr("切り替えるブランチ");
-            options.selected = current < static_cast<int>(list.branches.size()) ? current + 1 : 0;
+            options.selected = current < static_cast<int>(list.branches.size()) ? current + 2 : 0;
             ui::pick(shell_.hwnd(), std::move(items), std::move(options), [this, branches = std::move(list.branches)](int index) {
                 if (index == 0) return createBranch();
-                if (index < 1 || index > static_cast<int>(branches.size())) return;
-                const GitBranch& b = branches[static_cast<size_t>(index - 1)];
+                if (index == 1) return openDeleteBranches();
+                if (index < 2 || index > static_cast<int>(branches.size()) + 1) return;
+                const GitBranch& b = branches[static_cast<size_t>(index - 2)];
                 if (!b.current) switchTo(b.name, false);
             });
         });
@@ -605,8 +690,155 @@ private:
         switchTo(*name, true);
     }
 
+    void createBranchAt(const std::string& hash) {
+        if (!repository_ || busyWithGit()) return;
+        const std::string shortHash = hash.size() > 7 ? hash.substr(0, 7) : hash;
+        const auto name = ui::prompt(shell_.hwnd(), core::trf("新しいブランチの名前 ({} から作ります)", shortHash), "");
+        if (!name) return;
+        if (!isValidBranchName(*name)) return refuse(core::trf("ブランチ名に使えない文字や形式です: {}", *name));
+        switchTo(*name, true, hash);
+    }
+
+    void checkoutRemote(const std::string& remoteRef) {
+        if (!repository_ || busyWithGit()) return;
+        const std::string localName = remoteBranchLocalName(remoteRef);
+        if (localName.empty()) return refuse(core::trf("リモートブランチ名を解決できません: {}", remoteRef));
+        shell_.editor().clearNotice("git");
+        switching_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote(core::trf("{} に切り替えています…", localName), theme::textDim);
+        git_.checkoutRemoteBranch(remoteRef, localName, [this, localName](const GitSwitchResult& r) {
+            switching_ = false;
+            updatePushState();
+            shell_.refreshCommands();
+            if (r.ok) {
+                history_.showOutput("");
+                panel_.setNote(core::trf("ブランチ {} に切り替えました", localName), theme::ok);
+                shell_.editor().checkDisk({});
+                reloadAllHeads();
+                invalidateHistory();
+            } else {
+                panel_.setNote(core::tr("切り替えできませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("切り替えできませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            refresh();
+        });
+    }
+
+    void checkoutCommit(const std::string& hash) {
+        if (!repository_ || busyWithGit()) return;
+        const std::string shortHash = hash.size() > 7 ? hash.substr(0, 7) : hash;
+        if (ui::confirm(shell_.hwnd(), core::trf("コミット {} をチェックアウトしますか?", shortHash),
+                        core::tr("ブランチから切り離された状態 (detached HEAD) になります。新しいコミットを作る前にブランチを作成してください。"),
+                        {core::tr("キャンセル"), core::tr("チェックアウトする")}) != 1)
+            return;
+        if (!repository_ || busyWithGit()) return;
+        shell_.editor().clearNotice("git");
+        switching_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote(core::trf("{} に切り替えています…", shortHash), theme::textDim);
+        git_.checkoutCommit(hash, [this, shortHash](const GitSwitchResult& r) {
+            switching_ = false;
+            updatePushState();
+            shell_.refreshCommands();
+            if (r.ok) {
+                history_.showOutput("");
+                panel_.setNote(core::trf("コミット {} に切り替えました (detached HEAD)", shortHash), theme::ok);
+                shell_.editor().checkDisk({});
+                reloadAllHeads();
+                invalidateHistory();
+            } else {
+                panel_.setNote(core::tr("切り替えできませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("切り替えできませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+            }
+            refresh();
+        });
+    }
+
+    void openDeleteBranches() {
+        if (!repository_ || shell_.root().empty()) return;
+        if (busyWithGit()) return refuse(core::tr("ほかの Git の操作が終わってから削除してください"));
+        const project::Project* p = shell_.project();
+        git_.branches(p ? p->environment() : core::currentEnvironment(), [this](GitBranchList list) {
+            if (!list.ok) return refuse(core::trf("ブランチの一覧を読めません: {}", oneLine(list.error)));
+            if (busyWithGit()) return;
+            std::vector<GitBranch> deletable;
+            std::vector<ui::PickItem> items;
+            for (const GitBranch& b : list.branches) {
+                if (b.current) continue;
+                ui::PickItem item;
+                item.text = b.name;
+                item.detail = b.upstream;
+                item.icon = ui::Icon::Git;
+                items.push_back(std::move(item));
+                deletable.push_back(b);
+            }
+            if (deletable.empty()) return refuse(core::tr("削除できるブランチがありません"));
+            ui::PickOptions options;
+            options.placeholder = core::tr("削除するブランチ");
+            ui::pick(shell_.hwnd(), std::move(items), std::move(options), [this, deletable = std::move(deletable)](int index) {
+                if (index < 0 || index >= static_cast<int>(deletable.size())) return;
+                deleteBranch(deletable[static_cast<size_t>(index)].name);
+            });
+        });
+    }
+
+    void deleteBranch(const std::string& name) {
+        if (!repository_ || busyWithGit()) return;
+        if (name == branch_) return refuse(core::tr("現在のブランチは削除できません"));
+        if (ui::confirm(shell_.hwnd(), core::trf("ブランチ {} を削除しますか?", name),
+                        core::tr("マージされていない変更がある場合は削除できません (あとで強制削除を確認できます)。"),
+                        {core::tr("キャンセル"), core::tr("削除する")}) != 1)
+            return;
+        if (!repository_ || busyWithGit()) return;
+        runDeleteBranch(name, false);
+    }
+
+    void runDeleteBranch(const std::string& name, bool force) {
+        shell_.editor().clearNotice("git");
+        switching_ = true;
+        updatePushState();
+        shell_.refreshCommands();
+        panel_.setNote(core::trf("ブランチ {} を削除しています…", name), theme::textDim);
+        git_.deleteBranch(name, force, [this, name, force](const GitDeleteBranchResult& r) {
+            switching_ = false;
+            updatePushState();
+            shell_.refreshCommands();
+            if (r.ok) {
+                history_.showOutput("");
+                panel_.setNote(core::trf("ブランチ {} を削除しました", name), theme::ok);
+                invalidateHistory();
+                refresh();
+            } else if (r.notMerged && !force) {
+                if (ui::confirm(shell_.hwnd(), core::trf("ブランチ {} を強制削除しますか?", name),
+                                core::tr("マージされていない変更があるため削除できませんでした。強制削除 (`git branch -D`) しますか?"),
+                                {core::tr("キャンセル"), core::tr("強制削除する")}) == 1) {
+                    if (!repository_ || busyWithGit()) return;
+                    runDeleteBranch(name, true);
+                } else {
+                    refresh();
+                }
+            } else {
+                panel_.setNote(core::tr("ブランチを削除できませんでした"), theme::error);
+                history_.showOutput(r.output);
+                shell_.showPanel("git", false);
+                shell_.editor().showNotice({"git", core::trf("ブランチを削除できませんでした: {}", oneLine(r.output)), theme::error,
+                                            {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
+                refresh();
+            }
+        });
+    }
+
     // 保存していない編集はそのまま。切り替えで書き換わったファイルは、外での変更として取り込む
-    void switchTo(const std::string& name, bool create) {
+    void switchTo(const std::string& name, bool create, const std::string& startPoint = {}) {
         if (!repository_ || busyWithGit()) return;
         shell_.editor().clearNotice("git");
         switching_ = true;
@@ -631,7 +863,7 @@ private:
                                             {{core::tr("くわしく"), [this] { shell_.showPanel("git", true); }}}, nullptr});
             }
             refresh();
-        });
+        }, startPoint);
     }
 
     // ---- 変更の退避 (stash) ----
@@ -884,6 +1116,7 @@ private:
         const bool own = hasUpstream_ && upstream_.substr(upstream_.find('/') + 1) == branch_;
         panel_.setPushState({branch_, upstream_, hasRemote_, own, upstreamGone_, unpushedTotal_, behind_, pushing_, syncing_,
                              committing_ || switching_ || creatingRemote_ || discarding_ || stashing_});
+        history_.setBusy(busyWithGit());
     }
 
     void push() {
@@ -1165,6 +1398,7 @@ private:
     int historyLoaded_ = 0, logGen_ = 0;
     std::unique_ptr<core::DirWatcher> watcher_;
     std::map<editor::Document*, DocDiff> docDiffs_;
+    std::map<std::string, std::unique_ptr<editor::DiffView>> diffTabs_;
     std::shared_ptr<bool> diffAlive_ = std::make_shared<bool>(true);
     GitClient git_;
     editor::Worker diffWorker_;  // 最初に止まるよう最後に置く

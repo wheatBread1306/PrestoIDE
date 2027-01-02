@@ -229,6 +229,28 @@ bool isValidBranchName(std::string_view name) {
     return true;
 }
 
+std::string remoteBranchLocalName(std::string_view remoteRef) {
+    if (remoteRef.empty() || remoteRef.front() == '/' || remoteRef.back() == '/') return {};
+    const size_t slash = remoteRef.find('/');
+    if (slash == std::string_view::npos) return {};
+    const std::string_view local = remoteRef.substr(slash + 1);
+    if (local.empty() || !isValidBranchName(local)) return {};
+    return std::string(local);
+}
+
+bool isBranchNotMerged(std::string_view out) {
+    return out.find("is not fully merged") != std::string_view::npos || out.find("not fully merged") != std::string_view::npos;
+}
+
+bool isValidCommitHash(std::string_view hash) {
+    if (hash.size() < 4 || hash.size() > 64) return false;
+    for (const char ch : hash) {
+        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        if (!hex) return false;
+    }
+    return true;
+}
+
 bool isPushRejected(std::string_view out) {
     return out.find("non-fast-forward") != std::string_view::npos ||
            out.find("fetch first") != std::string_view::npos ||

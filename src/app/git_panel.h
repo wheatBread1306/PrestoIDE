@@ -59,8 +59,8 @@ public:
     void focusList();
     void focusMessage();
 
-    std::function<void()> shown, amendToggled, commit, push, fetch, pull, openHistory, openBranches;
-    std::function<void(const GitEntry&)> selectionChanged, open, discard;  // discard は右クリックの「変更を破棄」。確認は受け取った側が出す
+    std::function<void()> shown, amendToggled, commit, push, fetch, pull, openHistory, openBranches, stashSave, openStashes;
+    std::function<void(const GitEntry&)> selectionChanged, open, openDiff, discard;  // discard は右クリックの「変更を破棄」。確認は受け取った側が出す
     std::function<void(const std::string& hash)> unpushedSelected;
 
 protected:
@@ -80,6 +80,7 @@ private:
     void chooseUnpushed(int index);
     void entryMenu(int index, POINT screen);
     bool canDiscard() const;
+    bool canStash() const;
     bool isDetached() const;
     bool showPushButton() const;
     bool canPush() const;
@@ -98,10 +99,11 @@ private:
     std::set<std::string> unchecked_;
     std::string selected_, selectedUnpushed_, note_;
     ui::Color noteColor_;
-    ui::Rect fetchButton_, pullButton_, historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_, amendRect_;
+    ui::Rect fetchButton_, pullButton_, stashButton_, historyButton_, branchButton_, unpushedHeader_, commitButton_, pushButton_, noteRect_, amendRect_;
     bool amend_ = false, hoverAmend_ = false, pressedAmend_ = false, busy_ = false, hoverCommit_ = false, pressedCommit_ = false;
     bool hoverPush_ = false, pressedPush_ = false;
     bool hoverFetch_ = false, pressedFetch_ = false, hoverPull_ = false, pressedPull_ = false;
+    bool hoverStash_ = false, pressedStash_ = false;
     bool hoverHistory_ = false, pressedHistory_ = false;
     bool hoverBranch_ = false, pressedBranch_ = false;
 };

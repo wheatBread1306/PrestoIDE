@@ -13,7 +13,7 @@ namespace theme = ui::theme;
 namespace {
 
 constexpr float kPad = 8, kHeaderH = 26, kUnpushedHeaderH = 22, kMessageH = 64, kButtonH = 26, kNoteH = 18, kAmendH = 20;
-constexpr float kHistoryW = 50, kHistoryH = 20;
+constexpr float kStashW = 44, kHistoryW = 50, kHistoryH = 20;
 constexpr UINT_PTR kPushTip = 1;
 
 }  // namespace
@@ -227,6 +227,8 @@ void GitPanel::setPushState(GitPushState state) {
 
 bool GitPanel::canDiscard() const { return !busy_ && !push_.pushing && !push_.syncing && !push_.blocked; }
 
+bool GitPanel::canStash() const { return !busy_ && !push_.pushing && !push_.syncing && !push_.blocked; }
+
 void GitPanel::entryMenu(int index, POINT screen) {
     if (mode_ != Mode::Ready || index < 0 || index >= static_cast<int>(entries_.size())) return;
     const GitEntry entry = entries_[static_cast<size_t>(index)];
@@ -234,8 +236,16 @@ void GitPanel::entryMenu(int index, POINT screen) {
         list_->select(index, true);
         choose(index);
     }
+    const bool isFile = !entry.path.ends_with('/');
+    const bool canOpen = isFile && entry.work != 'D' && entry.index != 'D';
     ui::popupMenu(GetAncestor(hwnd(), GA_ROOT), screen,
-                  {{core::tr("変更を破棄…"), [this, entry] {
+                  {{core::tr("差分をエディタで開く"), [this, entry] {
+                        if (openDiff) openDiff(entry);
+                    }, isFile},
+                   {core::tr("ファイルを開く"), [this, entry] {
+                        if (open) open(entry);
+                    }, canOpen},
+                   {core::tr("変更を破棄…"), [this, entry] {
                         if (discard) discard(entry);
                     }, canDiscard()}});
 }
@@ -320,7 +330,14 @@ void GitPanel::layout() {
     const ui::Rect r = client();
     const float w = std::max(r.w - kPad * 2, 0.0f);
     historyButton_ = {std::max(r.w - kPad - kHistoryW, kPad), (kHeaderH - kHistoryH) / 2, std::min(kHistoryW, w), kHistoryH};
-    branchButton_ = {kPad, (kHeaderH - kHistoryH) / 2, std::max(historyButton_.x - kPad - 6, 0.0f), kHistoryH};
+    if (mode_ == Mode::Ready) {
+        const float stashX = std::max(historyButton_.x - 4 - kStashW, kPad);
+        stashButton_ = {stashX, (kHeaderH - kHistoryH) / 2, std::max(historyButton_.x - 4 - stashX, 0.0f), kHistoryH};
+        branchButton_ = {kPad, (kHeaderH - kHistoryH) / 2, std::max(stashButton_.x - kPad - 6, 0.0f), kHistoryH};
+    } else {
+        stashButton_ = {};
+        branchButton_ = {kPad, (kHeaderH - kHistoryH) / 2, std::max(historyButton_.x - kPad - 6, 0.0f), kHistoryH};
+    }
     const float noteY = std::max(r.h - kPad - kNoteH, kHeaderH);
     float bottomY = noteY - 4;
     if (showPushButton()) {
@@ -389,7 +406,14 @@ void GitPanel::paint(ui::Canvas& c) {
         c.fill(branchButton_, hoverBranch_ && branchOn ? theme::hover : theme::panelBg, 4);
         c.text("⎇ " + push_.branch + " ▾", branchButton_.inset(6, 0), branchOn ? theme::text : theme::textDisabled, ui::Font::UiSmall);
     } else {
-        c.text(core::tr("変更"), {kPad + 2, 0, std::max(historyButton_.x - kPad - 6, 0.0f), kHeaderH}, theme::textDim, ui::Font::UiSmall);
+        const float rightEdge = stashButton_.w > 0 ? stashButton_.x : historyButton_.x;
+        c.text(core::tr("変更"), {kPad + 2, 0, std::max(rightEdge - kPad - 6, 0.0f), kHeaderH}, theme::textDim, ui::Font::UiSmall);
+    }
+    if (mode_ == Mode::Ready && stashButton_.w > 0) {
+        const bool stashOn = canStash();
+        c.fill(stashButton_, stashOn && hoverStash_ ? theme::hover : theme::panelBg, 4);
+        c.frame(stashButton_, stashOn && hoverStash_ ? theme::accent : theme::border, 4);
+        c.text(core::tr("退避"), stashButton_, stashOn ? (hoverStash_ ? theme::text : theme::textDim) : theme::textDisabled, ui::Font::UiSmall, ui::Align::Center);
     }
     c.fill(historyButton_, hoverHistory_ ? theme::hover : theme::panelBg, 4);
     c.frame(historyButton_, theme::border, 4);
@@ -464,6 +488,7 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
     const bool overPush = active && pushButton_.h > 0 && pushButton_.contains(e.x, e.y);
     const bool overFetch = active && fetchButton_.h > 0 && fetchButton_.contains(e.x, e.y);
     const bool overPull = active && pullButton_.h > 0 && pullButton_.contains(e.x, e.y);
+    const bool overStash = active && mode_ == Mode::Ready && stashButton_.w > 0 && stashButton_.contains(e.x, e.y);
     const bool overHistory = active && historyButton_.contains(e.x, e.y);
     const bool overBranch = active && mode_ == Mode::Ready && !push_.branch.empty() && branchButton_.contains(e.x, e.y);
     const bool c1 = std::exchange(hoverCommit_, overCommit) != overCommit;
@@ -478,7 +503,8 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
     const bool c5 = std::exchange(hoverFetch_, overFetch) != overFetch;
     const bool c6 = std::exchange(hoverPull_, overPull) != overPull;
     const bool c7 = std::exchange(hoverAmend_, overAmend) != overAmend;
-    if (c1 || c2 || c3 || c4 || c5 || c6 || c7) invalidate();
+    const bool c8 = std::exchange(hoverStash_, overStash) != overStash;
+    if (c1 || c2 || c3 || c4 || c5 || c6 || c7 || c8) invalidate();
     if (e.button != ui::MouseEvent::Button::Left) return;
     if (e.kind == Kind::Down) {
         ui::hideTip();
@@ -488,6 +514,7 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
         pressedPush_ = overPush && canPush();
         pressedFetch_ = overFetch && syncButtons().fetch;
         pressedPull_ = overPull && syncButtons().pull;
+        pressedStash_ = overStash && canStash();
         pressedHistory_ = overHistory;
         pressedBranch_ = overBranch && !busy_;
     } else if (e.kind == Kind::Up) {
@@ -500,6 +527,18 @@ void GitPanel::mouse(const ui::MouseEvent& e) {
         if (std::exchange(pressedPush_, false) && overPush && canPush() && push) push();
         if (std::exchange(pressedFetch_, false) && overFetch && syncButtons().fetch && fetch) fetch();
         if (std::exchange(pressedPull_, false) && overPull && syncButtons().pull && pull) pull();
+        if (std::exchange(pressedStash_, false) && overStash && canStash()) {
+            POINT p{px(stashButton_.x), px(stashButton_.y + stashButton_.h)};
+            ClientToScreen(hwnd(), &p);
+            const bool ok = canStash();
+            ui::popupMenu(GetAncestor(hwnd(), GA_ROOT), p,
+                          {{core::tr("変更を退避…"), [this] {
+                                if (stashSave) stashSave();
+                            }, ok},
+                           {core::tr("退避した変更を戻す…"), [this] {
+                                if (openStashes) openStashes();
+                            }, ok}});
+        }
         if (std::exchange(pressedHistory_, false) && overHistory && openHistory) openHistory();
         if (std::exchange(pressedBranch_, false) && overBranch && !busy_ && openBranches) openBranches();
     }
